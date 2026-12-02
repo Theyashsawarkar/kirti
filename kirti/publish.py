@@ -5,6 +5,7 @@ week"): controls are found by name, never by remembered refs or pixels, and
 the text is checked in the page before the final click. dry_run does every
 step but the last click, then discards the draft.
 """
+import os
 import re
 
 from .sutra import Browser, SutraError
@@ -169,7 +170,13 @@ def _type_x_checked(b, text, tries=2):
     raise PublishError(f"X: the editor shows {_x_text(b)[:80]!r} instead of the post's text")
 
 
+X_BROKEN = ("X publishing is off: on 2026-12-02 /compose/post opened the home page's inline composer, typing after "
+            "Enter garbled the text and a stray warm-up key went out. Post on X by hand until the recipe is fixed.")
+
+
 def x(b: Browser, text, image="", dry_run=False, handle=""):
+    if not os.environ.get("KIRTI_X_ENABLED"):   # tests set it; real runs wait for the fixed recipe
+        raise PublishError(X_BROKEN)
     body, link = split_link(text)
     b.open("https://x.com/compose/post")
     b.wait(2500)

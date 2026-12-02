@@ -94,11 +94,12 @@ Open the window with `vyom kirti`.
 
 Design "Desk": one large panel with five tabs.
 
-- **Week**: two weeks of your posting days, one lane per site. A post due
-  within a day is yellow (you can still skip it), posted is green, held or
-  failed is red. Beside the calendar, the picked post as LinkedIn and X show
-  it (LinkedIn's "…see more" fold, X's reply), its checks and where it came
-  from, with Post now, Move and Skip.
+- **Week**: on the left, two weeks as small days (a dot per site, green
+  posted, red held; today ringed) over the agenda: Up next, Waiting for you
+  and Posted lately, with the near-white cursor on the picked post. On the
+  right, that post as its site shows it (LinkedIn's "…see more" fold, X's
+  reply), its checks, where it came from and its other-site twin, with Post
+  now, Next slot and Skip (or Approve for a draft).
 - **Posted**: what went out, with search (any words, any order) and sort.
 - **Network**: today's and this week's requests against their limits, then
   everyone, with the accepted founders and recruiters first ("say hello").
@@ -118,18 +119,31 @@ Design "Desk": one large panel with five tabs.
 
 ## Keys
 
+Vim keys, the same grammar as every Vayu tool: the window opens in NORMAL
+mode, `i` (or `/` on a list) types in the box, `Esc` comes back, and Space is
+the leader (`?` shows every key, `Space Space` the palette).
+
 | Key | What it does |
 |---|---|
-| `j` / `k` | Pick the next / previous post in the week |
-| `s` | Skip the picked post (asks first) |
-| `p` | Post the picked post now (asks first) |
-| `m` | Move the picked post to the next free slot |
-| `a` | Approve the picked draft (it gets the next free slot) |
-| `o` | Open the picked post's link |
-| `r` | Reload posts, people and ideas |
-| `/` | Search the list on this tab |
-| `Tab` / `Shift+Tab` | Next / previous tab (Vyom's) |
-| `Esc` | Close |
+| `j` / `k` | Move to the next / previous post (Week) or row (Posted, Network, Ideas) |
+| `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, move 5 down / up |
+| `Enter` | Open the post's link or the person's profile; on Ideas, write the idea |
+| `o`, `Space o o` | Open the post's link or the person's profile |
+| `v` | Switch to the same post on the other site (LinkedIn / X) |
+| `[` / `]` | Show the two weeks before / after |
+| `/` | Search the list (any words, any order) |
+| `Space p a` | Approve the picked draft (it gets the next free slot) |
+| `Space p n` | Post the picked post now (asks first) |
+| `Space p m` | Move the picked post to the next free slot |
+| `Space p s` | Skip the picked post (asks first) |
+| `Space p w` | Write the picked idea's posts |
+| `Space a i` | Add an idea |
+| `Space y t` / `Space y l` | Copy the post's text / link |
+| `Space s n`, `s o`, `s a`, `s z`, `s b` | Sort newest, oldest, A–Z, Z–A, best |
+| `Space g w`, `g p`, `g n`, `g i`, `Space ,` | Go to Week, Posted, Network, Ideas, Settings |
+| `Space e e` | Edit the settings (they open read-only) |
+| `H` / `L`, `Tab` | Previous / next tab (Vyom's) |
+| `q`, `Esc` | Close |
 
 ## From the shell
 

@@ -4,6 +4,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+- Redesigned window, with vim keys. Week is a two-week strip of small days (a dot per site, coloured by state) over an agenda (Up next, Waiting for you, Posted lately), beside the picked post shown as its site shows it, with its checks and actions. Every list has a cursor (the near-white pill). Keys follow Vayu's grammar (Vyom's NORMAL / INSERT modes, Space leader, `?` help, palette): j / k, gg / G, Enter, `/`, `v` other site, `[ ]` weeks, Space p (post actions), Space s (sort), Space g (go to), Space y (copy), Space a i, Space e e. `scripts/keybinds.py` writes the keybind lines from kirti/vim.py.
+- X publishing is off: on 2026-12-02 a post went out with a stray warm-up key, X's /compose/post opened the home page's inline composer, and typing after Enter garbled the text. Kīrti refuses X posts until the recipe is fixed; post on X by hand.
 - The window is the size of every other centred Vyom panel (`[vyom] width x height`, 900 x 520 by default, times the scale), on every tab: the preview headings are shorter, the actions stack, the calendar scrolls inside its own rounded glass. It used to set its own 1240 x 760.
 - A proper logo: a conch (śaṅkha), blown to announce, its sound going out. The window shows it (drawn as a vector at its size) and, in Settings, the verse. Screenshots in the README and on the website. The window opens on the next post due, not a draft.
 

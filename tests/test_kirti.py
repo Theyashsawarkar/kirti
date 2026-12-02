@@ -32,7 +32,7 @@ class Env(unittest.TestCase):
         self.env = {
             "HOME": str(t / "home"), "XDG_DATA_HOME": str(t / "data"), "XDG_CONFIG_HOME": str(t / "config"),
             "KIRTI_SUTRADHAR": f"{sys.executable} {HERE / 'fake_sutradhar.py'}", "FAKE_LOG": str(self.log),
-            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_NO_WAIT": "1", "KIRTI_NOTIFY": str(t / "notify"),
+            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_NO_WAIT": "1", "KIRTI_NOTIFY": str(t / "notify"),
         }
         self.old = {k: os.environ.get(k) for k in [*self.env, "FAKE_GARBLE", "FAKE_FAIL", "FAKE_CHOICE"]}
         os.environ.update(self.env)
@@ -448,6 +448,22 @@ class Writer(Env):
     def test_tool_posts_may_say_client(self):
         self.assertEqual(writer.check(dict(GOOD, x="🔌 an MCP client\nhttps://demo.example.dev/"),
                                       "https://demo.example.dev/", cli.private_words(generic=False)), [])
+
+
+class Keys(unittest.TestCase):
+    def test_keybind_lines_match_the_binds(self):
+        r = subprocess.run([sys.executable, str(HERE.parent / "scripts" / "keybinds.py"), "--check"],
+                           check=False, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_x_is_off_unless_enabled(self):
+        old = os.environ.pop("KIRTI_X_ENABLED", None)
+        try:
+            with self.assertRaises(publish.PublishError):
+                publish.x(None, "hello")
+        finally:
+            if old is not None:
+                os.environ["KIRTI_X_ENABLED"] = old
 
 
 if __name__ == "__main__":

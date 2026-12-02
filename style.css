@@ -1,49 +1,61 @@
-/* Kīrti (2026-12-02): design B, "Desk". Spatial: graphite glass, very round,
-   where you are is brighter glass or the near-white pill, and colour only for
-   meaning: yellow goes soon (still skippable), green posted, red held or
-   failed, peach look here, blue an idea. Colours come from Vyom's style.css. */
-.plugin-kirti .kirti { padding: 6px 8px 10px 8px; }
+/* Kīrti (2026-12-02, redesign): Spatial. Graphite glass that floats, very
+   round; where you are is the near-white pill (@accent); colour only for
+   meaning: green posted, yellow soon, red held or failed, blue a draft or an
+   idea, peach what to look at. Colours come from Vyom's style.css (varna). */
+.plugin-kirti .kirti { padding: 4px 8px 6px 8px; }
 
-.k-title { font-size: 19px; font-weight: 600; }
-
-/* the calendar */
-.k-cal { border-radius: 24px; background: alpha(white, 0.06); }
-.k-cal-in { padding: 12px; }
-.k-cal-title { font-weight: 600; }
-.k-day { color: @subtext0; font-size: 12px; }
-.k-lanehd { color: @subtext0; font-size: 12px; }
-button.k-lane, label.k-lane { min-height: 40px; border-radius: 16px; padding: 6px 10px; background: alpha(white, 0.08);
-  border: 1px solid transparent; box-shadow: none; }
-label.k-empty { background: none; border: 1px dashed alpha(white, 0.14); }
-.k-lane-t { font-size: 12px; font-weight: 600; }
-.k-lane-s { font-size: 11px; color: @subtext0; }
-button.k-done { background: alpha(@green, 0.12); }
-button.k-done .k-lane-t { color: @green; }
-button.k-soon { background: alpha(@yellow, 0.14); }
-button.k-soon .k-lane-t, button.k-soon .k-lane-s { color: @yellow; }
-button.k-bad { background: alpha(@red, 0.13); }
-button.k-bad .k-lane-t, button.k-bad .k-lane-s { color: @red; }
-button.k-lane.k-picked { background: @accent; }
-button.k-lane.k-picked .k-lane-t, button.k-lane.k-picked .k-lane-s { color: #1b1c1f; }
-button.k-lane:hover { background-image: linear-gradient(alpha(white, 0.08), alpha(white, 0.08)); }
-
-/* the post as each site shows it */
-.k-preview { padding: 16px; border-radius: 24px; background: alpha(white, 0.06); }
-.k-colhd { font-weight: 600; font-size: 13.5px; }
+.k-title { font-size: 17px; font-weight: 650; }
+.k-glass { padding: 14px; border-radius: 22px; background: alpha(white, 0.055);
+  border: 1px solid alpha(white, 0.06); }
+.k-colhd { font-weight: 650; font-size: 13.5px; }
+.k-section { margin: 10px 4px 2px 4px; font-size: 11.5px; font-weight: 650; color: @subtext0;
+  letter-spacing: 0.4px; }
 .k-count { color: @subtext0; font-size: 12px; font-variant-numeric: tabular-nums; }
-.k-post { font-size: 13px; padding: 12px; border-radius: 18px; background: alpha(black, 0.25); }
-.k-site { min-width: 22px; min-height: 22px; border-radius: 7px; font-size: 11px; font-weight: 800;
-  background: alpha(white, 0.14); }
+.k-rowt { font-weight: 600; font-size: 13.5px; }
+.k-rows { font-size: 12px; color: @subtext0; }
 
-/* checks and rows */
-.k-side { padding: 14px 16px; border-radius: 24px; background: alpha(white, 0.06); }
-.k-check { font-size: 12.5px; color: @subtext1; }
-.k-dot { font-size: 10px; }
+/* the two-week strip */
+.k-strip-title { font-weight: 650; font-size: 13.5px; }
+.k-dow { font-size: 10.5px; color: @overlay1; }
+.k-day { padding: 4px 0 5px 0; border-radius: 12px; background: alpha(white, 0.05); }
+.k-day.k-off { background: none; }
+.k-day.k-off .k-dnum { color: @overlay0; }
+.k-day.k-today { box-shadow: inset 0 0 0 1px alpha(@peach, 0.7); }
+.k-day.k-day-picked { background: alpha(white, 0.16); }
+.k-dnum { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.k-dot { font-size: 9px; }
+.k-dot-none { color: alpha(white, 0.18); }
 .k-dot-ok { color: @green; }
+.k-dot-set { color: @subtext1; }
 .k-dot-warn { color: @yellow; }
 .k-dot-bad { color: @red; }
-.k-meta { color: @subtext0; font-size: 12.5px; }
-.k-row { padding: 10px 14px; border-radius: 20px; background: alpha(white, 0.06); }
-.k-rowt { font-weight: 600; font-size: 13.5px; }
-.k-ringn { font-weight: 650; font-size: 14px; }
-.k-verse { font-size: 15px; font-weight: 600; line-height: 1.5; }
+.k-dot-idea { color: @blue; }
+
+/* the agenda and the lists: the cursor is the near-white pill */
+.k-arow { padding: 8px 10px; border-radius: 16px; }
+.k-arow:hover { background: alpha(white, 0.05); }
+.k-row { padding: 9px 12px; border-radius: 18px; background: alpha(white, 0.045); }
+.k-row:hover { background: alpha(white, 0.07); }
+.k-arow.k-cur, .k-row.k-cur { background: @accent; }
+.k-cur .k-rowt, .k-cur .k-rows, .k-cur .k-count, .k-cur label { color: #1b1c1f; }
+.k-cur .k-site { background: alpha(black, 0.12); }
+.k-site { min-width: 26px; min-height: 26px; border-radius: 9px; font-size: 11.5px; font-weight: 800;
+  background: alpha(white, 0.1); }
+
+/* the post, as its site shows it */
+.k-preview { padding: 14px 16px; }
+.k-post { padding: 14px 16px; border-radius: 18px; background: alpha(black, 0.28); }
+.k-avatar { min-width: 34px; min-height: 34px; border-radius: 17px; font-weight: 700; color: #2b1406;
+  background-image: linear-gradient(145deg, @peach, #e98f5e); }
+.k-text { font-size: 13.5px; line-height: 1.45; }
+.k-after { color: @subtext0; }
+.k-fold { font-size: 11.5px; color: @peach; padding: 2px 0; }
+.k-img { border-radius: 14px; }
+.k-pill { padding: 3px 10px; border-radius: 99px; background: alpha(white, 0.06); }
+.k-check { font-size: 12px; color: @subtext1; }
+
+/* Network's counters */
+.k-pillbox { padding: 8px 14px 8px 8px; border-radius: 99px; background: alpha(white, 0.055); }
+.k-ringn { font-weight: 650; font-size: 13px; }
+
+.k-verse { font-size: 15px; font-weight: 600; }
