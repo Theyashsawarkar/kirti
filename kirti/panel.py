@@ -8,9 +8,11 @@ import json
 import logging
 import shlex
 import subprocess
+import tomllib
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
-from gi.repository import GLib, Gtk, Pango
+from gi.repository import Gio, GLib, Gtk, Pango
 from vyom import Hint, ui
 from vyom import Plugin as Base
 
@@ -38,6 +40,16 @@ SORTS = {
     "Network": [("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"), ("score", "Best fit")],
     "Ideas": [("score", "Best first"), ("newest", "Newest"), ("name", "A–Z")],
 }
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _logo(size):
+    """assets/logo.svg drawn as a vector at this size (never a scaled bitmap)."""
+    img = Gtk.Image.new_from_gicon(Gio.FileIcon.new(Gio.File.new_for_path(str(ROOT / "assets" / "logo.svg"))))
+    img.set_pixel_size(size)
+    return img
 
 
 def _kirti(*args):
@@ -129,7 +141,9 @@ class Plugin(Base):
             self.set_status(f"Couldn't read Kīrti's store: {data}", "bad")
             return
         self.data = data
-        upcoming = [p for p in data["posts"] if p["state"] in ("scheduled", "held", "failed", "posting", "draft")]
+        # Open on the next post due to go out; then what's waiting for you.
+        upcoming = sorted((p for p in data["posts"] if p["state"] in ("scheduled", "held", "failed", "posting", "draft")),
+                          key=lambda p: (not p["slot"], p["slot"] or p["created"]))
         if self.picked not in {p["id"] for p in data["posts"]}:
             self.picked = upcoming[0]["id"] if upcoming else None
         self._rebuild()
@@ -154,7 +168,7 @@ class Plugin(Base):
         held = sum(1 for p in self.data["posts"] if p["state"] in ("held", "failed"))
         left = ui.vbox(ui.label("Kīrti", "k-title", xalign=0),
                        ui.meta(f"{s['auto_level'].capitalize()} · {s['per_week']} a week · your profile"), spacing=0)
-        row = ui.hbox(ui.label("की", "k-logo"), left, spacing=12)
+        row = ui.hbox(_logo(40), left, spacing=12)
         right = ui.hbox(spacing=8, cls="k-head-right")
         right.set_hexpand(True)
         right.set_halign(Gtk.Align.END)
@@ -465,7 +479,19 @@ class Plugin(Base):
         head.append(edit)
         cols = ui.hbox(left, right, spacing=14)
         cols.set_homogeneous(True)
-        return ui.vbox(head, cols, spacing=12)
+        return ui.vbox(head, cols, self._about(), spacing=12)
+
+    def _about(self):
+        """The tool's logo and its verse (Devanagari; from site.toml, so it's the one verified copy)."""
+        try:
+            info = tomllib.loads((ROOT / "site.toml").read_text())
+        except (OSError, tomllib.TOMLDecodeError):
+            return ui.vbox()
+        verse = ui.label(info["shloka"], "k-verse", xalign=0, wrap=True)
+        text = ui.vbox(verse, ui.meta(info["shloka_meaning"]), ui.label(info["shloka_source"], "k-count", xalign=0),
+                       spacing=6)
+        text.set_hexpand(True)
+        return ui.hbox(_logo(72), text, spacing=18, cls="k-side")
 
     def _toggle_edit(self):
         self.editing = not self.editing

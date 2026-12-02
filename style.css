@@ -4,8 +4,6 @@
    failed, peach look here, blue an idea. Colours come from Vyom's style.css. */
 .plugin-kirti .kirti { padding: 6px 8px 0 8px; }
 
-.k-logo { min-width: 40px; min-height: 40px; border-radius: 13px; font-weight: 800; font-size: 18px;
-  color: #2b1406; background-image: linear-gradient(145deg, @peach, #e98f5e); }
 .k-title { font-size: 19px; font-weight: 600; }
 
 /* the calendar */
@@ -47,3 +45,4 @@ button.k-lane:hover { background-image: linear-gradient(alpha(white, 0.08), alph
 .k-row { padding: 10px 14px; border-radius: 20px; background: alpha(white, 0.06); }
 .k-rowt { font-weight: 600; font-size: 13.5px; }
 .k-ringn { font-weight: 650; font-size: 14px; }
+.k-verse { font-size: 15px; font-weight: 600; line-height: 1.5; }

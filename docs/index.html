@@ -13,10 +13,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Tiro+Devanagari+Sanskrit&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/site.css">
-<style>:root{--tool:#f7b07d}</style>
+<style>:root{--tool:#f7b07d}.backdrop:before{background-image:url("assets/screenshots/week.png")}</style>
 </head>
 <body class="home">
-<div class="backdrop none" aria-hidden="true"></div>
+<div class="backdrop" aria-hidden="true"></div>
 <header class="top"><div class="in">
 <a class="brand" href="index.html"><img src="assets/logo.svg" alt=""><span>kirti <small>कीर्ति</small></span></a>
 <nav><a href="index.html" class="on">Overview</a><a href="changelog.html" class="">Changelog</a><a href="adr/index.html" class=" hide">Decisions</a><a class="gh" href="https://github.com/Theyashsawarkar/kirti">GitHub</a></nav></div></header>
@@ -29,7 +29,7 @@
 <div class="cta"><a class="btn primary" href="#install">Install</a><a class="btn" href="https://github.com/Theyashsawarkar/kirti">Source on GitHub</a><a class="btn" href="changelog.html">What's new in v0.2.0</a></div>
 <div class="meta"><span><b>v0.2.0</b> latest</span><span><b>1</b> release</span><span><b>MIT</b> license</span></div>
 </header>
-
+<figure class="shot"><img src="assets/screenshots/week.png" alt="Kīrti's Week tab: two weeks of Tuesday-to-Thursday slots, one lane for LinkedIn and one for X, posted ones green, the next one yellow, a held one red, a draft waiting below; beside it the picked post as LinkedIn and X show it, with its image, then its checks and Post now, Move and Skip" fetchpriority="high"></figure>
 <div class="wrap"><aside class="toc"><b>On this page</b><a class="l2" href="#what-it-does">What it does</a><a class="l2" href="#install">Install</a><a class="l2" href="#the-window">The window</a><a class="l2" href="#keys">Keys</a><a class="l2" href="#from-the-shell">From the shell</a><a class="l2" href="#how-sure-is-on-its-own">How sure is &quot;on its own&quot;?</a><a class="l2" href="#files">Files</a><a class="l2" href="#how-it-works">How it works</a><a class="l2" href="#roadmap">Roadmap</a><a class="l2" href="#license">License</a></aside><article>
 <h1 id="kirti"><a class="anchor" href="#kirti">#</a>kirti</h1>
 <p><strong>Your posts and network, on time, on their own.</strong> Kīrti turns what you build into LinkedIn and X posts, puts each one out at the hour it reaches the most people, through your own browser (signed in as you, with <a href="https://github.com/Theyashsawarkar/sutradhar">sutradhar</a>), and keeps the people you reach in one place. A <a href="https://github.com/Theyashsawarkar/vyom">Vyom</a> window shows the week, what went out and who answered.</p>
@@ -47,6 +47,15 @@ kirti doctor</code></pre>
 <h2 id="the-window"><a class="anchor" href="#the-window">#</a>The window</h2>
 <p>Design "Desk": one large panel with five tabs.</p>
 <ul><li><strong>Week</strong>: two weeks of your posting days, one lane per site. A post due within a day is yellow (you can still skip it), posted is green, held or failed is red. Beside the calendar, the picked post as LinkedIn and X show it (LinkedIn's "…see more" fold, X's reply), its checks and where it came from, with Post now, Move and Skip.</li><li><strong>Posted</strong>: what went out, with search (any words, any order) and sort.</li><li><strong>Network</strong>: today's and this week's requests against their limits, then everyone, with the accepted founders and recruiters first ("say hello").</li><li><strong>Ideas</strong>: add a lesson or a note; search and sort what's waiting.</li><li><strong>Settings</strong>: opens read-only; Edit unlocks the automation level and posts a week.</li></ul>
+<p align="center">
+  <img alt="The Network tab: today's and this week's requests against their limits as rings, then each person with their headline, the accepted ones marked 'say hello'" src="assets/screenshots/network.png" width="49%">
+  <img alt="The Ideas tab: a box to add a lesson, search and sort, then ideas found in the tool repos, each with its score and a Write button" src="assets/screenshots/ideas.png" width="49%">
+</p>
+<p align="center">
+  <img alt="A card the writer made for a post: the vyom logo, the headline 'Panels that behave like windows' and three short points, on graphite glass" src="assets/screenshots/card.png" width="49%">
+  <img alt="The Settings tab, read-only until Edit: how automatic (Off, Ask, Veto, Full), posts a week, the slots, then the logo and the verse" src="assets/screenshots/settings.png" width="49%">
+</p>
+<p align="center"><sub>The window's screenshots use <code>scripts/demo.py</code>: made-up posts, people and ideas.</sub></p>
 <h2 id="keys"><a class="anchor" href="#keys">#</a>Keys</h2>
 <div class="table"><table><thead><tr><th>Key</th><th>What it does</th></tr></thead><tbody><tr><td><code>j</code> / <code>k</code></td><td>Pick the next / previous post in the week</td></tr><tr><td><code>s</code></td><td>Skip the picked post (asks first)</td></tr><tr><td><code>p</code></td><td>Post the picked post now (asks first)</td></tr><tr><td><code>m</code></td><td>Move the picked post to the next free slot</td></tr><tr><td><code>a</code></td><td>Approve the picked draft (it gets the next free slot)</td></tr><tr><td><code>o</code></td><td>Open the picked post's link</td></tr><tr><td><code>r</code></td><td>Reload posts, people and ideas</td></tr><tr><td><code>/</code></td><td>Search the list on this tab</td></tr><tr><td><code>Tab</code> / <code>Shift+Tab</code></td><td>Next / previous tab (Vyom's)</td></tr><tr><td><code>Esc</code></td><td>Close</td></tr></tbody></table></div>
 <h2 id="from-the-shell"><a class="anchor" href="#from-the-shell">#</a>From the shell</h2>

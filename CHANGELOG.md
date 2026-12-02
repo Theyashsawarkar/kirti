@@ -4,6 +4,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+- A proper logo: a conch (śaṅkha), blown to announce, its sound going out. The window shows it (drawn as a vector at its size) and, in Settings, the verse. Screenshots in the README and on the website. The window opens on the next post due, not a draft.
+
 ## 0.2.0 (2026-12-02)
 
 - The writer. `kirti harvest` turns new tags (one idea per tool, however many tags), the CHANGELOG's Unreleased notes (one per tool per week) and commits with a `Lesson:` line into scored ideas; only public repos under your account are read. `kirti write ID` drafts the LinkedIn and X posts with `claude -p` in that repo (read-only tools, your voice file), checks lengths, the link and your private list, gives the writer one more try when something's wrong, and holds a draft that guesses at your own experience. The image is a screenshot the writer picks, or a 1600x900 card rendered from the post in headless Chromium.

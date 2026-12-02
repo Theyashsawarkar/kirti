@@ -20,6 +20,10 @@ most people, through your own browser (signed in as you, with
 people you reach in one place. A [Vyom](https://github.com/Theyashsawarkar/vyom)
 window shows the week, what went out and who answered.
 
+<p align="center">
+  <img alt="Kīrti's Week tab: two weeks of Tuesday-to-Thursday slots, one lane for LinkedIn and one for X, posted ones green, the next one yellow, a held one red, a draft waiting below; beside it the picked post as LinkedIn and X show it, with its image, then its checks and Post now, Move and Skip" src="assets/screenshots/week.png" width="100%">
+</p>
+
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
 **Status: 0.2, early.** Scheduling, publishing, the window, the network view
@@ -101,6 +105,16 @@ Design "Desk": one large panel with five tabs.
 - **Ideas**: add a lesson or a note; search and sort what's waiting.
 - **Settings**: opens read-only; Edit unlocks the automation level and posts
   a week.
+
+<p align="center">
+  <img alt="The Network tab: today's and this week's requests against their limits as rings, then each person with their headline, the accepted ones marked 'say hello'" src="assets/screenshots/network.png" width="49%">
+  <img alt="The Ideas tab: a box to add a lesson, search and sort, then ideas found in the tool repos, each with its score and a Write button" src="assets/screenshots/ideas.png" width="49%">
+</p>
+<p align="center">
+  <img alt="A card the writer made for a post: the vyom logo, the headline 'Panels that behave like windows' and three short points, on graphite glass" src="assets/screenshots/card.png" width="49%">
+  <img alt="The Settings tab, read-only until Edit: how automatic (Off, Ask, Veto, Full), posts a week, the slots, then the logo and the verse" src="assets/screenshots/settings.png" width="49%">
+</p>
+<p align="center"><sub>The window's screenshots use <code>scripts/demo.py</code>: made-up posts, people and ideas.</sub></p>
 
 ## Keys
 
