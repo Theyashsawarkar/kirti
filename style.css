@@ -2,16 +2,17 @@
    where you are is brighter glass or the near-white pill, and colour only for
    meaning: yellow goes soon (still skippable), green posted, red held or
    failed, peach look here, blue an idea. Colours come from Vyom's style.css. */
-.plugin-kirti .kirti { padding: 6px 8px 0 8px; }
+.plugin-kirti .kirti { padding: 6px 8px 10px 8px; }
 
 .k-title { font-size: 19px; font-weight: 600; }
 
 /* the calendar */
-.k-cal { padding: 14px; border-radius: 24px; background: alpha(white, 0.06); }
+.k-cal { border-radius: 24px; background: alpha(white, 0.06); }
+.k-cal-in { padding: 12px; }
 .k-cal-title { font-weight: 600; }
 .k-day { color: @subtext0; font-size: 12px; }
 .k-lanehd { color: @subtext0; font-size: 12px; }
-button.k-lane, label.k-lane { min-height: 52px; border-radius: 16px; padding: 6px 10px; background: alpha(white, 0.08);
+button.k-lane, label.k-lane { min-height: 40px; border-radius: 16px; padding: 6px 10px; background: alpha(white, 0.08);
   border: 1px solid transparent; box-shadow: none; }
 label.k-empty { background: none; border: 1px dashed alpha(white, 0.14); }
 .k-lane-t { font-size: 12px; font-weight: 600; }

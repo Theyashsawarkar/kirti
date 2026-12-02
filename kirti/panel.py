@@ -81,8 +81,9 @@ class Plugin(Base):
     icon = "\U000f00e6"     # nf-md-bullhorn
     color = "peach"
     layout = "card"
-    width = 1240
-    height = 760
+    # The same size as every centred Vyom panel ([vyom] width x height); set in __init__ from the config.
+    width = 900
+    height = 520
     # Vyom's API reads these as class attributes.
     tabs = [("Week", "Week"), ("Posted", "Posted"), ("Network", "Network"),  # noqa: RUF012
             ("Ideas", "Ideas"), ("Settings", "Settings")]
@@ -92,6 +93,9 @@ class Plugin(Base):
 
     def __init__(self, vyom, conf):
         super().__init__(vyom, conf)
+        v = (getattr(vyom, "conf", None) or {}).get("vyom", {})
+        self.width = float(v.get("width", 900))
+        self.height = float(v.get("height", 520))
         self.data = None
         self.picked = None          # post id on the Week tab
         self.week0 = None           # Monday of the first week shown
@@ -160,6 +164,10 @@ class Plugin(Base):
                  "Settings": self._settings}[self.tab]
         root = ui.vbox(self._header(), build(), spacing=14, cls="kirti")
         root.set_vexpand(True)
+        # A card is as tall as its content; Kīrti's tabs are scrolling lists, so give the body the
+        # standard panel height (minus the tab bar) and every tab opens at the same size as the others.
+        scale = float(((getattr(self.vyom, "conf", None) or {}).get("vyom", {})).get("scale", 1.25))
+        root.set_size_request(-1, int(self.height * scale) - 64)
         return root
 
     def _header(self):
@@ -212,18 +220,28 @@ class Plugin(Base):
         waiting = self._waiting()
         if waiting:
             cal.append(ui.label(f"Waiting for you · {len(waiting)}", "k-cal-title", xalign=0))
-            for q in waiting[:6]:
+            for q in waiting[:2]:
                 cal.append(self._lane(q, None))
+            if len(waiting) > 2:
+                cal.append(ui.meta(f"and {len(waiting) - 2} more: j / k to reach them"))
         cal.append(ui.meta("j k pick · a approve · s skip · p post now · m next free slot"))
-        cal.set_size_request(330, -1)
+        cal.set_size_request(300, -1)
+        cal_scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        cal_scroll.set_child(cal)
+        cal_scroll.set_propagate_natural_width(True)
+        # The rounded glass is the scroll area itself, so its corners stay round while the days scroll.
+        cal.remove_css_class("k-cal")
+        cal.add_css_class("k-cal-in")
+        cal_scroll.add_css_class("k-cal")
+        cal_scroll.set_overflow(Gtk.Overflow.HIDDEN)
 
         p = self._picked_post()
         mid = self._previews(p) if p else ui.soft(ui.meta("Nothing scheduled in these two weeks. Ideas waiting: "
                                                           f"{len(self.data['ideas'])}."))
         mid.set_hexpand(True)
         side = self._checks(p) if p else ui.vbox()
-        side.set_size_request(290, -1)
-        return ui.hbox(cal, mid, side, spacing=16)
+        side.set_size_request(250, -1)
+        return ui.hbox(cal_scroll, mid, side, spacing=12)
 
     def _lane(self, p, d):
         if p is None:
@@ -263,8 +281,8 @@ class Plugin(Base):
                 continue
             limit = 3000 if site == "linkedin" else 280
             head = ui.hbox(ui.label(SITE[site], "k-site"),
-                           ui.label("As LinkedIn shows it" if site == "linkedin" else "As X shows it", "k-colhd"),
-                           ui.label(f"{len(q['text']):,} / {limit:,}", "k-count", hexpand=True, xalign=1), spacing=8)
+                           ui.label("LinkedIn" if site == "linkedin" else "X", "k-colhd"),
+                           ui.label(f"{len(q['text']):,}/{limit:,}", "k-count", hexpand=True, xalign=1), spacing=8)
             text = q["text"]
             if site == "linkedin" and len(text) > 210:
                 text = text[:210].rsplit(" ", 1)[0] + "… see more"
@@ -276,7 +294,8 @@ class Plugin(Base):
                 box.append(ui.meta(f"↳ reply: {q['reply']}"))
             box.set_hexpand(True)
             cols.append(box)
-        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll = Gtk.ScrolledWindow(vexpand=True, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        scroll.set_propagate_natural_width(False)   # the previews take what's left; they never widen the panel
         scroll.set_child(cols)
         return scroll
 
@@ -309,7 +328,10 @@ class Plugin(Base):
             acts.append(("Open", lambda: self._open(p["url"]), "", "", "o"))
         box = ui.vbox(st, checks, frm, spacing=12)
         if acts:
-            box.append(ui.buttons(acts))
+            row = ui.buttons(acts)
+            if isinstance(row, Gtk.Box):   # stacked, so the column keeps its width
+                row.set_orientation(Gtk.Orientation.VERTICAL)
+            box.append(row)
         return box
 
     def _check_list(self, p):
