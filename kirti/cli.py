@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import __version__, db, importer, paths, slots
+from . import __version__, db, harvest, importer, paths, slots, writer
 from .publish import SITES, PublishError
 from .sutra import Browser, Stopped, SutraError
 
@@ -261,11 +261,13 @@ def _import_history(con):
     return n
 
 
-def private_words():
-    """Words a work post must never carry: the user's own list
+def private_words(generic=True):
+    """Words a post must never carry: the user's own list
     (~/.config/kirti/private.txt, one per line) and git's private patterns,
-    read at run time so none of them is ever in this repo."""
-    words = {"client", "customer"}
+    read at run time so none of them is ever in this repo. `generic` adds
+    "client" and "customer", which only mean trouble in a work post (a tool's
+    changelog says "MCP client" all the time)."""
+    words = {"client", "customer"} if generic else set()
     for f in (paths.config_dir() / "private.txt", Path.home() / ".config" / "git" / "private-patterns"):
         if f.exists():
             for line in f.read_text().splitlines():
@@ -293,6 +295,143 @@ def cmd_idea(a):
         print(f"idea #{cur.lastrowid} held: it names something private ({len(warn)} match)")
     else:
         print(f"idea #{cur.lastrowid} added")
+
+
+def cmd_harvest(a):
+    """New tags, changelog notes and lessons in the public tool repos, as ideas."""
+    con = _con()
+    made = harvest.harvest(con, private=private_words(generic=False), only=set(a.repo) or None)
+    for iid, state, title in made:
+        print(f"idea #{iid} {'held (names something private)' if state == 'held' else 'added'}: {title}")
+    if not made:
+        print("Nothing new.")
+
+
+def _repo_for(con, idea):
+    src = json.loads(idea["source"] or "{}")
+    if src.get("repo"):
+        return Path(src["repo"])
+    for r in harvest.repos(con):
+        if idea["tool"] and (r.name == idea["tool"] or (r.name == "dotfiles" and idea["tool"] == "vayu")):
+            return r
+    return None
+
+
+def write_idea(con, iid, at=None):
+    """Draft both posts for an idea, then apply the auto level. Returns the new post ids."""
+    idea = con.execute("SELECT * FROM ideas WHERE id=?", (iid,)).fetchone()
+    if not idea:
+        sys.exit(f"kirti: no idea {iid}")
+    if idea["state"] != "waiting":
+        sys.exit(f"kirti: idea {iid} is {idea['state']}")
+    if idea["kind"] == "work":
+        sys.exit("kirti: a work lesson is written by hand for now (kirti add); the writer only writes about tools")
+    repo = _repo_for(con, idea)
+    if not repo or not repo.exists():
+        sys.exit(f"kirti: idea {iid} has no repo to read")
+    if not harvest.is_public(con, repo):
+        sys.exit(f"kirti: {repo.name} isn't a public repo; Kīrti doesn't post about it")
+    print(f"idea #{iid}: writing ({repo.name})…", flush=True)
+    try:
+        draft, problems = writer.write(dict(idea), repo, private_words(generic=False))
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
+        db.event(con, "idea", iid, "write failed", error=str(e))
+        con.commit()
+        sys.exit(f"kirti: the writer failed: {e}")
+    image = ""
+    try:
+        image = str(writer.image_for(repo, dict(idea), draft))
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        problems.append(f"no image: {e}")
+    level = db.setting(con, "auto_level")
+    if problems:
+        state, why = "held", "; ".join(problems)
+    elif draft.get("guesses"):
+        state, why = "held", "it guesses at your own experience: " + "; ".join(map(str, draft["guesses"]))[:300]
+    else:
+        state, why = ("draft" if level in ("off", "ask") else "scheduled"), ""
+    if at:
+        state = "draft" if at == "draft" else state
+    texts = {"linkedin": draft.get("linkedin", ""), "x": draft.get("x", "")}
+    source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
+              "guesses": draft.get("guesses", [])}
+    made = []
+    for site in ("linkedin", "x"):
+        text = texts[site].strip()
+        if not text:
+            continue
+        pid = db.add_post(con, topic=draft.get("topic") or idea["title"], site=site, text=text, kind=idea["kind"],
+                          tool=idea["tool"], image=image, state="draft", source=source)
+        made.append(pid)
+        if state == "held":
+            db.update_post(con, pid, state="held", held_reason=why)
+            print(f"#{pid} {site}: held: {why}")
+        elif state == "draft":
+            print(f"#{pid} {site}: draft, waiting for you (kirti approve {pid})")
+        else:
+            _schedule_written(con, pid, site, at)
+    con.execute("UPDATE ideas SET state='written' WHERE id=?", (iid,))
+    db.event(con, "idea", iid, "written", posts=made, state=state)
+    con.commit()
+    return made
+
+
+def _schedule_written(con, pid, site, at=None):
+    """A written post's slot: never sooner than the Veto notice allows, so the user always hears first."""
+    when = slots.parse_when(at) if at and at not in ("draft",) else "next"
+    if when == "now":
+        when = "next"
+    if when == "next":
+        after = datetime.now() + timedelta(hours=float(db.setting(con, "notice_hours")) + 0.5)
+        when = slots.free_slots(con, site, after=after, n=1, ignore=pid)[0]
+    db.update_post(con, pid, state="scheduled", slot=when.isoformat(timespec="minutes"), scheduler="kirti")
+    slots.arm(con, pid)
+    print(f"#{pid} {site}: scheduled for {slots.fmt(when)}")
+
+
+def cmd_write(a):
+    write_idea(_con(), a.id, at=a.at)
+
+
+def cmd_approve(a):
+    """A draft (Ask level, or held after you looked at it) gets the next free slot."""
+    con = _con()
+    for pid in a.ids:
+        p = db.post(con, pid)
+        if not p or p["state"] not in ("draft", "held"):
+            print(f"#{pid}: not a draft")
+            continue
+        db.update_post(con, pid, held_reason="")
+        _schedule_written(con, pid, p["site"])
+
+
+def cmd_auto(a):
+    """The daily run: harvest, then write the best idea if a slot in the next week is free."""
+    if a.install or a.uninstall:
+        return slots.auto_timer(install=a.install)
+    con = _con()
+    level = db.setting(con, "auto_level")
+    made = harvest.harvest(con, private=private_words(generic=False))
+    print(f"harvest: {len(made)} new idea(s)")
+    if level == "off":
+        return print("auto_level is off: nothing written")
+    week = (datetime.now() + timedelta(days=7)).isoformat(timespec="minutes")
+    planned = con.execute("SELECT COUNT(*) FROM posts WHERE state IN ('scheduled','draft','held') AND site='linkedin' "
+                          "AND (slot='' OR slot<=?)", (week,)).fetchone()[0]
+    if planned >= int(db.setting(con, "per_week")):
+        return print(f"{planned} post(s) already planned this week: nothing written")
+    today = datetime.now().date().isoformat()
+    if con.execute("SELECT 1 FROM events WHERE kind='idea' AND what='written' AND ts>=?", (today,)).fetchone():
+        return print("already wrote one today")
+    # A tool posted about (or planned) in the last two weeks waits its turn.
+    recent = (datetime.now() - timedelta(days=14)).isoformat(timespec="minutes")
+    best = con.execute("SELECT * FROM ideas WHERE state='waiting' AND kind!='work' AND score>=? AND tool NOT IN "
+                       "(SELECT tool FROM posts WHERE tool!='' AND state NOT IN ('skipped','failed') "
+                       "AND (slot>=? OR created>=?)) ORDER BY score DESC, created DESC, id DESC LIMIT 1",
+                       (int(db.setting(con, "write_min_score")), recent, recent)).fetchone()
+    if not best:
+        return print("no idea scores high enough to write")
+    write_idea(con, best["id"])
 
 
 def cmd_ideas(a):
@@ -418,6 +557,24 @@ def main(argv=None):
     s.add_argument("--kind", default="work", choices=["work", "lesson", "feature", "fix", "release", "manual"])
     s.add_argument("--tool", default="")
     s.set_defaults(fn=cmd_idea)
+
+    s = sub.add_parser("harvest", help="new tags, changelog notes and lessons in your public tool repos, as ideas")
+    s.add_argument("repo", nargs="*", help="only these repos (folder names)")
+    s.set_defaults(fn=cmd_harvest)
+
+    s = sub.add_parser("write", help="draft an idea's posts (claude -p), then follow the auto level")
+    s.add_argument("id", type=int)
+    s.add_argument("--at", help="'draft' to keep it a draft, or a time; default the auto level's choice")
+    s.set_defaults(fn=cmd_write)
+
+    s = sub.add_parser("approve", help="give drafts the next free slots")
+    s.add_argument("ids", type=int, nargs="+")
+    s.set_defaults(fn=cmd_approve)
+
+    s = sub.add_parser("auto", help="the daily run: harvest, and write the best idea when the week has room")
+    s.add_argument("--install", action="store_true", help="run it every day at 10:30 (a systemd user timer)")
+    s.add_argument("--uninstall", action="store_true")
+    s.set_defaults(fn=cmd_auto)
 
     s = sub.add_parser("ideas", help="the ideas waiting")
     s.set_defaults(fn=cmd_ideas)

@@ -24,6 +24,7 @@ log = logging.getLogger("vyom.kirti")
 # keybind: Vyom/kirti | s | Skip the picked post (it won't go out)
 # keybind: Vyom/kirti | p | Post the picked post now
 # keybind: Vyom/kirti | m | Move the picked post to the next free slot
+# keybind: Vyom/kirti | a | Approve the picked draft (it gets the next free slot)
 # keybind: Vyom/kirti | o | Open the picked post's link in the browser
 # keybind: Vyom/kirti | r | Reload posts, people and ideas
 # keybind: Vyom/kirti | / | Search the list on this tab
@@ -128,7 +129,7 @@ class Plugin(Base):
             self.set_status(f"Couldn't read Kīrti's store: {data}", "bad")
             return
         self.data = data
-        upcoming = [p for p in data["posts"] if p["state"] in ("scheduled", "held", "failed", "posting")]
+        upcoming = [p for p in data["posts"] if p["state"] in ("scheduled", "held", "failed", "posting", "draft")]
         if self.picked not in {p["id"] for p in data["posts"]}:
             self.picked = upcoming[0]["id"] if upcoming else None
         self._rebuild()
@@ -194,7 +195,12 @@ class Plugin(Base):
                         and (p["slot"] or p["posted_at"] or "")[:10] == d.isoformat()]
                 lanes.append(self._lane(here[0] if here else None, d))
             cal.append(row)
-        cal.append(ui.meta("j k pick a post · s skip · p post now · m next free slot"))
+        waiting = self._waiting()
+        if waiting:
+            cal.append(ui.label(f"Waiting for you · {len(waiting)}", "k-cal-title", xalign=0))
+            for q in waiting[:6]:
+                cal.append(self._lane(q, None))
+        cal.append(ui.meta("j k pick · a approve · s skip · p post now · m next free slot"))
         cal.set_size_request(330, -1)
 
         p = self._picked_post()
@@ -213,8 +219,12 @@ class Plugin(Base):
         cls = {"posted": "k-done", "failed": "k-bad", "held": "k-bad", "scheduled": "k-set", "posting": "k-soon"}
         slot = p["slot"] or p["posted_at"]
         soon = state == "scheduled" and slot and datetime.fromisoformat(slot) - datetime.now() < timedelta(hours=24)
-        text = f"{'✓ ' if state == 'posted' else ''}{slot[11:16]} {p['tool'] or p['topic'][:14]}"
-        sub = {"posted": "posted", "failed": "failed", "held": "held"}.get(state, _soon(slot) if soon else "")
+        if slot:
+            text = f"{'✓ ' if state == 'posted' else ''}{slot[11:16]} {p['tool'] or p['topic'][:14]}"
+        else:
+            text = f"{SITE[p['site']]} · {p['tool'] or p['topic'][:24]}"
+        sub = {"posted": "posted", "failed": "failed", "held": "held", "draft": "draft: approve it"}.get(
+            state, _soon(slot) if soon else "")
         btn = Gtk.Button()
         btn.add_css_class("k-lane")
         btn.add_css_class("k-soon" if soon else cls.get(state, "k-set"))
@@ -270,7 +280,10 @@ class Plugin(Base):
         if p["held_reason"] or p["error"]:
             st.append(ui.notice(p["held_reason"] or "Couldn't post", p["error"], color="red"))
         acts = []
-        if p["state"] in ("scheduled", "held", "failed", "draft"):
+        if p["state"] in ("draft", "held") and not p["slot"]:
+            acts = [("Approve", lambda: self._do("approve", p["id"]), "primary", "", "a"),
+                    ("Skip", lambda: self._do("skip", p["id"]), "danger", "", "s")]
+        elif p["state"] in ("scheduled", "held", "failed", "draft"):
             if p["scheduler"] in ("kirti", ""):
                 acts = [("Post now", lambda: self._do("publish", p["id"], "--force"), "primary", "", "p"),
                         ("Move", lambda: self._do("move", p["id"], "--at", "next"), "", "", "m"),
@@ -401,10 +414,13 @@ class Plugin(Base):
             rows.sort(key=lambda i: (i["title"].lower(), i["id"]))
         lst = ui.vbox(spacing=6)
         for i in rows:
-            lst.append(ui.hbox(ui.chip(i["kind"], "blue" if i["kind"] == "work" else "gray"),
-                               ui.vbox(ui.label(i["title"], "k-rowt", xalign=0), ui.meta(i["detail"][:120]),
-                                       spacing=1),
-                               ui.label(str(i["score"]), "k-count"), spacing=10, cls="k-row"))
+            text = ui.vbox(ui.label(i["title"], "k-rowt", xalign=0), ui.meta(i["detail"][:120]), spacing=1)
+            text.set_hexpand(True)
+            row = ui.hbox(ui.chip(i["kind"], "blue" if i["kind"] == "work" else "gray"), text,
+                          ui.label(str(i["score"]), "k-count"), spacing=10, cls="k-row")
+            if i["kind"] != "work":   # the writer writes about tools; a work lesson is yours to write
+                row.append(ui.button("Write", lambda iid=i["id"]: self._do("write", iid)))
+            lst.append(row)
         if not rows:
             lst.append(ui.meta(f"No ideas match “{q}”." if q else
                                "No ideas yet. Add one above; Kīrti will also find them in Vayu's releases."))
@@ -499,13 +515,17 @@ class Plugin(Base):
         self.week0 += timedelta(days=days)
         self._rebuild()
 
+    def _waiting(self):
+        return [p for p in self.data["posts"] if p["state"] in ("draft", "held") and not p["slot"]]
+
     def _week_posts(self):
         lo, hi = self.week0.isoformat(), (self.week0 + timedelta(days=14)).isoformat()
         return [p for p in self.data["posts"] if p["state"] != "skipped"
-                and lo <= (p["slot"] or p["posted_at"] or "")[:10] < hi]
+                and lo <= (p["slot"] or p["posted_at"] or "")[:10] < hi] + self._waiting()
 
     def _do(self, *args):
-        name = {"publish": "Posting", "skip": "Skipping", "move": "Moving"}.get(args[0], args[0])
+        name = {"publish": "Posting", "skip": "Skipping", "move": "Moving", "approve": "Approving",
+                "write": "Writing (about a minute)"}.get(args[0], args[0])
         self.set_status(f"{name}…")
 
         def work():
@@ -535,6 +555,10 @@ class Plugin(Base):
             if ids:
                 i = ids.index(self.picked) if self.picked in ids else -1
                 self._pick(ids[(i + (1 if name == "j" else -1)) % len(ids)])
+            return True
+        if self.tab == "Week" and p and name == "a":
+            if p["state"] in ("draft", "held") and not p["slot"]:
+                self._do("approve", p["id"])
             return True
         if self.tab == "Week" and p and name in ("s", "p", "m") and p["scheduler"] in ("kirti", ""):
             if p["state"] in ("posted", "posting", "skipped"):

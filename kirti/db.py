@@ -74,6 +74,8 @@ DEFAULTS = {
     "slot.x": "20:00",
     "notice_hours": "12",
     "late_grace_hours": "3",       # a slot missed by more than this moves to the next one
+    "harvest_days": "14",          # a repo seen for the first time: only this far back
+    "write_min_score": "60",       # the daily run writes only ideas scoring this or more
 }
 
 

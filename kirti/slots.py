@@ -151,6 +151,26 @@ def arm(con, pid):
     return True
 
 
+def auto_timer(install=True):
+    """kirti-auto.timer: the daily harvest-and-write run, at 10:30 (or when the laptop wakes after it)."""
+    u = paths.units_dir()
+    if install:
+        _write(u / "kirti-auto.service", "[Unit]\nDescription=Kīrti: harvest ideas and write the best one\n\n"
+               f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} auto\nTimeoutStartSec=30min\n")
+        _write(u / "kirti-auto.timer", "[Unit]\nDescription=Kīrti: the daily run\n\n[Timer]\n"
+               "OnCalendar=*-*-* 10:30:00\nPersistent=true\nRandomizedDelaySec=10min\n\n"
+               "[Install]\nWantedBy=timers.target\n")
+        _systemctl("daemon-reload")
+        r = _systemctl("enable", "--now", "kirti-auto.timer")
+        print("the daily run is on (10:30)" if r.returncode == 0 else f"systemctl: {r.stderr.strip()}")
+    else:
+        _systemctl("disable", "--now", "kirti-auto.timer")
+        for n in ("kirti-auto.timer", "kirti-auto.service"):
+            (u / n).unlink(missing_ok=True)
+        _systemctl("daemon-reload")
+        print("the daily run is off")
+
+
 def disarm(pid):
     names = [f"kirti-{k}-{pid}.timer" for k in ("publish", "notice")]
     _systemctl("disable", "--now", *names)

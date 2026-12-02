@@ -22,9 +22,10 @@ window shows the week, what went out and who answered.
 
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
-**Status: 0.1, early.** Scheduling, publishing, the window and the network
-view work. Writing posts by itself from your releases, reading back each
-post's reach, and the phone (ekatva) come next: see [PLAN.md](#roadmap).
+**Status: 0.2, early.** Scheduling, publishing, the window, the network view
+and the writer work: Kīrti finds what's new in your public tool repos and
+drafts the posts itself. Reading back each post's reach and the phone
+(ekatva) come next: see the [roadmap](#roadmap).
 
 ## Contents
 
@@ -55,6 +56,18 @@ post's reach, and the phone (ekatva) come next: see [PLAN.md](#roadmap).
   moves it to the next free slot and tells you.
 - **The network.** The people you reached on LinkedIn and X, who accepted,
   and who to say hello to (you write that message yourself; Kīrti never does).
+- **It writes them.** `kirti harvest` reads your public tool repos (new tags,
+  the CHANGELOG's Unreleased notes, commits with a `Lesson:` line) and turns
+  them into scored ideas, one per tool. `kirti write ID` has Claude Code
+  (`claude -p`, read-only tools, in that repo) draft both posts in your voice
+  (`~/.config/kirti/voice.md`), citing where each claim comes from. Kīrti then
+  checks the lengths, the link and your private list, and holds a draft that
+  guesses at your own experience. The image is a screenshot the writer picks,
+  or a card made from the post.
+- **The daily run.** `kirti auto --install` runs at 10:30: harvest, then write
+  the best idea if the week has room (one a day at most, never about a tool
+  posted in the last two weeks). At Veto its posts are scheduled at least 12 h
+  out, so the notice always comes first.
 - **Ideas.** Note a lesson from work or anything worth a post. A work idea
   that names anything on your private list is held, never posted.
 
@@ -97,6 +110,7 @@ Design "Desk": one large panel with five tabs.
 | `s` | Skip the picked post (asks first) |
 | `p` | Post the picked post now (asks first) |
 | `m` | Move the picked post to the next free slot |
+| `a` | Approve the picked draft (it gets the next free slot) |
 | `o` | Open the picked post's link |
 | `r` | Reload posts, people and ideas |
 | `/` | Search the list on this tab |
@@ -113,8 +127,13 @@ kirti slots                       # the next free slots per site
 kirti skip ID… | kirti move ID --at next
 kirti publish ID --dry-run        # every step but the last click; the draft is discarded
 kirti idea "Lesson: …"            # something to post about later
+kirti harvest [repo…]             # new tags, changelog notes and lessons, as ideas
+kirti write ID [--at draft]       # draft an idea's posts, then follow the auto level
+kirti approve ID…                 # a draft gets the next free slot
+kirti auto [--install|--uninstall] # the daily run (harvest + write the best idea)
 kirti import [--history]          # the network skill's ledger (contacted.csv)
-kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle
+kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle,
+                                  # repos, harvest_days, write_min_score
 ```
 
 ## How sure is "on its own"?
@@ -131,6 +150,7 @@ Whatever the level, a post the privacy check flags is held for you.
 ## Files
 
 - `~/.local/share/kirti/kirti.db`: posts, people, ideas, settings (SQLite).
+- `~/.config/kirti/voice.md`: how you write; the writer follows it (made on first use).
 - `~/.config/kirti/private.txt`: words a work post must never carry (one per
   line); `~/.config/git/private-patterns` is read too.
 - `~/.config/systemd/user/kirti-*.timer`: one per scheduled post (and its notice).
@@ -148,8 +168,7 @@ it through the same command, so the window, timers and agents always agree.
 
 ## Roadmap
 
-1. **Writer**: drafts from new tags, changelog entries and commit lessons,
-   with images from each tool's demo mode.
+1. ~~**Writer**~~: done in 0.2. Next: images from each tool's demo mode.
 2. **Tracker**: each post's reach after 1 h, 24 h and 7 d; slots learned
    from your own numbers.
 3. **Networker**: the daily outreach run from the window.

@@ -47,6 +47,9 @@ db.add_post(con, topic="Vyom 0.13: panels that never cover each other", tool="vy
 pid = db.add_post(con, topic="Lesson: cursor pagination beats offsets", kind="work", site="linkedin", text="📉 …",
                   state="held", slot=at(9, "09:00"), scheduler="kirti")
 db.update_post(con, pid, held_reason="It names a client")
+db.add_post(con, topic="Vyom 0.13.1: panels that behave like windows", tool="vyom", kind="release", site="linkedin",
+            text="🪟 My Wayland panels now behave like windows.\n\n🧭 Each workspace keeps its own panels.", state="draft",
+            image=img, source={"repo": "vyom", "tag": "v0.13.1", "idea": 1})
 for i, (name, head, cat, status) in enumerate([
         ("Meera Iyer", "HR · hiring a founding backend engineer (Node, AI)", "recruiter", "accepted"),
         ("Arjun Dev", "CTO · voice agents for banks", "founder", "accepted"),

@@ -13,7 +13,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from kirti import cli, db, importer, publish, slots
+import subprocess
+
+from kirti import cli, db, importer, publish, slots, writer
 
 
 class Env(unittest.TestCase):
@@ -298,6 +300,154 @@ class ListAndImport(Env):
         con = db.connect()
         self.assertEqual({r["scheduler"] for r in con.execute("SELECT scheduler FROM posts")}, {"linkedin", "external"})
         self.assertFalse(self.sysd.exists())
+
+
+GOOD = {"topic": "demo 0.2: a made-up release", "linkedin": "🧪 demo 0.2 is out.\n\n✨ It does a thing.\n\n"
+        "https://demo.example.dev/\n\n#OpenSource", "x": "🧪 demo 0.2: it does a thing.\n\nhttps://demo.example.dev/",
+        "card": {"title": "demo 0.2", "points": ["It does a thing"]}, "facts": ["CHANGELOG 0.2"], "guesses": []}
+
+
+class Writer(Env):
+    """The harvester and writer, on a made-up repo with fake gh, claude and chromium."""
+
+    def setUp(self):
+        super().setUp()
+        home = self.t / "repos"
+        self.repo = home / "personal" / "demo"
+        self.repo.mkdir(parents=True)
+        g = ["git", "-C", str(self.repo)]
+        run = lambda *a: subprocess.run([*g, *a], check=True, capture_output=True)
+        run("init", "-q")
+        run("config", "user.email", "demo@example.org")
+        run("config", "user.name", "Demo")
+        run("config", "commit.gpgsign", "false")
+        run("config", "core.hooksPath", "/dev/null")
+        run("remote", "add", "origin", "git@github.com:Theyashsawarkar/demo.git")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs" / "CNAME").write_text("demo.example.dev\n")
+        (self.repo / "site.toml").write_text('name = "demo"\nkind = "a made-up tool"\n')
+        (self.repo / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n- A new switch.\n\n"
+                                                "## 0.2.0 (2026-12-01)\n\n- It does a thing.\n")
+        run("add", "-A")
+        run("commit", "-qm", "Fix the thing\n\nWhy: the socket was shared with a helper.")
+        run("tag", "v0.2.0")
+        run("commit", "-q", "--allow-empty", "-m", "Tidy\n\nLesson: measure before caching.")
+        gh = self.t / "gh"
+        gh.write_text("#!/bin/sh\ncase \"$1\" in auth) echo tok;; *) echo ${FAKE_VIS:-PUBLIC};; esac\n")
+        gh.chmod(0o755)
+        self.drafts = self.t / "drafts.json"
+        self.drafts.write_text(json.dumps([GOOD]))
+        self.clog = self.t / "claude.log"
+        more = {"KIRTI_REPOS_HOME": str(home), "KIRTI_GH": str(gh), "FAKE_DRAFT": str(self.drafts),
+                "FAKE_CLAUDE_LOG": str(self.clog), "KIRTI_CLAUDE": f"{sys.executable} {HERE / 'fake_claude.py'}",
+                "KIRTI_CHROMIUM": f"{sys.executable} {HERE / 'fake_chromium.py'}",
+                "KIRTI_IMAGES": str(self.t / "images")}
+        self.old.update({k: os.environ.get(k) for k in [*more, "FAKE_VIS"]})
+        os.environ.update(more)
+        os.environ.pop("FAKE_VIS", None)
+
+    def test_harvest_finds_release_features_and_lessons_once(self):
+        out = self.run_cli("harvest")
+        self.assertIn("demo v0.2.0", out)
+        self.assertIn("What's new in demo", out)
+        self.assertEqual(out.count("Lesson from demo"), 2)  # the Why: fix and the Lesson: line
+        rel = db.connect().execute("SELECT detail FROM ideas WHERE kind='release'").fetchone()[0]
+        self.assertIn("It does a thing", rel)
+        self.assertIn("Nothing new", self.run_cli("harvest"))
+
+    def test_many_tags_make_one_release_idea(self):
+        g = ["git", "-C", str(self.repo)]
+        for v in ("v0.2.1", "v0.2.2"):
+            subprocess.run([*g, "tag", v], check=True)
+        out = self.run_cli("harvest")
+        self.assertIn("demo v0.2.2 (and 2 release(s) before it)", out)
+        con = db.connect()
+        rows = con.execute("SELECT score, detail FROM ideas WHERE kind='release'").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["score"], 85)  # 0.2.0 is among them
+        self.assertIn("It does a thing", rows[0]["detail"])
+
+    def test_private_repos_are_never_read(self):
+        os.environ["FAKE_VIS"] = "PRIVATE"
+        self.assertIn("Nothing new", self.run_cli("harvest"))
+
+    def test_write_schedules_after_the_notice_and_uses_a_card(self):
+        self.run_cli("harvest")
+        iid = db.connect().execute("SELECT id FROM ideas WHERE kind='release'").fetchone()[0]
+        out = self.run_cli("write", str(iid))
+        self.assertIn("linkedin: scheduled", out)
+        self.assertIn("x: scheduled", out)
+        con = db.connect()
+        posts = con.execute("SELECT * FROM posts ORDER BY id").fetchall()
+        self.assertEqual([p["state"] for p in posts], ["scheduled", "scheduled"])
+        earliest = datetime.now() + timedelta(hours=12)
+        self.assertTrue(all(datetime.fromisoformat(p["slot"]) > earliest for p in posts))
+        self.assertTrue(posts[0]["image"].endswith("card.png"))
+        self.assertTrue((Path(posts[0]["image"]).parent / "card.html").exists())
+        self.assertEqual(con.execute("SELECT state FROM ideas WHERE id=?", (iid,)).fetchone()[0], "written")
+        call = json.loads(self.clog.read_text().splitlines()[0])
+        self.assertEqual(Path(call["cwd"]).resolve(), self.repo.resolve())
+        self.assertIn("https://demo.example.dev/", call["prompt"])
+        self.assertNotIn("Write", call["argv"])  # read-only tools
+        self.assertEqual(self.calls(), [])        # the writer never touches the browser
+
+    def test_a_picked_screenshot_is_used_and_a_made_up_one_is_not(self):
+        shots = self.repo / "assets" / "screenshots"
+        shots.mkdir(parents=True)
+        (shots / "main.png").write_bytes(b"png")
+        self.drafts.write_text(json.dumps([dict(GOOD, image="assets/screenshots/main.png")]))
+        self.run_cli("harvest")
+        self.run_cli("write", "1", "--at", "draft")
+        self.assertTrue(db.post(db.connect(), 1)["image"].endswith("main.png"))
+        self.assertIn("main.png", json.loads(self.clog.read_text().splitlines()[0])["prompt"])
+        self.assertTrue(writer.screenshot_for(self.repo, {"image": "../../etc/passwd"}) is None)
+
+    def test_bad_draft_gets_a_second_try_then_is_held(self):
+        long = dict(GOOD, x="🧪 " * 200, linkedin=GOOD["linkedin"] + "\nhttps://elsewhere.example.com/")
+        self.drafts.write_text(json.dumps([long, long]))
+        self.run_cli("harvest")
+        iid = db.connect().execute("SELECT id FROM ideas WHERE kind='release'").fetchone()[0]
+        out = self.run_cli("write", str(iid))
+        self.assertIn("held", out)
+        self.assertEqual(len(self.clog.read_text().splitlines()), 2)
+        second = json.loads(self.clog.read_text().splitlines()[1])["prompt"]
+        self.assertIn("the X post weighs", second)
+        self.assertIn("use only https://demo.example.dev/", second)
+        self.assertFalse(self.sysd.exists())  # nothing armed
+
+    def test_guesses_hold_the_draft(self):
+        self.drafts.write_text(json.dumps([dict(GOOD, guesses=["I use it every day"])]))
+        self.run_cli("harvest")
+        iid = db.connect().execute("SELECT id FROM ideas WHERE kind='release'").fetchone()[0]
+        self.assertIn("guesses at your own experience", self.run_cli("write", str(iid)))
+
+    def test_ask_level_keeps_drafts_until_approved(self):
+        self.run_cli("set", "auto_level", "ask")
+        self.run_cli("harvest")
+        iid = db.connect().execute("SELECT id FROM ideas WHERE kind='release'").fetchone()[0]
+        self.assertIn("waiting for you", self.run_cli("write", str(iid)))
+        self.assertFalse(self.sysd.exists())
+        self.assertIn("scheduled", self.run_cli("approve", "1"))
+
+    def test_auto_writes_one_a_day_at_most(self):
+        out = self.run_cli("auto")
+        self.assertIn("scheduled", out)
+        self.assertIn("already", self.run_cli("auto"))
+        self.assertEqual(len(self.clog.read_text().splitlines()), 1)
+
+    def test_auto_skips_a_tool_posted_about_lately(self):
+        db.add_post(db.connect(), topic="demo before", site="linkedin", text="t", tool="demo", state="posted")
+        db.connect().commit()
+        self.assertIn("no idea scores high enough", self.run_cli("auto"))
+
+    def test_x_weight(self):
+        self.assertEqual(writer.x_weight("ab"), 2)
+        self.assertEqual(writer.x_weight("🧪"), 2)
+        self.assertEqual(writer.x_weight("see https://a.example.org/very/long/path"), 4 + 23)
+
+    def test_tool_posts_may_say_client(self):
+        self.assertEqual(writer.check(dict(GOOD, x="🔌 an MCP client\nhttps://demo.example.dev/"),
+                                      "https://demo.example.dev/", cli.private_words(generic=False)), [])
 
 
 if __name__ == "__main__":
