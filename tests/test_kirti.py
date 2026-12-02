@@ -107,11 +107,56 @@ class Add(Env):
         self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
         self.assertEqual(db.post(db.connect(), 1)["state"], "skipped")
 
+    def test_draft_has_no_slot_or_timer(self):
+        out = self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "draft")
+        self.assertIn("draft (no slot, no timer)", out)
+        self.assertFalse(self.sysd.exists())  # systemctl never ran
+        p = db.post(db.connect(), 1)
+        self.assertEqual((p["state"], p["slot"] or ""), ("draft", ""))
+        self.run_cli("move", "1", "--at", "next")
+        self.assertEqual(db.post(db.connect(), 1)["state"], "scheduled")
+        self.assertIn("back to a draft", self.run_cli("move", "1", "--at", "draft"))
+        self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
+        self.assertEqual(self.calls(), [])
+
 
 class Publish(Env):
     def test_split_link(self):
         self.assertEqual(publish.split_link("a\n\nb\nhttps://x.y/z\n"), ("a\n\nb", "https://x.y/z"))
         self.assertEqual(publish.split_link("see https://x.y inline"), ("see https://x.y inline", ""))
+
+    def test_linkedin_image_falls_back_to_the_hidden_input(self):
+        img = self.t / "card.png"
+        img.write_bytes(b"png")
+        self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "One\nTwo", "--image", str(img),
+                     "--at", "now")
+        ups = [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"] if s["do"] == "upload"]
+        self.assertEqual([("ref" in u, u.get("selector")) for u in ups], [(True, None), (False, publish.LI_FILE)])
+        self.assertEqual(db.post(db.connect(), 1)["state"], "posted")
+
+    def test_linkedin_image_that_never_attaches_fails_before_typing(self):
+        img = self.t / "card.png"
+        img.write_bytes(b"png")
+        os.environ["FAKE_NO_IMAGE"] = "1"
+        try:
+            out = self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "One", "--image", str(img),
+                               "--at", "now")
+        finally:
+            del os.environ["FAKE_NO_IMAGE"]
+        self.assertIn("didn't attach", out)
+        self.assertEqual(db.post(db.connect(), 1)["state"], "failed")
+        self.assertFalse(any(s["do"] == "type" for c in self.calls() if c["tool"] == "act"
+                             for s in c["args"]["steps"]))
+
+    def test_linkedin_garbled_text_is_discarded_not_posted(self):
+        os.environ["FAKE_GARBLE"] = "1"
+        out = self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "One\nTwo #tags", "--at", "now")
+        self.assertIn("differ", out)
+        self.assertEqual(db.post(db.connect(), 1)["state"], "failed")
+        clicked = [s.get("ref") for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
+                   if s["do"] == "click"]
+        self.assertNotIn("e6", clicked)  # never Post
+        self.assertIn("e7", clicked)     # Discard
 
     def test_linkedin_now(self):
         img = self.t / "card.png"

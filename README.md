@@ -108,7 +108,7 @@ Design "Desk": one large panel with five tabs.
 ```sh
 kirti status                      # what's next, counts
 kirti list [words] [--state posted] [--site x] [--sort newest|oldest|soonest|name|name-desc|reach]
-kirti add --topic "Vyom 0.13" --text post.txt [--x-text x.txt] --image card.png [--at next|now|"tue 9:00"]
+kirti add --topic "Vyom 0.13" --text post.txt [--x-text x.txt] --image card.png [--at next|now|draft|"tue 9:00"]
 kirti slots                       # the next free slots per site
 kirti skip ID… | kirti move ID --at next
 kirti publish ID --dry-run        # every step but the last click; the draft is discarded

@@ -45,6 +45,17 @@ def _one(found, want_role=None, exclude=()):
 
 # ───────────────────────── LinkedIn ─────────────────────────
 
+LI_FILE = "input[type=file][accept*=image]"
+
+
+def _li_editor_ready(b):
+    """True when LinkedIn's image Editor is open with its Next button enabled (it can be in a shadow root)."""
+    v = b.js("(()=>{let ok=false;const walk=r=>{for(const el of r.querySelectorAll('*')){if(el.shadowRoot)"
+             "walk(el.shadowRoot);if(el.localName==='button'&&el.innerText.trim()==='Next'&&!el.disabled)ok=true}};"
+             "walk(document);return ok})()")
+    return v is True
+
+
 def linkedin(b: Browser, text, image="", dry_run=False):
     b.open("https://www.linkedin.com/feed/")
     b.wait(3500)
@@ -56,19 +67,36 @@ def linkedin(b: Browser, text, image="", dry_run=False):
         media = _one(b.find("Media", role="button"))
         if not media:
             raise PublishError("LinkedIn: the composer's Media button wasn't found")
-        b.act([{"do": "upload", "ref": media, "paths": [str(image)]}, {"do": "wait", "ms": 3500}])
+        # LinkedIn's Media click makes a hidden file input, sometimes seconds later, and often
+        # doesn't take the files itself (seen 2026-12-02): once the input is there, set them on it.
+        for _ in range(4):
+            if _li_editor_ready(b):
+                break
+            if b.js(f"!!document.querySelector('{LI_FILE}')") is True:
+                b.act([{"do": "upload", "selector": LI_FILE, "force": True, "paths": [str(image)]},
+                       {"do": "wait", "ms": 4000}])
+            else:
+                b.act([{"do": "upload", "ref": media, "paths": [str(image)]}, {"do": "wait", "ms": 3500}])
+        else:
+            if not _li_editor_ready(b):
+                raise PublishError("LinkedIn: the image didn't attach (the image editor never opened)")
         nxt = _one(b.find("Next", role="button"))
         if nxt:
             b.act([{"do": "click", "ref": nxt}, {"do": "wait", "ms": 2000}])
     editor = _one(b.find("textbox", role="textbox"), exclude=("Search",))
     if not editor:
         raise PublishError("LinkedIn: the post editor wasn't found")
-    b.act([{"do": "type", "ref": editor, "value": text}, {"do": "wait", "ms": 1500}])
-    # The text is in the editor: its first and last lines can be found.
-    lines = [line for line in text.splitlines() if line.strip()]
-    for probe in (lines[0][:40], lines[-1][-30:]):
-        if not b.find(probe.strip()):
-            raise PublishError(f"LinkedIn: the editor doesn't show {probe!r}")
+    b.act([{"do": "type", "ref": editor, "value": text, "clear": True}, {"do": "wait", "ms": 1500}])
+    # The text is in the editor: read it back (hashtags become links, so compare plain text).
+    shown = b.js("(()=>{let t='';const walk=r=>{for(const el of r.querySelectorAll('*')){if(el.shadowRoot)"
+                 "walk(el.shadowRoot);if(!t&&el.matches('[contenteditable=true][role=textbox]'))t=el.innerText}};"
+                 "walk(document);return t})()")
+    flat = " ".join(str(shown or "").split())
+    missing = [line for line in text.splitlines() if line.strip() and " ".join(line.split()) not in flat]
+    if missing:
+        _discard_linkedin(b)
+        raise PublishError(f"LinkedIn: the editor doesn't show {missing[0][:60]!r}"
+                           f" ({len(missing)} line(s) differ)")
     if dry_run:
         _discard_linkedin(b)
         return {"url": "", "dry_run": True}

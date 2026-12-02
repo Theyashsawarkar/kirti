@@ -96,7 +96,9 @@ def cmd_add(a):
         pid = db.add_post(con, topic=a.topic, site=site, text=texts[site], kind=a.kind, tool=a.tool, image=image,
                           state="draft")
         made.append(pid)
-        if when == "now":
+        if when in ("now", "draft"):
+            if when == "draft":
+                print(f"#{pid} {site}: draft (no slot, no timer)")
             continue
         slot = slots.free_slots(con, site, n=1, ignore=pid)[0] if when == "next" else when
         db.update_post(con, pid, state="scheduled", slot=slot.isoformat(timespec="minutes"), scheduler="kirti")
@@ -130,6 +132,10 @@ def cmd_move(a):
     when = slots.parse_when(a.at)
     if when == "now":
         return publish(con, a.id, force=True)
+    if when == "draft":
+        slots.disarm(a.id)
+        db.update_post(con, a.id, state="draft", slot="", held_reason="")
+        return print(f"#{a.id}: back to a draft (no slot, no timer)")
     slot = slots.free_slots(con, p["site"], n=1, ignore=a.id)[0] if when == "next" else when
     slots.disarm(a.id)
     db.update_post(con, a.id, state="scheduled", slot=slot.isoformat(timespec="minutes"), scheduler="kirti",
@@ -373,7 +379,7 @@ def main(argv=None):
     s.add_argument("--text", required=True, help="a file, or the text itself")
     s.add_argument("--x-text", help="X's own text (a file or the text); default --text")
     s.add_argument("--image", default="")
-    s.add_argument("--at", default="next", help="'next' (best free slot), 'now', 'tue 9:00', 'YYYY-MM-DD HH:MM'")
+    s.add_argument("--at", default="next", help="'next' (best free slot), 'now', 'draft' (no slot), 'tue 9:00', 'YYYY-MM-DD HH:MM'")
     s.add_argument("--tool", default="")
     s.add_argument("--kind", default="manual", choices=["release", "feature", "fix", "lesson", "work", "manual"])
     s.set_defaults(fn=cmd_add)

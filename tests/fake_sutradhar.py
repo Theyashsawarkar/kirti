@@ -7,6 +7,8 @@ import os
 import sys
 
 buf = []          # X editor contents, one char per item
+li_text = []      # what was typed into LinkedIn's editor
+li = {"image": False, "input": False}  # LinkedIn: did the image reach the hidden file input?
 FINDS = {
     "Start a post": 'e1  button "Start a post"',
     "Media": 'e2  button "Media"',
@@ -34,15 +36,29 @@ def answer(tool, a):
                 buf.pop()
             elif s["do"] == "press" and s["keys"] == "Enter":
                 buf.append("\n")
+            elif s["do"] == "type" and s.get("ref") == "e4":
+                li_text.append(s["value"] if not os.environ.get("FAKE_GARBLE") else s["value"][:-3])
             elif (s["do"] == "type" and "tweetTextarea" in s.get("selector", "")
                   and not os.environ.get("FAKE_GARBLE")):
                 buf.extend(s["value"])
+            if s["do"] == "upload" and "accept*=image" in s.get("selector", ""):
+                li["image"] = not os.environ.get("FAKE_NO_IMAGE")
+            elif s["do"] == "upload" and not os.environ.get("FAKE_MEDIA_STICKY"):
+                li["input"] = True  # today's LinkedIn: Media makes the input but doesn't attach
+            elif s["do"] == "upload":
+                li["image"] = True
             out.append(f"{i}. {s['do']}: ok")
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
         if "tweetTextarea" in c:
             return json.dumps(json.dumps("".join(buf))), False
+        if "role=textbox" in c:
+            return json.dumps("".join(li_text)), False
+        if c.startswith("!!document.querySelector"):
+            return json.dumps(li["input"]), False
+        if "innerText.trim()==='Next'" in c:
+            return json.dumps(li["image"]), False
         if "View post" in c:
             return json.dumps("https://www.linkedin.com/feed/update/urn:li:activity:1/"), False
         if "article" in c:

@@ -59,10 +59,10 @@ def free_slots(con, site, after=None, n=3, ignore=None):
 
 
 def parse_when(s, now=None):
-    """'2026-12-08 09:00', 'tue 9:00', 'tomorrow 20:00', 'next' (best free slot) or 'now'."""
+    """'2026-12-08 09:00', 'tue 9:00', 'tomorrow 20:00', 'next' (best free slot), 'now' or 'draft' (no slot)."""
     now = now or datetime.now()
     s = s.strip().lower()
-    if s in ("now", "next"):
+    if s in ("now", "next", "draft"):
         return s
     for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
         try:
