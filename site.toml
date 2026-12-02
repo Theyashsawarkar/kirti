@@ -1,0 +1,11 @@
+# The project website (docs/, GitHub Pages): built by scripts/build-site.py
+name = "kirti"
+sanskrit = "कीर्ति"
+meaning = "renown, a good name"
+tagline = "Your posts and network, on time, on their own: Vayu's changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you."
+color = "peach"
+kind = "a Vyom tool"
+logo = "assets/logo.svg"
+shloka = "मृत्युः सर्वहरश्चाहमुद्भवश्च भविष्यताम् ।\nकीर्तिः श्रीर्वाक्च नारीणां स्मृतिर्मेधा धृतिः क्षमा ॥"
+shloka_meaning = "Among the feminine qualities, I am renown (kīrti), fortune and speech, memory, intelligence, steadfastness and forbearance."
+shloka_source = "Bhagavad Gītā 10.34"

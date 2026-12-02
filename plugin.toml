@@ -1,0 +1,8 @@
+name = "kirti"
+title = "Kīrti"
+description = "Your posts and network, on time, on their own: a week calendar of LinkedIn and X posts, what went out and how far it reached, and the people you reached."
+version = "0.1.0"
+vyom = "0.13.0"
+icon = "\U000f00e6"
+color = "peach"
+requires = ["sutradhar"]

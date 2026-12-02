@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kirti · Your posts and network, on time, on their own: Vayu&#x27;s changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you.</title>
+<meta name="description" content="Your posts and network, on time, on their own: Vayu&#x27;s changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you.">
+<meta property="og:title" content="kirti · Your posts and network, on time, on their own: Vayu&#x27;s changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you.">
+<meta property="og:description" content="Your posts and network, on time, on their own: Vayu&#x27;s changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you.">
+<meta name="theme-color" content="#0e0f11">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Tiro+Devanagari+Sanskrit&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/site.css">
+<style>:root{--tool:#f7b07d}</style>
+</head>
+<body class="home">
+<div class="backdrop none" aria-hidden="true"></div>
+<header class="top"><div class="in">
+<a class="brand" href="index.html"><img src="assets/logo.svg" alt=""><span>kirti <small>कीर्ति</small></span></a>
+<nav><a href="index.html" class="on">Overview</a><a href="changelog.html" class="">Changelog</a><a href="adr/index.html" class=" hide">Decisions</a><a class="gh" href="https://github.com/Theyashsawarkar/kirti">GitHub</a></nav></div></header>
+<header class="hero">
+<img class="logo" src="assets/logo.svg" alt="kirti logo" width="104" height="104">
+<h1>kirti</h1>
+<div class="sa"><b lang="sa">कीर्ति</b> <i>“renown, a good name”</i> · a Vyom tool</div>
+<p class="lead">Your posts and network, on time, on their own: Vayu&#x27;s changes become LinkedIn and X posts at the hour they reach the most people, and the right people hear of you.</p>
+<figure class="shloka"><p lang="sa">मृत्युः सर्वहरश्चाहमुद्भवश्च भविष्यताम् ।<br>कीर्तिः श्रीर्वाक्च नारीणां स्मृतिर्मेधा धृतिः क्षमा ॥</p><figcaption>Among the feminine qualities, I am renown (kīrti), fortune and speech, memory, intelligence, steadfastness and forbearance. <cite>Bhagavad Gītā 10.34</cite></figcaption></figure>
+<div class="cta"><a class="btn primary" href="#install">Install</a><a class="btn" href="https://github.com/Theyashsawarkar/kirti">Source on GitHub</a><a class="btn" href="changelog.html">What's new</a></div>
+<div class="meta"><span>not released yet</span><span><b>MIT</b> license</span></div>
+</header>
+
+<div class="wrap"><aside class="toc"><b>On this page</b><a class="l2" href="#what-it-does">What it does</a><a class="l2" href="#install">Install</a><a class="l2" href="#the-window">The window</a><a class="l2" href="#keys">Keys</a><a class="l2" href="#from-the-shell">From the shell</a><a class="l2" href="#how-sure-is-on-its-own">How sure is &quot;on its own&quot;?</a><a class="l2" href="#files">Files</a><a class="l2" href="#how-it-works">How it works</a><a class="l2" href="#roadmap">Roadmap</a><a class="l2" href="#license">License</a></aside><article>
+<h1 id="kirti"><a class="anchor" href="#kirti">#</a>kirti</h1>
+<p><strong>Your posts and network, on time, on their own.</strong> Kīrti turns what you build into LinkedIn and X posts, puts each one out at the hour it reaches the most people, through your own browser (signed in as you, with <a href="https://github.com/Theyashsawarkar/sutradhar">sutradhar</a>), and keeps the people you reach in one place. A <a href="https://github.com/Theyashsawarkar/vyom">Vyom</a> window shows the week, what went out and who answered.</p>
+<blockquote><p><em>Kīrti</em> (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.</p></blockquote>
+<p><strong>Status: 0.1, early.</strong> Scheduling, publishing, the window and the network view work. Writing posts by itself from your releases, reading back each post's reach, and the phone (ekatva) come next: see <a href="#roadmap">PLAN.md</a>.</p>
+<h2 id="what-it-does"><a class="anchor" href="#what-it-does">#</a>What it does</h2>
+<ul><li><strong>A week of posts.</strong> Posts go out on the days and at the hours you choose (Tuesday to Thursday, 9:00 on LinkedIn and 20:00 on X by default), at most three a week per site, one per day. <code>kirti slots</code> shows the next free ones.</li><li><strong>Veto by default.</strong> A notice 12 hours ahead says what goes out and when, with Skip on it. Do nothing and it goes.</li><li><strong>Your own browser.</strong> Posts go out through sutradhar in the browser you're signed in to: no API keys, no paid API, nothing logging in as you. The text is checked in the page before the last click.</li><li><strong>X's ways.</strong> A link in an X post cuts its reach, so a line that is only a link comes out of the post and goes in a reply under it.</li><li><strong>A slot the laptop slept through</strong> isn't posted late at night: Kīrti moves it to the next free slot and tells you.</li><li><strong>The network.</strong> The people you reached on LinkedIn and X, who accepted, and who to say hello to (you write that message yourself; Kīrti never does).</li><li><strong>Ideas.</strong> Note a lesson from work or anything worth a post. A work idea that names anything on your private list is held, never posted.</li></ul>
+<h2 id="install"><a class="anchor" href="#install">#</a>Install</h2>
+<p>Needs Python 3.11+, <a href="https://github.com/Theyashsawarkar/vyom">Vyom</a> 0.13+ for the window, <a href="https://github.com/Theyashsawarkar/sutradhar">sutradhar</a> with its extension in your browser, and systemd's user manager for the timers.</p>
+<pre class="code" data-lang="sh"><code>git clone https://github.com/Theyashsawarkar/kirti ~/.local/share/vyom/plugins/kirti
+ln -s ~/.local/share/vyom/plugins/kirti/bin/kirti ~/.local/bin/kirti
+kirti set x_handle &lt;your X handle&gt;
+kirti doctor</code></pre>
+<p>Open the window with <code>vyom kirti</code>.</p>
+<h2 id="the-window"><a class="anchor" href="#the-window">#</a>The window</h2>
+<p>Design "Desk": one large panel with five tabs.</p>
+<ul><li><strong>Week</strong>: two weeks of your posting days, one lane per site. A post due within a day is yellow (you can still skip it), posted is green, held or failed is red. Beside the calendar, the picked post as LinkedIn and X show it (LinkedIn's "…see more" fold, X's reply), its checks and where it came from, with Post now, Move and Skip.</li><li><strong>Posted</strong>: what went out, with search (any words, any order) and sort.</li><li><strong>Network</strong>: today's and this week's requests against their limits, then everyone, with the accepted founders and recruiters first ("say hello").</li><li><strong>Ideas</strong>: add a lesson or a note; search and sort what's waiting.</li><li><strong>Settings</strong>: opens read-only; Edit unlocks the automation level and posts a week.</li></ul>
+<h2 id="keys"><a class="anchor" href="#keys">#</a>Keys</h2>
+<div class="table"><table><thead><tr><th>Key</th><th>What it does</th></tr></thead><tbody><tr><td><code>j</code> / <code>k</code></td><td>Pick the next / previous post in the week</td></tr><tr><td><code>s</code></td><td>Skip the picked post (asks first)</td></tr><tr><td><code>p</code></td><td>Post the picked post now (asks first)</td></tr><tr><td><code>m</code></td><td>Move the picked post to the next free slot</td></tr><tr><td><code>o</code></td><td>Open the picked post's link</td></tr><tr><td><code>r</code></td><td>Reload posts, people and ideas</td></tr><tr><td><code>/</code></td><td>Search the list on this tab</td></tr><tr><td><code>Tab</code> / <code>Shift+Tab</code></td><td>Next / previous tab (Vyom's)</td></tr><tr><td><code>Esc</code></td><td>Close</td></tr></tbody></table></div>
+<h2 id="from-the-shell"><a class="anchor" href="#from-the-shell">#</a>From the shell</h2>
+<pre class="code" data-lang="sh"><code>kirti status                      # what&#x27;s next, counts
+kirti list [words] [--state posted] [--site x] [--sort newest|oldest|soonest|name|name-desc|reach]
+kirti add --topic &quot;Vyom 0.13&quot; --text post.txt [--x-text x.txt] --image card.png [--at next|now|&quot;tue 9:00&quot;]
+kirti slots                       # the next free slots per site
+kirti skip ID… | kirti move ID --at next
+kirti publish ID --dry-run        # every step but the last click; the draft is discarded
+kirti idea &quot;Lesson: …&quot;            # something to post about later
+kirti import [--history]          # the network skill&#x27;s ledger (contacted.csv)
+kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle</code></pre>
+<h2 id="how-sure-is-on-its-own"><a class="anchor" href="#how-sure-is-on-its-own">#</a>How sure is "on its own"?</h2>
+<div class="table"><table><thead><tr><th>Level</th><th>What happens</th></tr></thead><tbody><tr><td><code>off</code></td><td>Nothing is posted.</td></tr><tr><td><code>ask</code></td><td>Every draft waits for your Approve.</td></tr><tr><td><code>veto</code> (default)</td><td>Scheduled on its own; a notice 12 h ahead lets you skip it.</td></tr><tr><td><code>full</code></td><td>Posted with no notice; a daily digest says what went out.</td></tr></tbody></table></div>
+<p>Whatever the level, a post the privacy check flags is held for you.</p>
+<h2 id="files"><a class="anchor" href="#files">#</a>Files</h2>
+<ul><li><code>~/.local/share/kirti/kirti.db</code>: posts, people, ideas, settings (SQLite).</li><li><code>~/.config/kirti/private.txt</code>: words a work post must never carry (one per line); <code>~/.config/git/private-patterns</code> is read too.</li><li><code>~/.config/systemd/user/kirti-*.timer</code>: one per scheduled post (and its notice).</li><li><code>~/Pictures/posts/&lt;topic&gt;-&lt;date&gt;/</code>: post images, kept outside any repo.</li></ul>
+<h2 id="how-it-works"><a class="anchor" href="#how-it-works">#</a>How it works</h2>
+<p><code>kirti add</code> writes the post and two user timers (<code>kirti-publish-ID.timer</code>, <code>kirti-notice-ID.timer</code>). At the slot, systemd runs <code>kirti publish ID</code>, which opens one <code>sutradhar mcp</code> session, opens LinkedIn's or X's composer in a background tab, attaches the image, types the text, reads it back from the page, then posts and records the link. Controls are found by their names, never by remembered positions. The window reads the same store and changes it through the same command, so the window, timers and agents always agree.</p>
+<h2 id="roadmap"><a class="anchor" href="#roadmap">#</a>Roadmap</h2>
+<ol><li><strong>Writer</strong>: drafts from new tags, changelog entries and commit lessons, with images from each tool's demo mode.</li><li><strong>Tracker</strong>: each post's reach after 1 h, 24 h and 7 d; slots learned from your own numbers.</li><li><strong>Networker</strong>: the daily outreach run from the window.</li><li><strong>Phone</strong>: a Kīrti tab in ekatva, and the "posts in 42 min" sheet.</li></ol>
+<h2 id="license"><a class="anchor" href="#license">#</a>License</h2>
+<p>MIT</p>
+</article></div>
+<footer><div class="in glass"><div class=""><h4>Desktop</h4><div class="list"><a href="https://vayu.theyashsawarkar.dev/" class="">vayu <span>the keyboard-driven Wayland desktop</span></a></div></div><div class="g2"><h4>Apps</h4><div class="list"><a href="https://kosha.theyashsawarkar.dev/" class="">kosha <span>package manager</span></a><a href="https://nada.theyashsawarkar.dev/" class="">nada <span>music player</span></a><a href="https://drishya.theyashsawarkar.dev/" class="">drishya <span>video player</span></a><a href="https://darshan.theyashsawarkar.dev/" class="">darshan <span>document viewer</span></a><a href="https://sangam.theyashsawarkar.dev/" class="">sangam <span>pull requests in the terminal</span></a><a href="https://narada.theyashsawarkar.dev/" class="">narada <span>mail and chat in the terminal</span></a><a href="https://pattan.theyashsawarkar.dev/" class="">pattan <span>ports and tunnels</span></a><a href="https://nauka.theyashsawarkar.dev/" class="">nauka <span>Docker in the terminal</span></a><a href="https://vaikhari.theyashsawarkar.dev/" class="">vaikhari <span>posts to X and LinkedIn</span></a><a href="https://dvarapala.theyashsawarkar.dev/" class="">dvarapala <span>commands for AI agents, approved</span></a><a href="https://pramana.theyashsawarkar.dev/" class="">pramana <span>password prompts</span></a><a href="https://vesha.theyashsawarkar.dev/" class="">vesha <span>Claude Code accounts</span></a><a href="https://vishvakarma.theyashsawarkar.dev/" class="">vishvakarma <span>skills for every AI agent</span></a><a href="https://sutradhar.theyashsawarkar.dev/" class="">sutradhar <span>browser hands for AI agents</span></a><a href="https://pranali.theyashsawarkar.dev/" class="">pranali <span>one pipe from agents to tools</span></a><a href="https://ekatva.theyashsawarkar.dev/" class="">ekatva <span>phone and laptop, linked</span></a><a href="https://vagdevi.theyashsawarkar.dev/" class="">vagdevi <span>book reader for Android</span></a><a href="https://varna.theyashsawarkar.dev/" class="">varna <span>theme engine</span></a><a href="https://vinyasa.theyashsawarkar.dev/" class="">vinyasa <span>settings</span></a><a href="https://vyakarana.theyashsawarkar.dev/" class="">vyakarana <span>key grammar</span></a></div></div><div class=""><h4>Vyom</h4><div class="list"><a href="https://vyom.theyashsawarkar.dev/" class="">vyom <span>panels runtime</span></a></div></div><div class="g2"><h4>Vyom tools</h4><div class="list"><a href="https://dvara.theyashsawarkar.dev/" class="">dvara <span>apps</span></a><a href="https://ganit.theyashsawarkar.dev/" class="">ganit <span>calculator</span></a><a href="https://smriti.theyashsawarkar.dev/" class="">smriti <span>clipboard</span></a><a href="https://bhava.theyashsawarkar.dev/" class="">bhava <span>emoji</span></a><a href="https://tarang.theyashsawarkar.dev/" class="">tarang <span>Wi‑Fi</span></a><a href="https://setu.theyashsawarkar.dev/" class="">setu <span>Bluetooth</span></a><a href="https://doot.theyashsawarkar.dev/" class="">doot <span>phone</span></a><a href="https://patra.theyashsawarkar.dev/" class="">patra <span>Docker</span></a><a href="https://akashvani.theyashsawarkar.dev/" class="">akashvani <span>notifications</span></a><a href="https://raga.theyashsawarkar.dev/" class="">raga <span>YouTube</span></a><a href="https://mudra.theyashsawarkar.dev/" class="">mudra <span>keybindings</span></a><a href="https://urja.theyashsawarkar.dev/" class="">urja <span>battery</span></a><a href="https://vishram.theyashsawarkar.dev/" class="">vishram <span>power menu</span></a><a href="https://kendra.theyashsawarkar.dev/" class="">kendra <span>quick settings</span></a><a href="https://darpana.theyashsawarkar.dev/" class="">darpana <span>phone, mirrored</span></a></div></div></div>
+<div class="bottom"><span>kirti is free software under the MIT license.</span><a href="https://github.com/Theyashsawarkar/kirti">Source</a><a href="https://github.com/Theyashsawarkar/kirti/issues">Report a problem</a><a href="changelog.html">Changelog</a><span>Part of <a href="https://vayu.theyashsawarkar.dev/">Vayu</a>.</span></div></footer>
+<script>
+document.querySelectorAll('pre.code').forEach(p=>{const b=document.createElement('button');b.className='copy';b.type='button';b.textContent='Copy';
+b.onclick=()=>{navigator.clipboard.writeText(p.querySelector('code').innerText).then(()=>{b.textContent='Copied';b.classList.add('done');setTimeout(()=>{b.textContent='Copy';b.classList.remove('done')},1400)})};p.appendChild(b)});
+const links=[...document.querySelectorAll('.toc a')];if(links.length){const hs=links.map(a=>document.getElementById(a.hash.slice(1))).filter(Boolean);
+const on=()=>{let cur=hs[0];for(const h of hs){if(h.getBoundingClientRect().top<120)cur=h}links.forEach(a=>a.classList.toggle('on',cur&&a.hash==='#'+cur.id))};
+addEventListener('scroll',on,{passive:true});on()}
+</script>
+</body>
+</html>

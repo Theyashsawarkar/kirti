@@ -1,0 +1,186 @@
+"""Putting a post on LinkedIn or X through sutradhar, the way the user would.
+
+The recipes are what worked by hand on 2026-12-02 (PLAN.md, "Learned this
+week"): controls are found by name, never by remembered refs or pixels, and
+the text is checked in the page before the final click. dry_run does every
+step but the last click, then discards the draft.
+"""
+import re
+
+from .sutra import Browser, SutraError
+
+LINK = re.compile(r"https?://\S+")
+
+
+class PublishError(RuntimeError):
+    pass
+
+
+def split_link(text):
+    """X: links cut reach and the editor garbles typed URLs, so a line that is
+    only a link comes out of the post and goes into a reply under it."""
+    keep, links = [], []
+    for line in text.splitlines():
+        if LINK.fullmatch(line.strip()):
+            links.append(line.strip())
+        else:
+            keep.append(line)
+    body = "\n".join(keep).strip("\n")
+    return body, (links[0] if links else "")
+
+
+def _norm(s):
+    return re.sub(r"\s+", " ", (s or "").replace("\u200b", "")).strip()
+
+
+def _one(found, want_role=None, exclude=()):
+    for ref, role, name in found:
+        if want_role and role != want_role:
+            continue
+        if name in exclude:
+            continue
+        return ref
+    return None
+
+
+# ───────────────────────── LinkedIn ─────────────────────────
+
+def linkedin(b: Browser, text, image="", dry_run=False):
+    b.open("https://www.linkedin.com/feed/")
+    b.wait(3500)
+    start = _one(b.find("Start a post", role="button"))
+    if not start:
+        raise PublishError("LinkedIn: no 'Start a post' button (signed out?)")
+    b.act([{"do": "click", "ref": start}, {"do": "wait", "ms": 2500}])
+    if image:
+        media = _one(b.find("Media", role="button"))
+        if not media:
+            raise PublishError("LinkedIn: the composer's Media button wasn't found")
+        b.act([{"do": "upload", "ref": media, "paths": [str(image)]}, {"do": "wait", "ms": 3500}])
+        nxt = _one(b.find("Next", role="button"))
+        if nxt:
+            b.act([{"do": "click", "ref": nxt}, {"do": "wait", "ms": 2000}])
+    editor = _one(b.find("textbox", role="textbox"), exclude=("Search",))
+    if not editor:
+        raise PublishError("LinkedIn: the post editor wasn't found")
+    b.act([{"do": "type", "ref": editor, "value": text}, {"do": "wait", "ms": 1500}])
+    # The text is in the editor: its first and last lines can be found.
+    lines = [line for line in text.splitlines() if line.strip()]
+    for probe in (lines[0][:40], lines[-1][-30:]):
+        if not b.find(probe.strip()):
+            raise PublishError(f"LinkedIn: the editor doesn't show {probe!r}")
+    if dry_run:
+        _discard_linkedin(b)
+        return {"url": "", "dry_run": True}
+    post = _one([f for f in b.find("Post", role="button") if f[2] == "Post"])
+    if not post:
+        raise PublishError("LinkedIn: no Post button")
+    b.act([{"do": "click", "ref": post}, {"do": "wait", "ms": 4000}])
+    url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
+               "return a?a.href:''})()") or ""
+    if not url:
+        url = _latest_linkedin(b)
+    return {"url": url if isinstance(url, str) else ""}
+
+
+def _discard_linkedin(b):
+    try:
+        b.act([{"do": "press", "keys": "Escape"}, {"do": "wait", "ms": 1200}])
+        d = _one(b.find("Discard", role="button"))
+        if d:
+            b.act([{"do": "click", "ref": d}, {"do": "wait", "ms": 800}])
+    except SutraError:
+        pass
+
+
+def _latest_linkedin(b):
+    b.navigate("https://www.linkedin.com/in/me/recent-activity/all/")
+    b.wait(3500)
+    v = b.js("(()=>{const a=[...document.querySelectorAll('a[href*=\"/feed/update/urn\"]')][0];"
+             "return a?a.href.split('?')[0]:''})()")
+    return v if isinstance(v, str) else ""
+
+
+# ───────────────────────── X ─────────────────────────
+
+TEXTAREA = '[data-testid="tweetTextarea_0"]'
+
+
+def _type_x(b: Browser, text):
+    """X's editor drops the first keys and garbles fast typing: wake it with
+    one key, then type line by line with real keys and short pauses."""
+    b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 15000},
+           {"do": "click", "selector": TEXTAREA, "trusted": True},
+           {"do": "press", "keys": "Control+a", "trusted": True},
+           {"do": "press", "keys": "Backspace", "trusted": True},
+           {"do": "wait", "ms": 600},
+           {"do": "type", "selector": TEXTAREA, "trusted": True, "value": "x"},
+           {"do": "wait", "ms": 1500},
+           {"do": "press", "keys": "Backspace", "trusted": True},
+           {"do": "wait", "ms": 600}])
+    steps = []
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        if line:
+            steps += [{"do": "type", "selector": TEXTAREA, "trusted": True, "value": line}, {"do": "wait", "ms": 400}]
+        if i < len(lines) - 1:
+            steps += [{"do": "press", "keys": "Enter", "trusted": True}, {"do": "wait", "ms": 250}]
+    b.act(steps)
+
+
+def _x_text(b):
+    v = b.js(f"JSON.stringify(document.querySelector('{TEXTAREA}')?.innerText||'')")
+    return v if isinstance(v, str) else ""
+
+
+def _type_x_checked(b, text, tries=2):
+    for _ in range(tries):
+        _type_x(b, text)
+        if _norm(_x_text(b)) == _norm(text):
+            return
+    raise PublishError(f"X: the editor shows {_x_text(b)[:80]!r} instead of the post's text")
+
+
+def x(b: Browser, text, image="", dry_run=False, handle=""):
+    body, link = split_link(text)
+    b.open("https://x.com/compose/post")
+    b.wait(2500)
+    if image:
+        b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 15000},
+               {"do": "upload", "selector": "[role=dialog] input[type=file]", "paths": [str(image)]},
+               {"do": "wait", "ms": 3000}])
+    _type_x_checked(b, body)
+    if dry_run:
+        _discard_x(b)
+        return {"url": "", "dry_run": True, "reply": link}
+    b.act([{"do": "click", "selector": '[data-testid="tweetButton"]'}, {"do": "wait", "ms": 4000}])
+    url = _latest_x(b, handle) if handle else ""
+    if link and url:
+        b.navigate(url)
+        b.wait(3000)
+        _type_x_checked(b, link, tries=3)
+        b.act([{"do": "click", "selector": '[data-testid="tweetButtonInline"]'}, {"do": "wait", "ms": 3000}])
+    return {"url": url, "reply": link}
+
+
+def _latest_x(b, handle):
+    b.navigate(f"https://x.com/{handle}")
+    b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000}])
+    v = b.js("(()=>{const arts=[...document.querySelectorAll('article[data-testid=\"tweet\"]')]"
+             ".filter(a=>!/Pinned/.test(a.innerText));let best='',t=0;for(const a of arts){const tm=a.querySelector('time');"
+             "const l=tm&&tm.parentElement.getAttribute('href');const d=tm?Date.parse(tm.getAttribute('datetime')):0;"
+             "if(l&&d>t){t=d;best='https://x.com'+l.split('?')[0]}}return best})()")
+    return v if isinstance(v, str) else ""
+
+
+SITES = {"linkedin": linkedin, "x": x}
+
+
+def _discard_x(b):
+    try:
+        b.act([{"do": "press", "keys": "Escape"}, {"do": "wait", "ms": 1200}])
+        d = _one([f for f in b.find("Discard", role="button") if f[2] == "Discard"])
+        if d:
+            b.act([{"do": "click", "ref": d}, {"do": "wait", "ms": 800}])
+    except SutraError:
+        pass

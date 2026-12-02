@@ -1,0 +1,136 @@
+"""The store: one SQLite file. Every write goes through here."""
+import json
+import sqlite3
+from datetime import datetime
+
+from . import paths
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS posts (
+  id          INTEGER PRIMARY KEY,
+  topic       TEXT NOT NULL,              -- what it's about, one line
+  kind        TEXT NOT NULL DEFAULT 'manual', -- release feature fix lesson work manual
+  tool        TEXT NOT NULL DEFAULT '',   -- the Vayu tool it's about ('' for work)
+  site        TEXT NOT NULL,              -- linkedin | x
+  state       TEXT NOT NULL,              -- draft scheduled posting posted failed skipped held
+  text        TEXT NOT NULL,
+  image       TEXT NOT NULL DEFAULT '',
+  slot        TEXT NOT NULL DEFAULT '',   -- local ISO time it goes out
+  scheduler   TEXT NOT NULL DEFAULT '',   -- kirti | linkedin | external
+  url         TEXT NOT NULL DEFAULT '',
+  reply       TEXT NOT NULL DEFAULT '',   -- X: posted as a reply under it (the link)
+  held_reason TEXT NOT NULL DEFAULT '',
+  source      TEXT NOT NULL DEFAULT '{}', -- json: repo, tag, commits
+  metrics     TEXT NOT NULL DEFAULT '{}', -- json: reach, reactions, comments, reposts, at
+  error       TEXT NOT NULL DEFAULT '',
+  created     TEXT NOT NULL,
+  updated     TEXT NOT NULL,
+  posted_at   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS posts_slot ON posts(slot);
+CREATE TABLE IF NOT EXISTS people (
+  key      TEXT PRIMARY KEY,   -- linkedin:<slug> | x:<handle>
+  platform TEXT NOT NULL,
+  profile  TEXT NOT NULL,
+  name     TEXT NOT NULL DEFAULT '',
+  headline TEXT NOT NULL DEFAULT '',
+  company  TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT '',
+  score    INTEGER NOT NULL DEFAULT 0,
+  why      TEXT NOT NULL DEFAULT '',
+  action   TEXT NOT NULL DEFAULT '',   -- connect follow skip
+  status   TEXT NOT NULL DEFAULT '',   -- sent followed already skipped accepted withdrawn failed
+  note     TEXT NOT NULL DEFAULT '',
+  first_ts TEXT NOT NULL,
+  last_ts  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+  id    INTEGER PRIMARY KEY,
+  ts    TEXT NOT NULL,
+  kind  TEXT NOT NULL,          -- post person run
+  ref   TEXT NOT NULL DEFAULT '',
+  what  TEXT NOT NULL,
+  data  TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS ideas (
+  id      INTEGER PRIMARY KEY,
+  title   TEXT NOT NULL,
+  detail  TEXT NOT NULL DEFAULT '',
+  kind    TEXT NOT NULL DEFAULT 'manual',
+  tool    TEXT NOT NULL DEFAULT '',
+  score   INTEGER NOT NULL DEFAULT 50,
+  state   TEXT NOT NULL DEFAULT 'waiting', -- waiting written dropped
+  source  TEXT NOT NULL DEFAULT '{}',
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"""
+
+DEFAULTS = {
+    "auto_level": "veto",          # off ask veto full
+    "per_week": "3",
+    "days": "tue,wed,thu",
+    "slot.linkedin": "09:00",
+    "slot.x": "20:00",
+    "notice_hours": "12",
+    "late_grace_hours": "3",       # a slot missed by more than this moves to the next one
+}
+
+
+def now():
+    return datetime.now().replace(microsecond=0).isoformat()
+
+
+def connect(path=None):
+    p = path or paths.db_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p, timeout=10)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA foreign_keys=ON")
+    con.executescript(SCHEMA)
+    return con
+
+
+def setting(con, key):
+    r = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r["value"] if r else DEFAULTS.get(key, "")
+
+
+def set_setting(con, key, value):
+    con.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, str(value)))
+    con.commit()
+
+
+def event(con, kind, ref, what, **data):
+    con.execute("INSERT INTO events(ts,kind,ref,what,data) VALUES(?,?,?,?,?)",
+                (now(), kind, str(ref), what, json.dumps(data, ensure_ascii=False)))
+
+
+def add_post(con, *, topic, site, text, state="draft", kind="manual", tool="", image="", slot="",
+             scheduler="", url="", reply="", source=None, posted_at="", created=None):
+    t = created or now()
+    cur = con.execute(
+        "INSERT INTO posts(topic,kind,tool,site,state,text,image,slot,scheduler,url,reply,source,created,updated,posted_at)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (topic, kind, tool, site, state, text, str(image or ""), slot, scheduler, url, reply,
+         json.dumps(source or {}, ensure_ascii=False), t, t, posted_at))
+    event(con, "post", cur.lastrowid, "created", state=state, site=site)
+    con.commit()
+    return cur.lastrowid
+
+
+def update_post(con, pid, **fields):
+    if not fields:
+        return
+    fields["updated"] = now()
+    cols = ", ".join(f"{k}=?" for k in fields)
+    con.execute(f"UPDATE posts SET {cols} WHERE id=?", (*fields.values(), pid))
+    if "state" in fields:
+        event(con, "post", pid, fields["state"], **{k: v for k, v in fields.items() if k in ("url", "error", "slot")})
+    con.commit()
+
+
+def post(con, pid):
+    return con.execute("SELECT * FROM posts WHERE id=?", (pid,)).fetchone()

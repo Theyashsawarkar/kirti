@@ -1,0 +1,2 @@
+[tool.ruff]
+extend-exclude = ["scripts/build-site.py"]  # shared by every Vayu tool: change it in one, copy it to all

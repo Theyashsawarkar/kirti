@@ -1,0 +1,49 @@
+/* Kīrti (2026-12-02): design B, "Desk". Spatial: graphite glass, very round,
+   where you are is brighter glass or the near-white pill, and colour only for
+   meaning: yellow goes soon (still skippable), green posted, red held or
+   failed, peach look here, blue an idea. Colours come from Vyom's style.css. */
+.plugin-kirti .kirti { padding: 6px 8px 0 8px; }
+
+.k-logo { min-width: 40px; min-height: 40px; border-radius: 13px; font-weight: 800; font-size: 18px;
+  color: #2b1406; background-image: linear-gradient(145deg, @peach, #e98f5e); }
+.k-title { font-size: 19px; font-weight: 600; }
+
+/* the calendar */
+.k-cal { padding: 14px; border-radius: 24px; background: alpha(white, 0.06); }
+.k-cal-title { font-weight: 600; }
+.k-day { color: @subtext0; font-size: 12px; }
+.k-lanehd { color: @subtext0; font-size: 12px; }
+button.k-lane, label.k-lane { min-height: 52px; border-radius: 16px; padding: 6px 10px; background: alpha(white, 0.08);
+  border: 1px solid transparent; box-shadow: none; }
+label.k-empty { background: none; border: 1px dashed alpha(white, 0.14); }
+.k-lane-t { font-size: 12px; font-weight: 600; }
+.k-lane-s { font-size: 11px; color: @subtext0; }
+button.k-done { background: alpha(@green, 0.12); }
+button.k-done .k-lane-t { color: @green; }
+button.k-soon { background: alpha(@yellow, 0.14); }
+button.k-soon .k-lane-t, button.k-soon .k-lane-s { color: @yellow; }
+button.k-bad { background: alpha(@red, 0.13); }
+button.k-bad .k-lane-t, button.k-bad .k-lane-s { color: @red; }
+button.k-lane.k-picked { background: @accent; }
+button.k-lane.k-picked .k-lane-t, button.k-lane.k-picked .k-lane-s { color: #1b1c1f; }
+button.k-lane:hover { background-image: linear-gradient(alpha(white, 0.08), alpha(white, 0.08)); }
+
+/* the post as each site shows it */
+.k-preview { padding: 16px; border-radius: 24px; background: alpha(white, 0.06); }
+.k-colhd { font-weight: 600; font-size: 13.5px; }
+.k-count { color: @subtext0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.k-post { font-size: 13px; padding: 12px; border-radius: 18px; background: alpha(black, 0.25); }
+.k-site { min-width: 22px; min-height: 22px; border-radius: 7px; font-size: 11px; font-weight: 800;
+  background: alpha(white, 0.14); }
+
+/* checks and rows */
+.k-side { padding: 14px 16px; border-radius: 24px; background: alpha(white, 0.06); }
+.k-check { font-size: 12.5px; color: @subtext1; }
+.k-dot { font-size: 10px; }
+.k-dot-ok { color: @green; }
+.k-dot-warn { color: @yellow; }
+.k-dot-bad { color: @red; }
+.k-meta { color: @subtext0; font-size: 12.5px; }
+.k-row { padding: 10px 14px; border-radius: 20px; background: alpha(white, 0.06); }
+.k-rowt { font-weight: 600; font-size: 13.5px; }
+.k-ringn { font-weight: 650; font-size: 14px; }
