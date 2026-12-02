@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""A made-up store for screenshots and live tests: posts, people and ideas
-that belong to no one. Writes to $XDG_DATA_HOME/kirti (point it at a
-throwaway folder; it refuses the real one)."""
+"""A made-up store for screenshots and headless tests: stories (LinkedIn + X
+versions), reach readings, people and ideas that belong to no one. Writes to
+$XDG_DATA_HOME/kirti (point it at a throwaway folder; it refuses the real one)."""
 import json
 import os
 import sys
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -17,55 +17,98 @@ if paths.data_dir().resolve() == real.resolve():
 
 con = db.connect()
 img = os.environ.get("DEMO_IMAGE", "")
-mon = date.today() - timedelta(days=date.today().weekday())
+now = datetime.now().replace(minute=0, second=0, microsecond=0)
 
 
-def at(days, hm):
-    h, m = hm.split(":")
-    return datetime.combine(mon + timedelta(days=days), datetime.min.time()).replace(hour=int(h), minute=int(m)
-                                                                                     ).isoformat(timespec="minutes")
+def at(days, hour):
+    return (now.replace(hour=hour) + timedelta(days=days)).isoformat(timespec="minutes")
 
 
-LI = ("🔐 My AI agent asked for root while I was away from my laptop. I approved it from my phone, with my "
-      "fingerprint.\n\nThat's ekatva 1.0 nightly: the open-source link between my Linux laptop and my Android "
-      "phone, built so AI agents can reach me wherever I am.\n\nWhat's new:\n\n📱 Root commands from the phone.")
-XT = ("🔐 My AI agent wanted root while I was away. I approved it from my phone, with my fingerprint.\n\n"
-      "ekatva 1.0 nightly:\n📱 root commands, with what each one touches\n🔑 secrets, end to end, never logged\n"
-      "\nhttps://ekatva.example.dev/")
-src = {"repo": "ekatva", "tag": "v1.0.0-nightly.1", "commits": 4}
-db.add_post(con, topic="sutradhar: your browser, for agents", tool="sutradhar", site="linkedin", text="🪡 sutradhar…",
-            state="posted", slot=at(1, "09:00"), posted_at=at(1, "09:00"), url="https://example.org/1", image=img)
-db.add_post(con, topic="sutradhar: your browser, for agents", tool="sutradhar", site="x", text="🪡 sutradhar…",
-            state="posted", slot=at(1, "20:00"), posted_at=at(1, "20:00"), url="https://example.org/2", image=img)
-db.add_post(con, topic="ekatva 1.0 nightly: root and secrets from the phone", tool="ekatva", kind="release",
-            site="linkedin", text=LI, state="scheduled", slot=at(3, "09:00"), scheduler="kirti", image=img, source=src)
-db.add_post(con, topic="ekatva 1.0 nightly: root and secrets from the phone", tool="ekatva", kind="release",
-            site="x", text=XT.replace("\nhttps://ekatva.example.dev/", ""), reply="https://ekatva.example.dev/",
-            state="scheduled", slot=at(3, "20:00"), scheduler="kirti", image=img, source=src)
-db.add_post(con, topic="Vyom 0.13: panels that never cover each other", tool="vyom", site="linkedin", text="🪟 …",
-            state="scheduled", slot=at(8, "09:00"), scheduler="kirti")
-pid = db.add_post(con, topic="Lesson: cursor pagination beats offsets", kind="work", site="linkedin", text="📉 …",
-                  state="held", slot=at(9, "09:00"), scheduler="kirti")
-db.update_post(con, pid, held_reason="It names a client")
-db.add_post(con, topic="Vyom 0.13.1: panels that behave like windows", tool="vyom", kind="release", site="linkedin",
-            text="🪟 My Wayland panels now behave like windows.\n\n🧭 Each workspace keeps its own panels.", state="draft",
-            image=os.environ.get("DEMO_DRAFT_IMAGE", img), source={"repo": "vyom", "tag": "v0.13.1", "idea": 1})
-for i, (name, head, cat, status) in enumerate([
-        ("Meera Iyer", "HR · hiring a founding backend engineer (Node, AI)", "recruiter", "accepted"),
-        ("Arjun Dev", "CTO · voice agents for banks", "founder", "accepted"),
-        ("Kavya Rao", "Head of Talent · a startup", "recruiter", "accepted"),
-        ("Rohan Mehta", "Engineering manager · system design", "engineer", "sent"),
-        ("Tara Singh", "Staff engineer · platform", "engineer", "sent")]):
-    ts = (datetime.now() - timedelta(days=i)).isoformat(timespec="seconds")
-    slug = name.lower().replace(" ", "-")
+def story(topic, tool, kind, li, x, state_li, state_x, when_li=None, when_x=None, reach=None, image="", source=None, note=""):
+    """reach: ((li views, likes, comments, reposts, curve), (x …)) for posted versions."""
+    first = 0
+    for site, text, state, when, r in (("linkedin", li, state_li, when_li, (reach or (None, None))[0]),
+                                       ("x", x, state_x, when_x, (reach or (None, None))[1])):
+        pid = db.add_post(con, topic=topic, site=site, text=text, kind=kind, tool=tool, image=image, state=state,
+                          slot=when or "", scheduler="kirti" if state in ("scheduled", "draft", "held") else "external",
+                          posted_at=when if state == "posted" else "",
+                          url=f"https://example.org/{tool}/{site}" if state == "posted" else "",
+                          source=source or {}, story=first)
+        first = first or pid
+        if r:
+            views, likes, comments, reposts, curve = r
+            db.update_post(con, pid, metrics=json.dumps({"views": views, "likes": likes, "comments": comments,
+                                                         "reposts": reposts, "at": db.now(), "curve": curve}))
+        if note:
+            db.update_post(con, pid, held_reason=note)
+
+
+story("Your browser, for agents", "sutradhar", "release",
+      "🪡 sutradhar: one extension that lets any AI agent use your real browser, the way you do.\n\nPayments, passwords and OTPs "
+      "stay yours: it stops and pings you.\n\n🧩 Chrome, Firefox and Zen\n🤖 Claude Code, Codex, Gemini over MCP\n\n#OpenSource",
+      "🪡 sutradhar: any AI agent, your real browser. Payments and passwords stay yours.",
+      "posted", "posted", at(-9, 9), at(-9, 20),
+      reach=((2140, 71, 12, 6, [[1, 310], [24, 1690], [168, 2140]]), (980, 33, 4, 7, [[1, 420], [24, 880], [168, 980]])),
+      source={"repo": "sutradhar", "tag": "v0.1.1"})
+story("Mail, Chat and WhatsApp in one terminal", "narada", "release",
+      "📬 Mail, Google Chat and WhatsApp in one terminal window, with AI agents allowed to draft (never to send without you).",
+      "📬 Mail, Chat and WhatsApp in one terminal.", "posted", "skipped", at(-7, 9), at(-7, 20),
+      reach=((1630, 48, 7, 3, [[1, 200], [24, 1250], [168, 1630]]), None), source={"repo": "narada", "tag": "v0.14.0"})
+story("Panels that never cover each other", "vyom", "release",
+      "🪟 My Wayland panels now behave like windows: one set per workspace, several at once, the keyboard where you expect.",
+      "🪟 Vyom 0.13: a panel you open keeps the keyboard, however slow its first frame.", "posted", "posted",
+      at(-1, 9), at(-1, 20),
+      reach=((1210, 39, 5, 2, [[1, 260], [24, 1210]]), (640, 21, 2, 3, [[1, 300], [20, 640]])),
+      source={"repo": "vyom", "tag": "v0.13.0"})
+story("Root and secrets from the phone", "ekatva", "release",
+      "🔐 My AI agent asked for root while I was away from my laptop. I approved it from my phone, with my fingerprint.\n\n"
+      "That's ekatva 1.0 nightly: the open-source link between my Linux laptop and my Android phone, built so AI agents can "
+      "reach me wherever I am.\n\n📱 Root commands from the phone\n🔑 Secrets end to end, never logged\n🛡️ Pentested three "
+      "ways\n\n#Linux",
+      "🔐 My AI agent wanted root while I was away. I approved it from my phone, with my fingerprint.\n\nekatva 1.0 nightly:\n"
+      "📱 root commands, with what each one touches\n🔑 secrets, end to end, never logged",
+      "scheduled", "scheduled", at(1, 9), at(1, 20), image=img, source={"repo": "ekatva", "tag": "v1.0.0-nightly.1"})
+story("Every pull request in one place", "sangam", "release",
+      "🔀 Every pull request across my GitHub accounts, in one tmux popup, with agents allowed to review (never to merge).",
+      "🔀 Every PR across my GitHub accounts, one tmux popup. Agents may review, never merge.", "scheduled", "scheduled",
+      at(6, 9), at(6, 20), source={"repo": "sangam", "tag": "v2.5.0"})
+story("Panels that behave like windows", "vyom", "release",
+      "🪟 My Wayland panels now behave like windows. Open the launcher and quick settings side by side, switch workspaces, "
+      "come back: each is as you left it.\n\n🧭 A panel belongs to its workspace\n🧩 Several at once, never covering each other",
+      "🪟 Vyom 0.13.1: a panel you open keeps the keyboard, however slow its first frame.", "draft", "draft",
+      source={"repo": "vyom", "tag": "v0.13.1", "idea": 1})
+story("A server bill from $96 to ~$22", "", "work",
+      "💸 We cut a production server bill by about 77%, and the cheaper chip wasn't the biggest win.",
+      "💸 Cut a production server bill from $96 to ~$22/month.", "held", "held",
+      note="Waits for the server move: put in the real numbers, then approve.")
+
+for i, (name, head, cat, status, score, why) in enumerate([
+        ("Meera Iyer", "HR · hiring a founding backend engineer (Node, AI)", "recruiter", "accepted", 92,
+         "Hiring for your stack this week"),
+        ("Arjun Dev", "CTO · voice agents for banks", "founder", "accepted", 88, "Building voice agents with paying banks"),
+        ("Kavya Rao", "Head of Talent · a remote-first startup", "recruiter", "hello", 84, "Hires engineers remotely"),
+        ("Neha Kulkarni", "Founder · AI agents for clinics", "founder", "sent", 86, "Building in GenAI, shipping weekly"),
+        ("Rohan Mehta", "Engineering manager · platform", "engineer", "sent", 72, "EM at a company hiring Node engineers"),
+        ("Tara Singh", "Staff engineer · distributed systems", "engineer", "sent", 70, "Writes about system design"),
+        ("@devashree_builds", "Building in public · TypeScript", "community", "followed", 66, "Builds dev tools in public")]):
+    ts = (now - timedelta(days=i + 1)).isoformat(timespec="seconds")
+    site = "x" if name.startswith("@") else "linkedin"
+    slug = name.lower().replace(" ", "-").lstrip("@")
     con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f"linkedin:{slug}", "linkedin", f"https://example.org/in/{slug}", name, head, "", cat, 80 - i,
-                 "made up", "connect", status, "", ts, ts))
-con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
-            ("Vyom 0.13: panels that never cover each other", "+ 0.11 instant panels (merged)", "release", "vyom",
-             86, "waiting", db.now(), json.dumps({"tags": 3})))
-con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created) VALUES(?,?,?,?,?,?,?)",
-            ("Lesson: a socket handed to a helper stops Node reading it", "from an ekatva commit", "lesson", "ekatva",
-             74, "waiting", db.now()))
+                (f"{site}:{slug}", site, f"https://example.org/in/{slug}", name, head, "a made-up company", cat, score,
+                 why, "follow" if site == "x" else "connect", status, "", ts, ts))
+for title, detail, kind, tool, score, src in (
+        ("narada v0.15.0", "- WhatsApp groups, read and reply\n- Agents may draft; you approve each send", "release", "narada", 86,
+         {"tag": "v0.15.0"}),
+        ("kendra v1.6.0 (and 3 release(s) before it)", "- Bento tiles for Wi-Fi, Bluetooth and DND\n- Opens in 40 ms", "release",
+         "kendra", 85, {"tag": "v1.6.0"}),
+        ("Lesson from ekatva: a socket handed to a helper stops Node reading it",
+         "Passing a socket to a child made the parent's reads go silent; keep one owner.", "lesson", "ekatva", 74,
+         {"commit": "4e1c2a9"}),
+        ("What's new in sangam", "- Review comments inline\n- Counts per account in the tmux bar", "feature", "sangam", 65, {}),
+        ("kosha v0.5.4", "- kosha update moves every tool to its latest release", "release", "kosha", 70, {"tag": "v0.5.4"}),
+        ("Lesson: measure memory before you resize a server", "A server sized for its build, not its app.", "work", "", 60, {})):
+    con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
+                (title, detail, kind, tool, score, "waiting", db.now(), json.dumps(src)))
 con.commit()
 print(f"demo store at {paths.db_path()}")

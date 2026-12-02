@@ -26,10 +26,10 @@ window shows the week, what went out and who answered.
 
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
-**Status: 0.2, early.** Scheduling, publishing, the window, the network view
-and the writer work: Kīrti finds what's new in your public tool repos and
-drafts the posts itself. Reading back each post's reach and the phone
-(ekatva) come next: see the [roadmap](#roadmap).
+**Status: 0.3.** Scheduling, publishing to LinkedIn, the writer, the reach
+tracker and the redesigned window work. X publishing is off until its
+recipe is fixed (post on X by hand); the phone (ekatva) and the bar capsule
+come next: see the [roadmap](#roadmap).
 
 ## Contents
 
@@ -92,58 +92,79 @@ Open the window with `vyom kirti`.
 
 ## The window
 
-Design "Desk": one large panel with five tabs.
-
-- **Week**: on the left, two weeks as small days (a dot per site, green
-  posted, red held; today ringed) over the agenda: Up next, Waiting for you
-  and Posted lately, with the near-white cursor on the picked post. On the
-  right, that post as its site shows it (LinkedIn's "…see more" fold, X's
-  reply), its checks, where it came from and its other-site twin, with Post
-  now, Next slot and Skip (or Approve for a draft).
-- **Posted**: what went out, with search (any words, any order) and sort.
-- **Network**: today's and this week's requests against their limits, then
-  everyone, with the accepted founders and recruiters first ("say hello").
-- **Ideas**: add a lesson or a note; search and sort what's waiting.
-- **Settings**: opens read-only; Edit unlocks the automation level and posts
-  a week.
+Five pages (`vyom kirti`, or Super+p on Vayu), the same size as every Vyom
+panel. A post is a **story** with two versions, LinkedIn's long one and X's
+short one; each version keeps its own time, state and reach, and you act on
+one or both.
 
 <p align="center">
-  <img alt="The Network tab: today's and this week's requests against their limits as rings, then each person with their headline, the accepted ones marked 'say hello'" src="assets/screenshots/network.png" width="49%">
-  <img alt="The Ideas tab: a box to add a lesson, search and sort, then ideas found in the tool repos, each with its score and a Write button" src="assets/screenshots/ideas.png" width="49%">
+  <img alt="Home: four numbers (reach over 30 days, engagement, posts out this month, network), the month's calendar with each post as a small tag in its site's colour, a line chart of reach per day for LinkedIn and X, and the three best posts by reach" src="assets/screenshots/home.png" width="100%">
+</p>
+
+- **Home**: reach over the last 30 days, engagement, posts out this month and
+  the network, then the month's calendar (each post a tag in its site's colour;
+  pick a day for a popover of its posts), reach per day for each site (hover
+  for the numbers) and your best posts.
+- **Posts**: one cover per story: its image (or its tool's colour and logo),
+  two badges with each version's state icon and its time or reach, and the
+  title. Enter opens the story on its LinkedIn version, as LinkedIn shows it
+  ("…see more" marked); `Tab` switches to X; `b` switches between acting on
+  this version or both: Approve, Post now, Next slot, Skip, Edit.
+- **Network**: today's outreach against its limits, who accepted and is worth
+  a hello (you write it; Kīrti never messages anyone), X posts worth a reply,
+  then everyone as cards; a sheet per person with why Kīrti picked them, the
+  note you sent and the timeline.
+- **Ideas**: one small card per idea (its tool's logo, a kind icon, a star on
+  top picks, a short title). The sheet shows what happened, its sources and
+  what it becomes; Write drafts both versions.
+- **Settings**: Automation (Off, Ask, Veto, Full, and the steps a post takes),
+  Schedule, Writer (which tools, the gap between posts about one tool), Network,
+  Privacy (your private words, as a count only), Accounts, About. Read-only
+  until `Enter`; `Ctrl+S` saves, `Esc` discards.
+
+State icons: a check-circle is posted, a calendar scheduled, a clock goes
+out within a day, a pencil a draft, a pause held, a slashed circle skipped.
+Hover any icon for its word.
+
+<p align="center">
+  <img alt="Posts: covers in three columns, each with LinkedIn and X badges showing a state icon and a time or the reach" src="assets/screenshots/posts.png" width="49%">
+  <img alt="A story open on its LinkedIn version: the post as LinkedIn shows it, the When and Checks sections, and 'LinkedIn only / Both versions' above the actions" src="assets/screenshots/sheet.png" width="49%">
 </p>
 <p align="center">
-  <img alt="A card the writer made for a post: the vyom logo, the headline 'Panels that behave like windows' and three short points, on graphite glass" src="assets/screenshots/card.png" width="49%">
-  <img alt="The Settings tab, read-only until Edit: how automatic (Off, Ask, Veto, Full), posts a week, the slots, then the logo and the verse" src="assets/screenshots/settings.png" width="49%">
+  <img alt="Network: today's outreach rings, say hello, worth a reply on X, then people as cards" src="assets/screenshots/network.png" width="49%">
+  <img alt="Ideas: small cards with each tool's logo, a kind icon and a short title" src="assets/screenshots/ideas.png" width="49%">
 </p>
-<p align="center"><sub>The window's screenshots use <code>scripts/demo.py</code>: made-up posts, people and ideas.</sub></p>
+<p align="center">
+  <img alt="An idea open: a banner in the tool's colour, what happened with its sources, and what it becomes, with Write both versions" src="assets/screenshots/idea.png" width="49%">
+  <img alt="Settings, read-only: the four automation levels as cards and the steps a post takes at Veto" src="assets/screenshots/settings.png" width="49%">
+</p>
+<p align="center"><sub>The screenshots use <code>scripts/demo.py</code>: made-up posts, people and ideas.</sub></p>
 
 ## Keys
 
-Vim keys, the same grammar as every Vayu tool: the window opens in NORMAL
-mode, `i` (or `/` on a list) types in the box, `Esc` comes back, and Space is
-the leader (`?` shows every key, `Space Space` the palette).
+Vim keys, the same grammar as every Vayu tool: NORMAL mode, `/` searches,
+`Esc` comes back, Space is the leader (`?` shows every key, `Space Space`
+the palette).
 
 | Key | What it does |
 |---|---|
-| `j` / `k` | Move to the next / previous post (Week) or row (Posted, Network, Ideas) |
-| `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, move 5 down / up |
-| `Enter` | Open the post's link or the person's profile; on Ideas, write the idea |
+| `h` `j` `k` `l` | Move between covers, cards and calendar days (Settings: sections) |
+| `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, two rows down / up |
+| `Enter` | Open the post, person or idea (Settings: start editing) |
+| `Tab` / `v` | In a post: switch between its LinkedIn and X versions |
+| `b` | In a post: act on this version or both |
+| `Esc` | Close the sheet (Settings: discard changes) |
 | `o`, `Space o o` | Open the post's link or the person's profile |
-| `v` | Switch to the same post on the other site (LinkedIn / X) |
-| `[` / `]` | Show the two weeks before / after |
-| `/` | Search the list (any words, any order) |
-| `Space p a` | Approve the picked draft (it gets the next free slot) |
-| `Space p n` | Post the picked post now (asks first) |
-| `Space p m` | Move the picked post to the next free slot |
-| `Space p s` | Skip the picked post (asks first) |
-| `Space p w` | Write the picked idea's posts |
+| `/`, `f` | Search this page; show the next filter |
+| `[` / `]` | Home: the month before / after |
+| `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve, post now, next slot, skip, edit (this version or both) |
+| `Space p w`, `p d`, `p l` | Ideas: write both versions, drop, later |
 | `Space a i` | Add an idea |
 | `Space y t` / `Space y l` | Copy the post's text / link |
-| `Space s n`, `s o`, `s a`, `s z`, `s b` | Sort newest, oldest, A–Z, Z–A, best |
-| `Space g w`, `g p`, `g n`, `g i`, `Space ,` | Go to Week, Posted, Network, Ideas, Settings |
-| `Space e e` | Edit the settings (they open read-only) |
-| `H` / `L`, `Tab` | Previous / next tab (Vyom's) |
-| `q`, `Esc` | Close |
+| `Space g h`, `g p`, `g n`, `g i`, `Space ,` | Go to Home, Posts, Network, Ideas, Settings |
+| `Ctrl+S` | Settings: save |
+| `H` / `L` | Previous / next page (Vyom's) |
+| `q` | Close |
 
 ## From the shell
 
@@ -152,16 +173,18 @@ kirti status                      # what's next, counts
 kirti list [words] [--state posted] [--site x] [--sort newest|oldest|soonest|name|name-desc|reach]
 kirti add --topic "Vyom 0.13" --text post.txt [--x-text x.txt] --image card.png [--at next|now|draft|"tue 9:00"]
 kirti slots                       # the next free slots per site
-kirti skip ID… | kirti move ID --at next
+kirti approve ID… | kirti skip ID… | kirti move ID --at next
 kirti publish ID --dry-run        # every step but the last click; the draft is discarded
-kirti idea "Lesson: …"            # something to post about later
+kirti track                       # read each posted version's reach from your own pages (read-only)
 kirti harvest [repo…]             # new tags, changelog notes and lessons, as ideas
-kirti write ID [--at draft]       # draft an idea's posts, then follow the auto level
-kirti approve ID…                 # a draft gets the next free slot
-kirti auto [--install|--uninstall] # the daily run (harvest + write the best idea)
+kirti write ID [--at draft]       # draft an idea's posts (both versions), then follow the auto level
+kirti idea "Lesson: …"            # something to post about later
+kirti drop ID… | kirti later ID… | kirti restore ID…
+kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
+kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
 kirti import [--history]          # the network skill's ledger (contacted.csv)
 kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle,
-                                  # repos, harvest_days, write_min_score
+                                  # repos, harvest_days, write_min_score, tool_gap_days, tools_off
 ```
 
 ## How sure is "on its own"?
@@ -197,8 +220,8 @@ it through the same command, so the window, timers and agents always agree.
 ## Roadmap
 
 1. ~~**Writer**~~: done in 0.2. Next: images from each tool's demo mode.
-2. **Tracker**: each post's reach after 1 h, 24 h and 7 d; slots learned
-   from your own numbers.
+2. ~~**Tracker**~~: done in 0.3 (`kirti track`, read from your own pages).
+   Next: slots learned from your own numbers.
 3. **Networker**: the daily outreach run from the window.
 4. **Phone**: a Kīrti tab in ekatva, and the "posts in 42 min" sheet.
 

@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import subprocess
 
-from kirti import cli, db, importer, publish, slots, writer
+from kirti import cli, db, importer, publish, slots, tracker, writer
 
 
 class Env(unittest.TestCase):
@@ -448,6 +448,79 @@ class Writer(Env):
     def test_tool_posts_may_say_client(self):
         self.assertEqual(writer.check(dict(GOOD, x="🔌 an MCP client\nhttps://demo.example.dev/"),
                                       "https://demo.example.dev/", cli.private_words(generic=False)), [])
+
+
+class Stories(Env):
+    def test_add_pairs_both_versions_in_one_story(self):
+        self.run_cli("add", "--topic", "t", "--text", "Long version", "--x-text", "Short", "--at", "draft")
+        con = db.connect()
+        rows = con.execute("SELECT id, site, story FROM posts ORDER BY id").fetchall()
+        self.assertEqual([(r["site"], r["story"]) for r in rows], [("linkedin", 1), ("x", 1)])
+        self.assertEqual(len(db.story_posts(con, 1)), 2)
+
+    def test_old_rows_are_paired_by_topic(self):
+        con = db.connect()
+        for site in ("linkedin", "x"):
+            con.execute("INSERT INTO posts(topic,site,state,text,created,updated,story) VALUES('same','" + site +
+                        "','posted','x','2026-01-01','2026-01-01',0)")
+        con.commit()
+        con.close()
+        con = db.connect()   # the migration runs on connect
+        self.assertEqual({r["story"] for r in con.execute("SELECT story FROM posts")}, {1})
+
+    def test_approve_several_and_skip_both(self):
+        self.run_cli("add", "--topic", "t", "--text", "Long", "--x-text", "Short", "--at", "draft")
+        out = self.run_cli("approve", "1", "2")
+        self.assertEqual(out.count("scheduled for"), 2)
+        self.run_cli("skip", "1", "2")
+        self.assertEqual({r["state"] for r in db.connect().execute("SELECT state FROM posts")}, {"skipped"})
+
+
+class Tracker(Env):
+    def test_numbers_and_keys(self):
+        self.assertEqual((tracker.num("1.2K"), tracker.num("1,234"), tracker.num("")), (1200, 1234, 0))
+        self.assertEqual(tracker.x_label("3 replies, 1 like, 44 views"),
+                         {"views": 44, "likes": 1, "comments": 3, "reposts": 0})
+        self.assertEqual(tracker.key("🪡 Made-up launch post https://e.org/x"), tracker.key("Made-up launch post"))
+
+    def test_track_reads_both_sites_and_keeps_a_curve(self):
+        con = db.connect()
+        posted = (datetime.now() - timedelta(hours=30)).isoformat(timespec="minutes")
+        a = db.add_post(con, topic="t", site="linkedin", text="🚀 Made-up launch post for the demo tool\n\nmore",
+                        state="posted", posted_at=posted)
+        b = db.add_post(con, topic="t", site="x", text="🚀 Made-up launch post on X", state="posted", posted_at=posted,
+                        story=a)
+        db.set_setting(con, "x_handle", "me")
+        out = self.run_cli("track")
+        self.assertIn(f"#{a} linkedin: 1200 reach", out)
+        self.assertIn(f"#{b} x: 1234 reach", out)
+        m = json.loads(db.post(db.connect(), b)["metrics"])
+        self.assertEqual((m["likes"], m["comments"], m["reposts"]), (30, 2, 5))
+        self.assertEqual(len(m["curve"]), 1)
+        self.assertEqual(db.post(db.connect(), b)["url"], "https://x.com/me/status/9")
+        self.assertFalse(any(s.get("do") == "click" for c in self.calls() if c["tool"] == "act"
+                             for s in c["args"]["steps"]))   # read-only
+
+
+class IdeasAndPeople(Env):
+    def test_drop_later_restore(self):
+        con = db.connect()
+        con.execute("INSERT INTO ideas(title,kind,score,state,created) VALUES('a','release',80,'waiting','2026-01-01')")
+        con.commit()
+        self.run_cli("later", "1")
+        self.assertEqual(db.connect().execute("SELECT score FROM ideas").fetchone()[0], 70)
+        self.run_cli("drop", "1")
+        self.assertEqual(db.connect().execute("SELECT state FROM ideas").fetchone()[0], "dropped")
+        self.run_cli("restore", "1")
+        self.assertEqual(db.connect().execute("SELECT state FROM ideas").fetchone()[0], "waiting")
+
+    def test_hello_marks_only_accepted_people(self):
+        con = db.connect()
+        con.execute("INSERT INTO people VALUES('linkedin:a','linkedin','u','Made Up','','','founder',80,'','connect',"
+                    "'accepted','','2026-01-01','2026-01-01')")
+        con.commit()
+        self.assertIn("said hello", self.run_cli("hello", "linkedin:a"))
+        self.assertIn("no accepted person", self.run_cli("hello", "linkedin:a"))
 
 
 class Keys(unittest.TestCase):

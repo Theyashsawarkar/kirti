@@ -27,3 +27,7 @@ def images_dir():
 
 def units_dir():
     return Path(os.environ.get("KIRTI_UNITS") or _xdg("XDG_CONFIG_HOME", ".config") / "systemd" / "user")
+
+
+def cache_dir():
+    return Path(os.environ.get("KIRTI_CACHE") or _xdg("XDG_CACHE_HOME", ".cache") / "kirti")

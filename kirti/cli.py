@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import __version__, db, harvest, importer, paths, slots, writer
+from . import __version__, db, harvest, importer, paths, slots, tracker, writer
 from .publish import SITES, PublishError
 from .sutra import Browser, Stopped, SutraError
 
@@ -94,7 +94,7 @@ def cmd_add(a):
     made = []
     for site in sites:
         pid = db.add_post(con, topic=a.topic, site=site, text=texts[site], kind=a.kind, tool=a.tool, image=image,
-                          state="draft")
+                          state="draft", story=made[0] if made else 0)
         made.append(pid)
         if when in ("now", "draft"):
             if when == "draft":
@@ -361,7 +361,7 @@ def write_idea(con, iid, at=None):
         if not text:
             continue
         pid = db.add_post(con, topic=draft.get("topic") or idea["title"], site=site, text=text, kind=idea["kind"],
-                          tool=idea["tool"], image=image, state="draft", source=source)
+                          tool=idea["tool"], image=image, state="draft", source=source, story=made[0] if made else 0)
         made.append(pid)
         if state == "held":
             db.update_post(con, pid, state="held", held_reason=why)
@@ -413,6 +413,11 @@ def cmd_auto(a):
     level = db.setting(con, "auto_level")
     made = harvest.harvest(con, private=private_words(generic=False))
     print(f"harvest: {len(made)} new idea(s)")
+    if a.track:
+        try:
+            print(f"reach: read {len(tracker.track(con))} posted version(s)")
+        except (SutraError, Stopped) as e:
+            print(f"reach: not read ({e})")
     if level == "off":
         return print("auto_level is off: nothing written")
     week = (datetime.now() + timedelta(days=7)).isoformat(timespec="minutes")
@@ -424,14 +429,59 @@ def cmd_auto(a):
     if con.execute("SELECT 1 FROM events WHERE kind='idea' AND what='written' AND ts>=?", (today,)).fetchone():
         return print("already wrote one today")
     # A tool posted about (or planned) in the last two weeks waits its turn.
-    recent = (datetime.now() - timedelta(days=14)).isoformat(timespec="minutes")
+    recent = (datetime.now() - timedelta(days=int(db.setting(con, "tool_gap_days")))).isoformat(timespec="minutes")
+    off = [t for t in db.setting(con, "tools_off").split(",") if t]
+    marks = ",".join("?" * len(off)) or "''"
     best = con.execute("SELECT * FROM ideas WHERE state='waiting' AND kind!='work' AND score>=? AND tool NOT IN "
                        "(SELECT tool FROM posts WHERE tool!='' AND state NOT IN ('skipped','failed') "
-                       "AND (slot>=? OR created>=?)) ORDER BY score DESC, created DESC, id DESC LIMIT 1",
-                       (int(db.setting(con, "write_min_score")), recent, recent)).fetchone()
+                       f"AND (slot>=? OR created>=?)) AND tool NOT IN ({marks}) "
+                       "ORDER BY score DESC, created DESC, id DESC LIMIT 1",
+                       (int(db.setting(con, "write_min_score")), recent, recent, *off)).fetchone()
     if not best:
         return print("no idea scores high enough to write")
     write_idea(con, best["id"])
+
+
+def cmd_track(a):
+    """Read each posted version's reach from your own LinkedIn and X pages (read-only)."""
+    con = _con()
+    try:
+        done = tracker.track(con, days=a.days)
+    except (SutraError, Stopped) as e:
+        sys.exit(f"kirti: couldn't read reach: {e}")
+    for pid, views in sorted(done.items()):
+        p = db.post(con, pid)
+        print(f"#{pid} {p['site']}: {views} reach · {p['topic'][:60]}")
+    if not done:
+        print("Nothing posted lately to read.")
+
+
+def cmd_idea_state(a):
+    """drop / later / restore an idea (the window's Drop, Later, Bring it back)."""
+    con = _con()
+    for iid in a.ids:
+        row = con.execute("SELECT * FROM ideas WHERE id=?", (iid,)).fetchone()
+        if not row:
+            print(f"idea #{iid}: no such idea")
+            continue
+        if a.cmd == "drop":
+            con.execute("UPDATE ideas SET state='dropped' WHERE id=?", (iid,))
+        elif a.cmd == "later":   # down the list for a week: a lower score and a fresh date
+            con.execute("UPDATE ideas SET score=MAX(0, score-10), created=? WHERE id=?", (db.now(), iid))
+        else:
+            con.execute("UPDATE ideas SET state='waiting' WHERE id=?", (iid,))
+        db.event(con, "idea", iid, a.cmd)
+        print(f"idea #{iid}: {a.cmd if a.cmd != 'restore' else 'back in the list'}")
+    con.commit()
+
+
+def cmd_hello(a):
+    """Mark that you said hello to someone who accepted (Kīrti never messages anyone)."""
+    con = _con()
+    n = con.execute("UPDATE people SET status='hello', last_ts=? WHERE key=? AND status='accepted'",
+                    (db.now(), a.key)).rowcount
+    con.commit()
+    print("marked: you said hello" if n else "kirti: no accepted person with that key")
 
 
 def cmd_ideas(a):
@@ -574,7 +624,22 @@ def main(argv=None):
     s = sub.add_parser("auto", help="the daily run: harvest, and write the best idea when the week has room")
     s.add_argument("--install", action="store_true", help="run it every day at 10:30 (a systemd user timer)")
     s.add_argument("--uninstall", action="store_true")
+    s.add_argument("--no-track", dest="track", action="store_false", help="skip reading reach")
     s.set_defaults(fn=cmd_auto)
+
+    s = sub.add_parser("track", help="read each posted version's reach from your own pages (read-only)")
+    s.add_argument("--days", type=int, default=30, help="posts from the last N days")
+    s.set_defaults(fn=cmd_track)
+
+    for name, what in (("drop", "drop ideas"), ("later", "push ideas down the list for a week"),
+                       ("restore", "bring dropped ideas back")):
+        s = sub.add_parser(name, help=what)
+        s.add_argument("ids", type=int, nargs="+")
+        s.set_defaults(fn=cmd_idea_state)
+
+    s = sub.add_parser("hello", help="mark that you said hello to someone who accepted")
+    s.add_argument("key", help="linkedin:<slug> or x:<handle>")
+    s.set_defaults(fn=cmd_hello)
 
     s = sub.add_parser("ideas", help="the ideas waiting")
     s.set_defaults(fn=cmd_ideas)

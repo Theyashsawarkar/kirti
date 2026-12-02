@@ -1,0 +1,86 @@
+"""A small line chart drawn as vectors (Gsk paths, no Cairo): one line per
+site, a dashed average, and a hover crosshair with the day's numbers."""
+from gi.repository import Gdk, Graphene, Gsk, Gtk
+
+
+def _rgba(hexc, a=1.0):
+    c = Gdk.RGBA()
+    c.parse(hexc)
+    c.alpha = a
+    return c
+
+
+class LineChart(Gtk.Widget):
+    """series: [(hex colour, [values])]; labels: x labels (same length); avg: optional dashed line."""
+
+    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str):
+        super().__init__()
+        self.series, self.labels, self.avg, self.marks, self.fmt = series, list(labels), avg, list(marks), fmt
+        self.hover = None
+        self.set_size_request(-1, height)
+        self.set_hexpand(True)
+        m = Gtk.EventControllerMotion()
+        m.connect("motion", lambda _c, x, _y: self._hover(x))
+        m.connect("leave", lambda _c: self._hover(None))
+        self.add_controller(m)
+
+    def _n(self):
+        return max((len(v) for _, v in self.series), default=0)
+
+    def _hover(self, x):
+        n = self._n()
+        if x is None or n < 2:
+            self.hover = None
+        else:
+            w = self.get_width() - 12
+            self.hover = max(0, min(n - 1, round((x - 6) / max(1, w) * (n - 1))))
+            parts = [f"{self.labels[self.hover]}" if self.labels else ""]
+            parts += [f"{name}: {self.fmt(v[self.hover])}" for (_, v), name in zip(self.series, getattr(self, "names", []))]
+            self.set_tooltip_text("\n".join(p for p in parts if p))
+        self.queue_draw()
+
+    def do_snapshot(self, snap):
+        w, h, n = self.get_width(), self.get_height(), self._n()
+        if n < 2 or w < 10:
+            return
+        top = max([1] + [max(v) for _, v in self.series if v] + ([self.avg] if self.avg else []))
+        x = lambda i: 6 + i * (w - 12) / (n - 1)
+        y = lambda v: 6 + (h - 12) * (1 - v / top)
+        grid = Gsk.Stroke.new(1)
+        for frac in (0, 0.5, 1):
+            pb = Gsk.PathBuilder.new()
+            pb.move_to(6, 6 + (h - 12) * frac)
+            pb.line_to(w - 6, 6 + (h - 12) * frac)
+            snap.append_stroke(pb.to_path(), grid, _rgba("#ffffff", 0.06))
+        if self.avg:
+            pb = Gsk.PathBuilder.new()
+            pb.move_to(6, y(self.avg))
+            pb.line_to(w - 6, y(self.avg))
+            dash = Gsk.Stroke.new(1)
+            dash.set_dash([3, 3])
+            snap.append_stroke(pb.to_path(), dash, _rgba("#ffffff", 0.22))
+        line = Gsk.Stroke.new(2)
+        line.set_line_cap(Gsk.LineCap.ROUND)
+        line.set_line_join(Gsk.LineJoin.ROUND)
+        for colour, vals in self.series:
+            if len(vals) < 2:
+                continue
+            pb = Gsk.PathBuilder.new()
+            pb.move_to(x(0), y(vals[0]))
+            for i, v in enumerate(vals[1:], 1):
+                pb.line_to(x(i), y(v))
+            snap.append_stroke(pb.to_path(), line, _rgba(colour))
+        for i, colour in self.marks:   # dots on top: a post went out that day
+            pb = Gsk.PathBuilder.new()
+            pb.add_circle(Graphene.Point().init(x(i), 4), 3)
+            snap.append_fill(pb.to_path(), Gsk.FillRule.WINDING, _rgba(colour))
+        if self.hover is not None:
+            pb = Gsk.PathBuilder.new()
+            pb.move_to(x(self.hover), 4)
+            pb.line_to(x(self.hover), h - 4)
+            snap.append_stroke(pb.to_path(), Gsk.Stroke.new(1), _rgba("#ffffff", 0.35))
+            for colour, vals in self.series:
+                if self.hover < len(vals):
+                    pb = Gsk.PathBuilder.new()
+                    pb.add_circle(Graphene.Point().init(x(self.hover), y(vals[self.hover])), 4)
+                    snap.append_fill(pb.to_path(), Gsk.FillRule.WINDING, _rgba(colour))

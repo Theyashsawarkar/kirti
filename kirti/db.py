@@ -76,6 +76,8 @@ DEFAULTS = {
     "late_grace_hours": "3",       # a slot missed by more than this moves to the next one
     "harvest_days": "14",          # a repo seen for the first time: only this far back
     "write_min_score": "60",       # the daily run writes only ideas scoring this or more
+    "tool_gap_days": "14",         # days between two posts about one tool
+    "tools_off": "",               # tools Kīrti doesn't post about (comma-separated)
 }
 
 
@@ -91,7 +93,21 @@ def connect(path=None):
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
+    _migrate(con)
     return con
+
+
+def _migrate(con):
+    """Stories (2026-12-02): a post's LinkedIn and X versions share a story id.
+    Older rows are paired by topic, oldest id first."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(posts)")}
+    if "story" not in cols:
+        con.execute("ALTER TABLE posts ADD COLUMN story INTEGER NOT NULL DEFAULT 0")
+    if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
+        for (topic,) in con.execute("SELECT DISTINCT topic FROM posts WHERE story=0").fetchall():
+            first = con.execute("SELECT MIN(id) FROM posts WHERE topic=?", (topic,)).fetchone()[0]
+            con.execute("UPDATE posts SET story=? WHERE topic=? AND story=0", (first, topic))
+        con.commit()
 
 
 def setting(con, key):
@@ -111,13 +127,16 @@ def event(con, kind, ref, what, **data):
 
 
 def add_post(con, *, topic, site, text, state="draft", kind="manual", tool="", image="", slot="",
-             scheduler="", url="", reply="", source=None, posted_at="", created=None):
+             scheduler="", url="", reply="", source=None, posted_at="", created=None, story=0):
+    """story: the id of the story this version belongs to (0: a new story, numbered by this post)."""
     t = created or now()
     cur = con.execute(
-        "INSERT INTO posts(topic,kind,tool,site,state,text,image,slot,scheduler,url,reply,source,created,updated,posted_at)"
-        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO posts(topic,kind,tool,site,state,text,image,slot,scheduler,url,reply,source,created,updated,posted_at,story)"
+        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (topic, kind, tool, site, state, text, str(image or ""), slot, scheduler, url, reply,
-         json.dumps(source or {}, ensure_ascii=False), t, t, posted_at))
+         json.dumps(source or {}, ensure_ascii=False), t, t, posted_at, story))
+    if not story:
+        con.execute("UPDATE posts SET story=id WHERE id=?", (cur.lastrowid,))
     event(con, "post", cur.lastrowid, "created", state=state, site=site)
     con.commit()
     return cur.lastrowid
@@ -132,6 +151,10 @@ def update_post(con, pid, **fields):
     if "state" in fields:
         event(con, "post", pid, fields["state"], **{k: v for k, v in fields.items() if k in ("url", "error", "slot")})
     con.commit()
+
+
+def story_posts(con, story):
+    return con.execute("SELECT * FROM posts WHERE story=? ORDER BY site", (story,)).fetchall()
 
 
 def post(con, pid):

@@ -51,6 +51,12 @@ def answer(tool, a):
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
+        if "Feed post" in c:      # the tracker's LinkedIn reader (made-up numbers)
+            return json.dumps(json.dumps([{"first": "Made-up launch post for the demo tool", "impressions": "1.2K",
+                                           "reactions": "12", "comments": "3", "reposts": "1"}])), False
+        if "tweetText" in c and "role=group" in c:   # the tracker's X reader
+            return json.dumps(json.dumps([{"first": "Made-up launch post on X", "url": "https://x.com/me/status/9",
+                                           "label": "2 replies, 5 reposts, 30 likes, 1,234 views", "at": ""}])), False
         if "tweetTextarea" in c:
             return json.dumps(json.dumps("".join(buf))), False
         if "role=textbox" in c:

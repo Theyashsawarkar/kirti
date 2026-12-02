@@ -13,97 +13,97 @@ file (tests check they match).
 from vyom.keys import Bind
 
 B = Bind
-LISTS = {"Posted", "Network", "Ideas"}
-GROUPS = {" p": "the picked post", " a": "add", " o": "open", " y": "copy", " s": "sort", " g": "go to", " e": "edit"}
+GROUPS = {" p": "the post or idea", " a": "add", " o": "open", " y": "copy", " g": "go to", " e": "edit"}
 
 # KEYBINDS (generated from kirti/vim.py by scripts/keybinds.py; don't edit by hand)
-# keybind-group: Vyom/kirti | Space p | The picked post
+# keybind-group: Vyom/kirti | Space p | The post or idea
 # keybind-group: Vyom/kirti | Space a | Add
 # keybind-group: Vyom/kirti | Space o | Open
 # keybind-group: Vyom/kirti | Space y | Copy
-# keybind-group: Vyom/kirti | Space s | Sort
 # keybind-group: Vyom/kirti | Space g | Go to
 # keybind-group: Vyom/kirti | Space e | Edit
-# keybind: Vyom/kirti cursor:normal | j | Move to the next post or row
-# keybind: Vyom/kirti cursor:normal | k | Move to the previous post or row
-# keybind: Vyom/kirti cursor:normal | g g | Jump to the first post or row
-# keybind: Vyom/kirti cursor:normal | G | Jump to the last post or row
-# keybind: Vyom/kirti cursor:normal | Ctrl+d | Move 5 down
-# keybind: Vyom/kirti cursor:normal | Ctrl+u | Move 5 up
-# keybind: Vyom/kirti cursor:normal | Enter | Open the picked post's link, the person's profile, or write the idea
-# keybind: Vyom/kirti cursor:normal | o | Open the picked post's link or the person's profile
-# keybind: Vyom/kirti week:normal | v | Switch to the same post on the other site (LinkedIn / X)
-# keybind: Vyom/kirti week:normal | [ | Show the two weeks before
-# keybind: Vyom/kirti week:normal | ] | Show the two weeks after
-# keybind: Vyom/kirti lists:normal | / | Search this list (any words, any order)
-# keybind: Vyom/kirti leader:normal | Space p a | Approve the picked draft (it gets the next free slot)
-# keybind: Vyom/kirti leader:normal | Space p m | Move the picked post to the next free slot
-# keybind: Vyom/kirti leader:normal | Space p n | Post the picked post now (asks first)
-# keybind: Vyom/kirti leader:normal | Space p s | Skip the picked post (asks first; it won't go out)
-# keybind: Vyom/kirti leader:normal | Space p w | Write the picked idea's posts (Ideas)
-# keybind: Vyom/kirti leader:normal | Space a i | Add an idea (types in the idea box)
-# keybind: Vyom/kirti leader:normal | Space o o | Open the picked post's link or the person's profile
-# keybind: Vyom/kirti leader:normal | Space y t | Copy the picked post's text
-# keybind: Vyom/kirti leader:normal | Space y l | Copy the picked post's link
-# keybind: Vyom/kirti leader:normal | Space s n | Sort the list newest first
-# keybind: Vyom/kirti leader:normal | Space s o | Sort the list oldest first
-# keybind: Vyom/kirti leader:normal | Space s a | Sort the list by name, A to Z
-# keybind: Vyom/kirti leader:normal | Space s z | Sort the list by name, Z to A
-# keybind: Vyom/kirti leader:normal | Space s b | Sort the list best first (score)
-# keybind: Vyom/kirti leader:normal | Space g w | Go to the week
-# keybind: Vyom/kirti leader:normal | Space g p | Go to what was posted
-# keybind: Vyom/kirti leader:normal | Space g n | Go to the network
-# keybind: Vyom/kirti leader:normal | Space g i | Go to the ideas
-# keybind: Vyom/kirti leader:normal | Space , | Go to the settings
-# keybind: Vyom/kirti leader:normal | Space e e | Edit the settings (they open read-only; again to finish)
+# keybind: Vyom/kirti cursor:normal | j | Move down (the next row of covers, the next week, the next section)
+# keybind: Vyom/kirti cursor:normal | k | Move up
+# keybind: Vyom/kirti cursor:normal | l | Move right (the next cover, the next day)
+# keybind: Vyom/kirti cursor:normal | h | Move left
+# keybind: Vyom/kirti cursor:normal | g g | Jump to the first
+# keybind: Vyom/kirti cursor:normal | G | Jump to the last
+# keybind: Vyom/kirti cursor:normal | Ctrl+d | Move two rows down
+# keybind: Vyom/kirti cursor:normal | Ctrl+u | Move two rows up
+# keybind: Vyom/kirti cursor:normal | Enter | Open the picked post, person or idea (Settings: start editing)
+# keybind: Vyom/kirti cursor:normal | o | Open the post's link or the person's profile
+# keybind: Vyom/kirti page:normal | / | Search this page (any words, any order)
+# keybind: Vyom/kirti page:normal | f | Show the next filter (All, Needs you, Coming up…)
+# keybind: Vyom/kirti page:normal | [ | Show the month before (Home)
+# keybind: Vyom/kirti page:normal | ] | Show the month after (Home)
+# keybind: Vyom/kirti page:normal | b | Act on this version or both (in a post)
+# keybind: Vyom/kirti leader:normal | Space p a | Approve the post (this version or both)
+# keybind: Vyom/kirti leader:normal | Space p n | Post it now (asks first)
+# keybind: Vyom/kirti leader:normal | Space p m | Move it to the next free slot
+# keybind: Vyom/kirti leader:normal | Space p s | Skip it (asks first; it won't go out)
+# keybind: Vyom/kirti leader:normal | Space p e | Edit its text
+# keybind: Vyom/kirti leader:normal | Space p w | Write the idea's posts, both versions (Ideas)
+# keybind: Vyom/kirti leader:normal | Space p d | Drop the idea (Ideas)
+# keybind: Vyom/kirti leader:normal | Space p l | Push the idea down the list for a week (Ideas)
+# keybind: Vyom/kirti leader:normal | Space a i | Add an idea
+# keybind: Vyom/kirti leader:normal | Space o o | Open the post's link or the person's profile
+# keybind: Vyom/kirti leader:normal | Space y t | Copy the post's text
+# keybind: Vyom/kirti leader:normal | Space y l | Copy the post's link
+# keybind: Vyom/kirti leader:normal | Space g h | Go to Home (calendar and reach)
+# keybind: Vyom/kirti leader:normal | Space g p | Go to Posts
+# keybind: Vyom/kirti leader:normal | Space g n | Go to Network
+# keybind: Vyom/kirti leader:normal | Space g i | Go to Ideas
+# keybind: Vyom/kirti leader:normal | Space , | Go to Settings
+# keybind: Vyom/kirti leader:normal | Space e e | Edit the settings (again: save)
 # END KEYBINDS
 
 CURSOR = [
-    B("j", "pick:+1", "Move to the next post or row"),
-    B("k", "pick:-1", "Move to the previous post or row"),
+    B("j", "pick:+1", "Move down (the next row of covers, the next week, the next section)"),
+    B("k", "pick:-1", "Move up"),
+    B("l", "pick:+r", "Move right (the next cover, the next day)"),
+    B("h", "pick:-r", "Move left"),
     B("<Down>", "pick:+1", "", hidden=True),
     B("<Up>", "pick:-1", "", hidden=True),
-    B("gg", "pick:first", "Jump to the first post or row"),
-    B("G", "pick:last", "Jump to the last post or row"),
-    B("<C-d>", "pick:+5", "Move 5 down"),
-    B("<C-u>", "pick:-5", "Move 5 up"),
-    B("<CR>", "enter", "Open the picked post's link, the person's profile, or write the idea"),
-    B("o", "open", "Open the picked post's link or the person's profile"),
+    B("<Right>", "pick:+r", "", hidden=True),
+    B("<Left>", "pick:-r", "", hidden=True),
+    B("gg", "pick:first", "Jump to the first"),
+    B("G", "pick:last", "Jump to the last"),
+    B("<C-d>", "pick:+5", "Move two rows down"),
+    B("<C-u>", "pick:-5", "Move two rows up"),
+    B("<CR>", "enter", "Open the picked post, person or idea (Settings: start editing)"),
+    B("o", "open", "Open the post's link or the person's profile"),
 ]
-WEEK = [
-    B("v", "twin", "Switch to the same post on the other site (LinkedIn / X)", when="Week"),
-    B("[", "weeks:-1", "Show the two weeks before", when="Week"),
-    B("]", "weeks:+1", "Show the two weeks after", when="Week"),
-]
-LIST = [
-    B("/", "find", "Search this list (any words, any order)", when=LISTS),
+PAGE = [
+    B("/", "find", "Search this page (any words, any order)"),
+    B("f", "filter", "Show the next filter (All, Needs you, Coming up…)"),
+    B("[", "month:-1", "Show the month before (Home)", when="Home"),
+    B("]", "month:+1", "Show the month after (Home)", when="Home"),
+    B("b", "scope", "Act on this version or both (in a post)"),
 ]
 LEADER = [
-    B(" pa", "post:approve", "Approve the picked draft (it gets the next free slot)"),
-    B(" pm", "post:move", "Move the picked post to the next free slot"),
-    B(" pn", "post:now", "Post the picked post now (asks first)"),
-    B(" ps", "post:skip", "Skip the picked post (asks first; it won't go out)"),
-    B(" pw", "write", "Write the picked idea's posts (Ideas)"),
-    B(" ai", "add_idea", "Add an idea (types in the idea box)"),
-    B(" oo", "open", "Open the picked post's link or the person's profile"),
-    B(" yt", "copy:text", "Copy the picked post's text"),
-    B(" yl", "copy:link", "Copy the picked post's link"),
-    B(" sn", "sort:newest", "Sort the list newest first"),
-    B(" so", "sort:oldest", "Sort the list oldest first"),
-    B(" sa", "sort:name", "Sort the list by name, A to Z"),
-    B(" sz", "sort:name-desc", "Sort the list by name, Z to A"),
-    B(" sb", "sort:score", "Sort the list best first (score)"),
-    B(" gw", "go:Week", "Go to the week"),
-    B(" gp", "go:Posted", "Go to what was posted"),
-    B(" gn", "go:Network", "Go to the network"),
-    B(" gi", "go:Ideas", "Go to the ideas"),
-    B(" ,", "go:Settings", "Go to the settings"),
-    B(" ee", "edit", "Edit the settings (they open read-only; again to finish)"),
+    B(" pa", "post:approve", "Approve the post (this version or both)"),
+    B(" pn", "post:now", "Post it now (asks first)"),
+    B(" pm", "post:move", "Move it to the next free slot"),
+    B(" ps", "post:skip", "Skip it (asks first; it won't go out)"),
+    B(" pe", "post:edit", "Edit its text"),
+    B(" pw", "write", "Write the idea's posts, both versions (Ideas)"),
+    B(" pd", "idea:drop", "Drop the idea (Ideas)"),
+    B(" pl", "idea:later", "Push the idea down the list for a week (Ideas)"),
+    B(" ai", "add_idea", "Add an idea"),
+    B(" oo", "open", "Open the post's link or the person's profile"),
+    B(" yt", "copy:text", "Copy the post's text"),
+    B(" yl", "copy:link", "Copy the post's link"),
+    B(" gh", "go:Home", "Go to Home (calendar and reach)"),
+    B(" gp", "go:Posts", "Go to Posts"),
+    B(" gn", "go:Network", "Go to Network"),
+    B(" gi", "go:Ideas", "Go to Ideas"),
+    B(" ,", "go:Settings", "Go to Settings"),
+    B(" ee", "edit", "Edit the settings (again: save)"),
 ]
 
-SECTIONS = [("kirti cursor", "normal", "Move and open", CURSOR), ("kirti week", "normal", "Week", WEEK),
-            ("kirti lists", "normal", "Lists", LIST), ("kirti leader", "normal", "Leader (Space)", LEADER)]
+SECTIONS = [("kirti cursor", "normal", "Move and open", CURSOR), ("kirti page", "normal", "This page", PAGE),
+            ("kirti leader", "normal", "Leader (Space)", LEADER)]
 
 
 def keys(_tab):
-    return CURSOR + WEEK + LIST + LEADER
+    return CURSOR + PAGE + LEADER
