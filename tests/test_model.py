@@ -77,6 +77,55 @@ class Stories(unittest.TestCase):
         self.assertIsNone(M.checks(post(3))[1][0])     # no image: worth a look, not an error
 
 
+class Round2(unittest.TestCase):
+    def test_a_card_names_each_version_when_they_differ_and_unsure_comes_first(self):
+        s = M.stories([post(1, state="unsure"), post(2, "x", "failed", story=1)])[0]
+        self.assertEqual(s.state(), "unsure")
+        self.assertEqual(s.needs_line(), ("unsure", "LinkedIn: check it · X: failed"))
+        s = M.stories([post(3, state="draft"), post(4, "x", "draft", story=3)])[0]
+        self.assertEqual(s.needs_line(), ("draft", "waiting for your OK"))
+        self.assertIsNone(M.stories([post(5, state="posted", posted_at="2026-12-01T09:00")])[0].needs_line())
+
+    def test_short_drops_harvest_boilerplate_and_keeps_tool_names(self):
+        self.assertEqual(M.short("kendra v1.6.0 (and 2 releases before it)"), "kendra v1.6.0")
+        self.assertEqual(M.short("kendra v1.6.0 (and 1 release before it)"), "kendra v1.6.0")
+        self.assertEqual(M.short("kendra v1.6.0 (and 3 release(s) before it)"), "kendra v1.6.0")
+        self.assertEqual(M.short("vyom v0.13.1: panels keep the keyboard"), "Panels keep the keyboard")
+        self.assertEqual(M.short("What's new in sangam"), "What's new in sangam")
+
+    def test_no_match_names_the_search_and_the_filter(self):
+        self.assertEqual(M.no_match("posts", "zzqx", "Coming up"),
+                         "No Coming up posts match “zzqx”: / starts a new search, f changes the filter.")
+        self.assertEqual(M.no_match("posts", "zzqx"), "No posts match “zzqx”: / starts a new search.")
+        self.assertIn("✕ on a pill", M.no_match("posts", "", "", ["on X"]))
+
+    def test_by_hand_and_time_choices(self):
+        x = {**post(1, "x", "scheduled", slot="2026-12-30T20:00"), "scheduler": "hand"}
+        self.assertTrue(M.by_hand(x))
+        self.assertEqual(M.vword(x), "Post by hand")
+        self.assertFalse(M.by_hand(post(2, state="scheduled", slot="2026-12-30T09:00")))
+        self.assertEqual(M.choices(M.LI_SLOTS, "07:30")[0], "07:30")
+        self.assertEqual(M.choices(M.LI_SLOTS, "09:00"), M.LI_SLOTS)
+        f = {key: args for key, _kind, args in M.fields(1, val=lambda key: "07:30" if key == "slot.x" else "")}
+        self.assertIn("07:30", f["slot.x"])
+
+    def test_doctor_problems_are_plain_and_the_handle_is_checked(self):
+        lines = M.doctor_lines("✗ x_handle unset: `kirti set x_handle <handle>`\n✗ per_week takes 1–7 (got 'nine'): "
+                               "`kirti set per_week <value>`\n✓ sutradhar: drives the browser")
+        self.assertEqual(M.doctor_problems(lines), ["per_week takes 1–7 (got 'nine')"])
+        self.assertIsNone(M.handle_problem("my_handle"))
+        self.assertIsNotNone(M.handle_problem("not a handle!"))
+        self.assertEqual([k for k, _, _ in M.fields(5)], ["x_handle"])
+        self.assertEqual(M.fields(6), [])
+
+    def test_ideas_sort_like_the_daily_run(self):
+        ideas = [idea(1, "B", score=80, created="2026-12-02"), idea(2, "A", score=80, created="2026-12-01"), idea(3, "C", score=90)]
+        self.assertEqual([i["id"] for i in M.idea_list(ideas)], [3, 2, 1])
+
+    def test_mask_hides_secrets_too(self):
+        self.assertNotIn("ghp_", M.mask("token ghp_" + "a" * 30))
+
+
 class Home(unittest.TestCase):
     def test_stats_rates_are_dashes_without_requests(self):
         st = M.stats([], [], [], {}, now=NOW)

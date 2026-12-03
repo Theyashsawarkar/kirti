@@ -15,7 +15,6 @@ kirti/vim.py. It reads the store in a thread; every change goes through the
 """
 import json
 import logging
-import os
 import shlex
 import subprocess
 import tomllib
@@ -50,7 +49,7 @@ from .model import (
 log = logging.getLogger("vyom.kirti")
 ROOT = Path(__file__).resolve().parent.parent
 SG = {"linkedin": "in", "x": "𝕏"}
-X_POSTS = bool(os.environ.get("KIRTI_X_ENABLED"))   # X's posting recipe is off until fixed: X goes out by hand
+X_POSTS = not M.x_by_hand()   # X's posting recipe is off until fixed: X goes out by hand
 
 
 # ───────── small helpers
@@ -143,6 +142,7 @@ class Plugin(Base):
     POST_FILTERS = M.POST_FILTERS
     IDEA_FILTERS = M.IDEA_FILTERS
     COLS = M.COLS
+    NOTE_H = 30               # the status line's strip under every page
     SECTIONS = (("Automation", "auto"), ("Schedule", "calendar"), ("Writer", "write"), ("Network", "network"),
                 ("Privacy", "lock"), ("Accounts", "key"), ("About", "info"))
 
@@ -177,6 +177,8 @@ class Plugin(Base):
         self._note = None          # (text, kind): Kīrti's own status line, beside the footer's keys
         self._note_w = None
         self._note_timer = 0
+        self._typing = None        # Settings: the text field being typed in (x_handle)
+        self._field_entry = None
         self._doctor = None        # `kirti doctor`'s lines, read once in the background (Settings → Accounts)
 
     # ───────── lifecycle
@@ -301,8 +303,8 @@ class Plugin(Base):
         w = H(dot, L("", "k-toastt", ellipsize=Pango.EllipsizeMode.END, max_width_chars=70), spacing=7, cls="k-toast")
         w.set_halign(Gtk.Align.END)
         w.set_valign(Gtk.Align.END)
-        w.set_margin_end(14)
-        w.set_margin_bottom(10)
+        w.set_margin_end(10)
+        w.set_margin_bottom(2)
         w.set_can_target(False)
         self._note_w = w
         self._show_note()
@@ -310,15 +312,19 @@ class Plugin(Base):
 
     # ───────── the card
     def build_card(self):
-        self._entry = self._idea_box = self._add_box = self._cursor_w = None
+        self._entry = self._idea_box = self._add_box = self._cursor_w = self._field_entry = None
         self._doors = []
         if self.data is None:
             return V(L("Reading posts…", "dim"), cls="kirti")
         page = {"Home": self._home, "Posts": self._posts, "Network": self._network, "Ideas": self._ideas,
                 "Settings": self._settings}[self.tab]()
-        body = V(page, spacing=10, cls="kirti")
+        grow(page, True, True)
+        strip = Gtk.Box()          # the status line's own room: it never covers what the page shows
+        strip.set_size_request(-1, self.NOTE_H)
+        body = V(page, strip, spacing=4, cls="kirti")
         grow(body, True, True)
-        body.set_size_request(-1, int(self.height * self.scale) - 104)
+        body_h = int(self.height * self.scale) - 104
+        body.set_size_request(-1, body_h)
         over = Gtk.Overlay()
         over.set_child(body)
         sheet = self._sheet()
@@ -328,7 +334,11 @@ class Plugin(Base):
             click(scrim, self._close_sheet)
             over.add_overlay(scrim)
             sheet.set_halign(Gtk.Align.CENTER)
-            sheet.set_valign(Gtk.Align.CENTER)
+            sheet.set_valign(Gtk.Align.START)
+            sheet.set_margin_top(6)
+            w, h = sheet.get_size_request()
+            # margin and all, it ends 14 px above the status line: never over it
+            sheet.set_size_request(w, min(h, body_h - self.NOTE_H - 14 - 6))
             over.add_overlay(sheet)
         over.add_overlay(self._note_widget())
         if self._cursor_w is not None:
@@ -412,20 +422,25 @@ class Plugin(Base):
         b.add_css_class("k-btn")
         return b
 
-    def _actbar(self, acts):
+    def _actbar(self, acts, per_row=3):
         """An action bar: left-aligned, the primary first, a destructive one last on the right.
         acts: [(text, fn, kind, key)]; every action with a key shows it on its button."""
-        row = Gtk.Box(spacing=8)
-        row.add_css_class("k-acts")
         danger = [a for a in acts if a[2] == "danger"]
-        for text, fn, kind, key in [a for a in acts if a[2] != "danger"]:
-            row.append(self._btn(text, fn, kind, key))
-        if danger:
-            row.append(spacer())
-            for text, fn, kind, key in danger:
+        rest = [a for a in acts if a[2] != "danger"]
+        rows = [rest[i:i + per_row] for i in range(0, len(rest), per_row)] or [[]]
+        if danger and len(rows[-1]) + len(danger) > per_row:
+            rows.append([])
+        box = V(spacing=8, cls="k-acts")
+        for n, chunk in enumerate(rows):
+            row = Gtk.Box(spacing=8)
+            for text, fn, kind, key in chunk:
                 row.append(self._btn(text, fn, kind, key))
-        row.set_halign(Gtk.Align.FILL)
-        return row
+            if n == len(rows) - 1 and danger:
+                row.append(spacer())
+                for text, fn, kind, key in danger:
+                    row.append(self._btn(text, fn, kind, key))
+            box.append(row)
+        return box
 
     def _badge(self, site, p, compact=False):
         """A version as a small pill: its site, a state icon, and its time or reach."""
@@ -510,7 +525,10 @@ class Plugin(Base):
             self._say("Working…", "", 0)
 
         def work():
-            return subprocess.run(kirti(*args), capture_output=True, text=True, check=False, timeout=1800)
+            # No timeout here: each command keeps its own limit (outreach 3 h, the writer's claude
+            # runs), and a kill from here would orphan claude and leave the run half done. Its own
+            # session, so it isn't taken down with the window either.
+            return subprocess.run(kirti(*args), capture_output=True, text=True, check=False, start_new_session=True)
 
         def done(r):
             if isinstance(r, Exception):
@@ -764,6 +782,7 @@ class Plugin(Base):
         b = ui.button(f"⇅ {name}", lambda: self.v_sort(1, ""), "", "", "s")
         b.set_tooltip_text("Sort (s: the next order)")
         b.add_css_class("k-sortbtn")
+        b.get_child().set_halign(Gtk.Align.CENTER)
         return b
 
     def v_sort(self, _n, _a):
@@ -809,10 +828,10 @@ class Plugin(Base):
         if lst:
             content = grid
         else:
-            why = [f"“{self.query['Posts']}”"] if self.query["Posts"] else []
-            why += [t for _, t in pills]
-            if why:
-                text = f"No posts match {', '.join(why)}. Ctrl+U clears the search; ✕ on a pill clears it."
+            f = self.filt["Posts"]
+            if self.query["Posts"] or pills:
+                text = M.no_match("posts", self.query["Posts"], dict(M.POST_FILTERS)[f] if f != "all" else "",
+                                  [t for _, t in pills])
             elif not self.data["stories"]:
                 text = "No posts yet. Ideas become posts: Space g i opens Ideas, and Space p w writes the picked one."
             else:
@@ -832,9 +851,8 @@ class Plugin(Base):
         top.set_margin_end(12)
         cov.add_overlay(top)
         reach = s.reach()
-        sub = {"draft": ("draft", "waiting for your OK"), "held": ("held", "held: look at it first"),
-               "failed": ("failed", "didn't go out: open it"), "unsure": ("unsure", "may have gone out: check")}.get(st)
-        line = H(icon(sub[0], 12), L(sub[1], "k-coversub"), spacing=5) if sub else \
+        sub = s.needs_line()
+        line = H(icon(sub[0], 12), L(sub[1], "k-coversub", ellipsize=Pango.EllipsizeMode.END), spacing=5) if sub else \
             H(icon("eye", 12, "text"), L(f"{k(reach)} reach", "k-coversub"), spacing=5) if reach else \
             L(f"next {in_h(s.next_at())}" if s.next_at() else "", "k-coversub")
         bottom = V(L(s.topic, "k-covertitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30),
@@ -860,12 +878,13 @@ class Plugin(Base):
         site = v["site"]
         self.site = site
         sw, sh = int(self.width * self.scale * 0.92), int(self.height * self.scale * 0.82)
-        iw = int(sw * 0.46)
+        iw = sw // 2
         tabs = Gtk.Box(spacing=4)
         tabs.add_css_class("k-vtabs")
         for x in SITES:
             p = s.v.get(x)
             sub = (k(metrics(p).get("views")) + " reach" if p and metrics(p).get("views") else
+                   "by hand · " + dt(p["slot"]).strftime("%a %H:%M") if M.by_hand(p) and p["slot"] else
                    dt(p["slot"]).strftime("%a %H:%M") if p and p["slot"] and p["state"] != "posted" else
                    WORD.get(vstate(p), "").split(":")[0] if p else "no version")
             mark = L(SG[x], "k-sm", "big", f"k-{'li' if x == 'linkedin' else 'x'}", xalign=0.5)
@@ -888,7 +907,7 @@ class Plugin(Base):
                  tabs, close, spacing=12, cls="k-shead")
         post = scroll(self._feed(s, v))
         post.add_css_class("k-spost")
-        post.set_size_request(sw - iw, -1)
+        post.set_size_request(iw, -1)
         grow(post, True, True)
         info = V(spacing=10, cls="k-sinfo")
         st = vstate(v)
@@ -899,14 +918,14 @@ class Plugin(Base):
         if note:
             tone = {"failed": "red", "held": "yellow", "unsure": "yellow"}.get(st, "gray")
             info.append(H(icon(st if st in ("held", "failed", "draft", "unsure") else "info", 14),
-                          W(note, "k-notet", chars=44), spacing=8, cls=f"k-note-{tone}"))
+                          grow(W(note, "k-notet", chars=44)), spacing=8, cls=f"k-note-{tone}"))
         when = V(L("WHEN", "k-sech"), spacing=4, cls="k-sec")
         for x in SITES:
             p = s.v.get(x)
             if not p:
                 continue
             r = H(L(SG[x], "k-sm", f"k-{'li' if x == 'linkedin' else 'x'}", xalign=0.5), icon(vstate(p), 15),
-                  grow(L(WORD.get(vstate(p), p["state"]).split(":")[0], ellipsize=Pango.EllipsizeMode.END)),
+                  grow(L(M.vword(p), "k-warnt" if M.by_hand(p) else "", ellipsize=Pango.EllipsizeMode.END)),
                   L(fmt_when(dt(p["slot"] or p["posted_at"])), "k-num"), spacing=8, cls="k-wrow")
             if x == site:
                 r.add_css_class("on")
@@ -927,20 +946,24 @@ class Plugin(Base):
             info.append(sec)
         else:
             info.append(self._checks(v))
-        info.append(grow(L(""), False, True))
-        if v["scheduler"] in ("kirti", "") or v["state"] != "scheduled":
+        foot = H(spacing=14, cls="k-sfoot")   # the actions span the sheet's width: they never widen it
+        if v["scheduler"] in ("kirti", "", "hand") or v["state"] != "scheduled":
             if len(s.v) > 1:
                 scope = self._seg([("this", f"{SN[site]} only"), ("both", "Both versions")], self.scope, self._set_scope,
                                   "Act on this version or both (b)")
                 scope.add_css_class("k-scope")
-                info.append(scope)
-            info.append(self._story_actions(s))
+                scope.set_valign(Gtk.Align.START)
+                foot.append(scope)
+            foot.append(grow(self._story_actions(s)))
         else:
-            info.append(W("Scheduled outside Kīrti (LinkedIn's own scheduler): change it there.", "k-tiny", chars=44))
+            foot.append(W("Scheduled outside Kīrti (LinkedIn's own scheduler): change it there.", "k-tiny", chars=80))
         info.set_size_request(iw, -1)
         info.set_hexpand(False)
-        body = H(post, info, spacing=0)
-        box = V(head, grow(body, True, True), spacing=0, cls="k-sheet")
+        side = scroll(info)            # a long note or many checks scroll: the sheet keeps its size
+        side.set_size_request(iw, -1)
+        body = H(post, side, spacing=0)
+        body.set_homogeneous(True)   # the same columns on every story and version
+        box = V(head, grow(body, True, True), foot, spacing=0, cls="k-sheet")
         box.set_size_request(sw, sh)
         return box
 
@@ -997,13 +1020,13 @@ class Plugin(Base):
             acts.append(("Try again", lambda: self.v_post(1, "approve"), "" if acts else "primary", "Space p a"))
         if st & {"draft", "held", "failed"}:
             acts.append(("Edit", lambda: self.v_post(1, "edit"), "", "Space p e"))
-        by_hand = not X_POSTS and any(p["site"] == "x" and p["state"] in ("scheduled", "failed") for p in tg)
-        auto_now = any(p["state"] == "scheduled" and (p["site"] != "x" or X_POSTS) for p in tg)
+        by_hand = any(M.by_hand(p) or (not X_POSTS and p["site"] == "x" and p["state"] == "failed") for p in tg)
+        auto_now = any(p["state"] == "scheduled" and not M.by_hand(p) for p in tg)
         if auto_now:
-            sites = " and ".join(SN[p["site"]] for p in tg if p["state"] == "scheduled" and (p["site"] != "x" or X_POSTS))
+            sites = " and ".join(SN[p["site"]] for p in tg if p["state"] == "scheduled" and not M.by_hand(p))
             acts.append(("Post now" if len(tg) == 1 else f"Post {sites} now", lambda: self.v_post(1, "now"), "" if acts else "primary", "Space p n"))
         if by_hand:
-            acts.append(("Post on X by hand", lambda: self.v_post(1, "byhand"), "" if acts else "primary",
+            acts.append(("Post by hand", lambda: self.v_post(1, "byhand"), "" if acts else "primary",
                          "" if auto_now else "Space p n"))
             acts.append(("Mark posted", lambda: self.v_mark(1, "posted"), "", "Space m p"))
         if "scheduled" in st:
@@ -1015,7 +1038,7 @@ class Plugin(Base):
             acts.append(("Copy link", lambda: self.v_copy(1, "link"), "", "Space y l"))
         if not acts and "skipped" in st:
             acts.append(("Restore as draft", lambda: self.v_post(1, "restore"), "primary", "Space p r"))
-        return self._actbar(acts) if acts else L("")
+        return self._actbar(acts, per_row=4) if acts else L("")
 
     def _set_site(self, x):
         self.site = x
@@ -1262,6 +1285,7 @@ class Plugin(Base):
         nxt = next((i for i in sorted((i for i in ideas if i["state"] == "waiting" and i["kind"] != "work"),
                                       key=lambda i: -i["score"])), None)
         add = self._btn("Add an idea", lambda: self.v_add_idea(1, ""), "primary", "Space a i")
+        filt = self.filt["Ideas"]
         if self.data["auto_on"]:
             auto = H(icon("check", 14), L("Kīrti writes the best idea itself each morning at 10:30 when the week has room · next:",
                                           "k-tiny", ellipsize=Pango.EllipsizeMode.END),
@@ -1272,7 +1296,9 @@ class Plugin(Base):
                                                 "idea to write it now.", "k-tiny", ellipsize=Pango.EllipsizeMode.END),
                      spacer(), add, spacing=8, cls="k-autoline")
             auto.add_css_class("off")
-        if self.filt["Ideas"] == "held":
+        if filt in ("written", "dropped"):
+            auto = None    # the daily run's line is for what waits
+        if filt == "held":
             auto = H(icon("held", 14), W("Held: these name something on your private list, so Kīrti keeps them back. The words "
                                          "stay hidden here. Restore (Space p r) puts one back; Drop (Space p d) removes it.",
                                          "k-tiny", chars=110), spacer(), spacing=8, cls="k-autoline")
@@ -1284,15 +1310,16 @@ class Plugin(Base):
         if lst:
             content = grid
         elif self.query["Ideas"]:
-            content = W(f"No ideas match “{self.query['Ideas']}”. Ctrl+U clears the search.", "k-empty", xalign=0.5,
-                        justify=Gtk.Justification.CENTER)
+            kind = M.IDEA_KIND_LABEL.get(self.kindf["Ideas"], "").lower()
+            content = W(M.no_match(f"{kind} ideas".strip(), self.query["Ideas"], dict(M.IDEA_FILTERS)[filt]), "k-empty",
+                        xalign=0.5, justify=Gtk.Justification.CENTER)
         else:
             text = {"waiting": "No ideas waiting. Space a i adds one; the daily run finds new ones in your public repos.",
                     "written": "Nothing written yet: Space p w on a waiting idea writes its posts.",
                     "held": "Nothing held: no idea names anything on your private list.",
                     "dropped": "Nothing dropped."}[self.filt["Ideas"]]
             content = W(text, "k-empty", xalign=0.5, justify=Gtk.Justification.CENTER)
-        return V(bar_, auto, scroll(content), spacing=10)
+        return V(*[w for w in (bar_, auto, scroll(content)) if w is not None], spacing=10)
 
     def _idea_card(self, i, n):
         tool = i["tool"] or "work"
@@ -1367,7 +1394,7 @@ class Plugin(Base):
             if s:
                 chips.append(H(icon("source", 12), L(s, "k-tiny"), spacing=4, cls="k-srcchip"))
         facts.append(chips)
-        becomes = V(L("YOU'LL WRITE IT" if work else "IT BECOMES", "k-sech"), spacing=8)
+        becomes = V(L("WHY IT'S HELD" if held else "YOU'LL WRITE IT" if work else "IT BECOMES", "k-sech"), spacing=8)
         if held:
             becomes.append(H(icon("held", 16), W("Held: it names something on your private list (the words stay hidden here). "
                                                  "Restore puts it back in Waiting once you've taken them out; Drop removes it.",
@@ -1462,7 +1489,7 @@ class Plugin(Base):
     def _fields(self, sec=None):
         """The editable fields of a section, in order: (key, kind, args). The keyboard
         walks them while editing: j / k pick one, h / l change it, Enter toggles."""
-        return M.fields(self.cur["Settings"] if sec is None else sec, self._tools())
+        return M.fields(self.cur["Settings"] if sec is None else sec, self._tools(), self._saved_or_draft)
 
     def _tools(self):
         return sorted({i["tool"] for i in self.data["ideas"] if i["tool"]} | {s.tool for s in self.data["stories"] if s.tool != "work"})
@@ -1475,6 +1502,9 @@ class Plugin(Base):
             v = self.data["net"].get(key[4:], M.NET_DEFAULTS.get(key[4:], ",".join(CATS) if key == "net.categories" else ""))
             return ",".join(v) if isinstance(v, list) else str(v)
         return str(self.data["settings"].get(key, ""))
+
+    def _saved_or_draft(self, key):
+        return self._val(key) if self.data else ""
 
     def _val(self, key):
         return self.draft.get(key, self._saved(key))
@@ -1519,7 +1549,8 @@ class Plugin(Base):
         else:
             top.append(spacer())
             top.append(H(icon("lock", 13, "sub"), L("read-only", "k-tiny"), spacing=4))
-            top.append(self._btn("Edit", self._edit, "", "Enter"))
+            if self._fields():
+                top.append(self._btn("Edit", self._edit, "", "Enter"))
         right = V(top, scroll(page), spacing=6)
         grow(right, True, True)
         return H(nav, right, spacing=14)
@@ -1761,19 +1792,47 @@ class Plugin(Base):
                 state = H(icon("failed", 15, "yellow"), L("needs a look", "k-warnt"), spacing=6)
             return H(L(sm, "k-sm", "big", cls_, xalign=0.5), grow(V(L(name, "k-rowt"), L(who, "k-tiny"), spacing=0)),
                      state, spacing=14, cls="k-acc")
-        problems = [what.replace("`", "") for ok, what in lines if not ok]
+        problems = M.doctor_problems(lines)
         box = V(acc("in", "k-li", "LinkedIn", "your profile · posts, reach, outreach", "linkedin"),
                 acc("𝕏", "k-x", "X", (f"@{h}" if h else "X handle not set") + " · posts, reach, follows (posting by hand for now)",
                     "x", "x_handle"),
                 acc("◇", "k-sut", "sutradhar", "Kīrti works in your own browser: no passwords, no API keys", "sutradhar"),
                 spacing=0, cls="k-scard")
-        out = [box]
+        out = [box, self._glass(self._row("x_handle", "Your X handle", "finds a new X post's link and its reach",
+                                          self._handle_field()))]
         if problems:
             out.append(V(*[W(p, "k-warnt", chars=80) for p in problems[:4]], spacing=4, cls="k-note-yellow"))
         out.append(H(icon("info", 15, "sub"), W("Signing in happens in your browser. Kīrti never sees or keeps a password. "
                                                 "The states come from kirti doctor.", "k-tiny", chars=80), spacing=10,
                      cls="k-note-gray"))
         return out
+
+    def _handle_field(self):
+        v = self._val("x_handle").lstrip("@")
+        if self._typing == "x_handle":
+            e = Gtk.Entry(text=v, placeholder_text="my_handle", width_chars=18)
+            e.add_css_class("k-search")
+            e.add_css_class("k-field")
+            self._field_entry = e
+            GLib.idle_add(lambda: (e.get_root() is not None and self.set_vim_mode("insert"), False)[-1])
+            return H(L("@", "k-ro"), e, spacing=4)
+        if self.editing and self._here("x_handle"):
+            return H(self._ro(f"@{v}" if v else "not set", "" if v else "k-warnt"), L("Enter types it", "k-tiny"), spacing=10)
+        return self._ro(f"@{v}" if v else "not set", "" if v else "k-warnt")
+
+    def _handle_done(self, keep):
+        """Enter keeps what was typed (if it's a valid handle), Esc drops it; back to NORMAL either way."""
+        e, self._typing = self._field_entry, None
+        if keep and e is not None:
+            text = e.get_text().strip().lstrip("@")
+            bad = M.handle_problem(text) if text else None
+            if bad:
+                self._typing = "x_handle"
+                self._say(bad, "bad", 5)
+                return
+            self.draft["x_handle"] = text
+        self.set_vim_mode("normal")
+        self._rebuild()
 
     def _doctored(self, r):
         self._doctor = M.doctor_lines(r.stdout) if not isinstance(r, Exception) else [(False, f"kirti doctor: {r}")]
@@ -1795,6 +1854,8 @@ class Plugin(Base):
                             self._row(None, "Store", "", self._ro(M.tilde(paths.db_path()))))]
 
     def _sec(self, n):
+        self._typing = None
+        GLib.idle_add(lambda: (self._hints_changed(), False)[-1])   # Enter edits only where there's a field
         self.cur["Settings"] = max(0, min(len(self.SECTIONS) - 1, n))
         self.fcur = self.fsub = 0
         self._rebuild()
@@ -1807,11 +1868,15 @@ class Plugin(Base):
             self.panel.refresh_hints()
 
     def _edit(self):
+        if not self._fields():
+            self._say(f"Nothing to change in {self.SECTIONS[self.cur['Settings']][0]}", "", 3)
+            return
         self.editing, self.draft, self.fcur, self.fsub = True, {}, 0, 0
         self._rebuild()
         self._hints_changed()
 
     def _discard(self):
+        self._typing = None
         n = sum(1 for key in self.draft if self._changed(key))
         self.editing, self.draft = False, {}
         if n:
@@ -1857,6 +1922,9 @@ class Plugin(Base):
             {"voice": self._open_voice, "private": self._open_private}[key]()
         elif kind == "choice":
             self._field_change(1)
+        elif kind == "text":   # Enter types it (INSERT); Enter again keeps it, Esc drops it
+            self._typing = key
+            self._rebuild()
         elif kind == "step":   # a number: h / l change it; Enter moves on
             last = self.fcur >= len(f) - 1
             if not last:
@@ -1864,6 +1932,7 @@ class Plugin(Base):
             self._say("h / l change a number" + ("" if last else "; Enter moved to the next field"), "", 4)
 
     def _save(self):
+        self._typing = None
         changes = [(key, v) for key, v in self.draft.items() if self._changed(key)]
         self.editing, self.draft = False, {}
         self._hints_changed()
@@ -1918,6 +1987,7 @@ class Plugin(Base):
     def _filter(self, tab, key):
         self.filt[tab], self.cur[tab] = key, 0
         self._rebuild()
+        self._hints_changed()   # Ideas' keys follow the filter (Held: restore, drop)
 
     def _kind(self, tab, key):
         self.kindf[tab], self.cur[tab] = key, 0
@@ -1955,10 +2025,10 @@ class Plugin(Base):
         return vim.keys(tab)
 
     def editables(self):
-        return [w for w in (self._entry, self._add_box) if w is not None]
+        return [w for w in (self._entry, self._add_box, self._field_entry) if w is not None]
 
     def insert_target(self):
-        return self._add_box or self._entry
+        return self._add_box or self._field_entry or self._entry
 
     def tab_hints(self):
         # Esc is the footer's own (Vyom's "Esc back"): Kīrti doesn't repeat it.
@@ -1983,17 +2053,21 @@ class Plugin(Base):
         return {"Home": [Hint("h j k l", "tile"), Hint("Enter", "open it"), Hint("[ ]", "month"), Hint("R", "read reach")],
                 "Posts": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("f", "filter"), Hint("/", "search"), Hint("s", "sort")],
                 "Network": [Hint("h l", "column"), Hint("j k", "person"), Hint("Enter", "open"), Hint("v", "LinkedIn / X"),
-                            Hint("f", "kind"), Hint("/", "search"), Hint("s", "sort"), Hint("Space r", "outreach")],
+                            Hint("t", "kind"), Hint("/", "search"), Hint("s", "sort"), Hint("Space r", "outreach")],
                 "Ideas": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("f", "filter"), Hint("t", "kind"),
-                          Hint("Space p w", "write"), Hint("Space a i", "add")],
+                          *{"waiting": [Hint("Space p w", "write"), Hint("Space a i", "add")],
+                            "held": [Hint("Space p r", "restore"), Hint("Space p d", "drop")],
+                            "dropped": [Hint("Space p r", "restore")], "written": [Hint("o", "its story")]}[self.filt["Ideas"]]],
                 "Settings": ([Hint("j k", "field"), Hint("h l", "change"), Hint("Enter", "toggle"), Hint("[ ]", "section"),
                               Hint("Ctrl+S", "save")] if self.editing else
-                             [Hint("j k", "section"), Hint("Enter", "edit")])
+                             [Hint("j k", "section"), *([Hint("Enter", "edit")] if self.data and self._fields() else [])])
                 }.get(self.tab, [])
 
     def mode_hints(self, mode):
         if mode == "insert" and self.sheet and self.sheet[0] == "add":
             return [Hint("Enter", "add"), Hint("Shift+Enter", "new line"), Hint("Esc", "cancel")]
+        if mode == "insert" and self._typing:
+            return [Hint("Enter", "keep"), Hint("Esc", "drop")]
         if mode == "insert":
             return [Hint("Ctrl+U", "clear"), Hint("Esc", "done")]
         return self.tab_hints()
@@ -2011,6 +2085,9 @@ class Plugin(Base):
                 self._save_idea()
                 return True
             return False
+        if self._typing and name in ("Escape", "Return", "KP_Enter"):
+            self._handle_done(name != "Escape")
+            return True
         if self.tab == "Settings" and self.editing and name == "Escape":
             self._discard()
             return True
@@ -2207,14 +2284,14 @@ class Plugin(Base):
             else:
                 self._say("Nothing waits for your OK here", "", 3)
         elif what == "move":
-            ok = [p for p in tg if p["state"] == "scheduled" and p["scheduler"] in ("kirti", "")]
+            ok = [p for p in tg if p["state"] == "scheduled" and p["scheduler"] in ("kirti", "", "hand")]
             for p in ok:
                 self._do("move", p["id"], "--at", "next")
             if not ok:
                 self._say("Only a scheduled post moves", "", 3)
         elif what == "now":
             unsure = [p for p in tg if p["state"] == "unsure"]
-            ok = [p for p in tg if p["state"] == "scheduled" and (p["site"] != "x" or X_POSTS)]
+            ok = [p for p in tg if p["state"] == "scheduled" and not M.by_hand(p)]
             if unsure:
                 self.v_post(1, "again")
             elif ok:

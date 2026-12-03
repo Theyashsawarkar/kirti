@@ -159,7 +159,9 @@ def plural(n, word):
 
 def harvest(con, now=None, only=None):
     """Reads each public repo; returns [(idea id, state, title)] for new ideas. Ideas naming
-    something private (kirti/privacy.py) are held. A repo whose git hangs is tried next run."""
+    something private (kirti/privacy.py) are held. A repo whose git hangs is tried next run.
+    Everything git says is gathered first; each repo's ideas then go in one short transaction,
+    so the store is never held while git runs."""
     now = now or datetime.now()
     days = int(db.setting(con, "harvest_days") or 14)
     made = []
@@ -168,24 +170,26 @@ def harvest(con, now=None, only=None):
             continue
         if not repo.exists() or not is_public(con, repo):
             continue
+        con.commit()
+        seen = db.setting(con, f"seen.{repo.name}")
+        since = datetime.fromisoformat(seen) if seen else now - timedelta(days=days)
         try:
-            made += _harvest_repo(con, repo, now, days)
+            found = _gather(repo, since)
         except subprocess.TimeoutExpired:
             continue   # its "seen" mark isn't moved: the next run reads the same span
+        try:
+            made += _store(con, repo, now, found)
+            db.set_setting(con, f"seen.{repo.name}", now.isoformat(timespec="seconds"))   # commits
+        except BaseException:
+            con.rollback()
+            raise
     con.commit()
     return made
 
 
-def _harvest_repo(con, repo, now, days):
-    made = []
-    tool = repo.name if repo.name != "dotfiles" else "vayu"
-    seen_key = f"seen.{repo.name}"
-    seen = db.setting(con, seen_key)
-    since = datetime.fromisoformat(seen) if seen else now - timedelta(days=days)
+def _gather(repo, since):
+    """What happened in a repo since `since`, from git and its CHANGELOG (no store access)."""
     sections = changelog_sections(repo)
-
-    # Releases: every tag since the last look, as ONE idea for the newest (its notes and the ones
-    # before it), replacing an older waiting release idea of this tool. A patch scores lower.
     tags = []
     for line in git(repo, "for-each-ref", "--sort=creatordate",
                     "--format=%(refname:short)\t%(creatordate:iso-strict)", "refs/tags").splitlines():
@@ -193,6 +197,33 @@ def _harvest_repo(con, repo, now, days):
         # Tag dates carry their own zone; `since` is local time: compare in local time.
         if when and datetime.fromisoformat(when).astimezone().replace(tzinfo=None) > since:
             tags.append(tag)
+    lessons = []
+    log = git(repo, "log", f"--since={since.isoformat(timespec='seconds')}", "--format=%H%x1f%s%x1f%b%x1e")
+    for rec in log.split("\x1e"):
+        parts = rec.strip().split("\x1f")
+        if len(parts) < 3:
+            continue
+        sha, subject, body = parts
+        m = LESSON.search(body)
+        why = WHY.search(body)
+        if m:
+            lesson = m.group(2).strip()
+        elif why and re.match(r"(?i)fix", subject):
+            lesson = f"{subject}: {why.group(1).strip()}"
+        else:
+            continue
+        lessons.append((sha, subject, body, lesson))
+    return {"sections": sections, "tags": tags, "lessons": lessons}
+
+
+def _store(con, repo, now, found):
+    """The ideas from one repo's `_gather`, in one transaction (the caller commits)."""
+    made = []
+    tool = repo.name if repo.name != "dotfiles" else "vayu"
+    sections, tags = found["sections"], found["tags"]
+
+    # Releases: every tag since the last look, as ONE idea for the newest (its notes and the ones
+    # before it), replacing an older waiting release idea of this tool. A patch scores lower.
     if tags:
         newest = tags[-1]
         notes = "\n\n".join(f"{tg}:\n{_section_for(sections, tg)}" for tg in reversed(tags)
@@ -223,23 +254,9 @@ def _harvest_repo(con, repo, now, days):
                 made.append((*r, title))
 
     # Lessons from commit messages since the last look.
-    log = git(repo, "log", f"--since={since.isoformat(timespec='seconds')}", "--format=%H%x1f%s%x1f%b%x1e")
-    for rec in log.split("\x1e"):
-        parts = rec.strip().split("\x1f")
-        if len(parts) < 3:
-            continue
-        sha, subject, body = parts
-        m = LESSON.search(body)
-        why = WHY.search(body)
-        if m:
-            lesson = m.group(2).strip()
-        elif why and re.match(r"(?i)fix", subject):
-            lesson = f"{subject}: {why.group(1).strip()}"
-        else:
-            continue
+    for sha, subject, body, lesson in found["lessons"]:
         r = _add(con, f"Lesson from {tool}: {lesson[:100]}", f"{subject}\n\n{body.strip()}", "lesson", tool,
                  {"key": f"{repo.name}:commit:{sha[:12]}", "repo": str(repo), "commit": sha[:12]})
         if r:
             made.append((*r, f"Lesson from {tool}"))
-    db.set_setting(con, seen_key, now.isoformat(timespec="seconds"))
     return made

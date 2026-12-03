@@ -36,7 +36,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti cursor:normal | Enter | Open the picked one (Settings: edit)
 # keybind: Vyom/kirti cursor:normal | o | Open the post's link or the profile
 # keybind: Vyom/kirti page:normal | / | Search this page anew (any words, any order)
-# keybind: Vyom/kirti page:normal | f | Show the next filter
+# keybind: Vyom/kirti page:normal | f | Show the next filter (Network: kind)
 # keybind: Vyom/kirti page:normal | t | Show the next kind (Network, Ideas)
 # keybind: Vyom/kirti page:normal | v | Switch LinkedIn / X (a post, Network)
 # keybind: Vyom/kirti page:normal | [ | Show the month or section before
@@ -70,7 +70,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti sheet:normal | Tab | Switch LinkedIn / X (in a post)
 # keybind: Vyom/kirti sheet:normal | Shift+Tab | Switch LinkedIn / X back (in a post)
 # keybind: Vyom/kirti sheet:normal | Esc | Close the sheet (editing: discard)
-# keybind: Vyom/kirti typing:insert | Enter | Add the idea (in the add box)
+# keybind: Vyom/kirti typing:insert | Enter | Add the idea, or keep the X handle (typing)
 # keybind: Vyom/kirti typing:insert | Shift+Enter | Add a new line (in the add box)
 # keybind: Vyom/kirti typing:insert | Ctrl+u | Clear the search (while typing)
 # END KEYBINDS
@@ -93,7 +93,7 @@ CURSOR = [
 ]
 PAGE = [
     B("/", "find", "Search this page anew (any words, any order)"),
-    B("f", "filter", "Show the next filter"),
+    B("f", "filter", "Show the next filter (Network: kind)"),
     B("t", "kind", "Show the next kind (Network, Ideas)"),
     B("v", "version", "Switch LinkedIn / X (a post, Network)"),
     B("[", "month:-1", "Show the month or section before"),
@@ -132,7 +132,7 @@ SHEET = [
     B("<Tab>", None, "Switch LinkedIn / X (in a post)"),
     B("<S-Tab>", None, "Switch LinkedIn / X back (in a post)"),
     B("<Esc>", None, "Close the sheet (editing: discard)"),
-    B("<CR>", None, "Add the idea (in the add box)", mode="insert"),
+    B("<CR>", None, "Add the idea, or keep the X handle (typing)", mode="insert"),
     B("<S-CR>", None, "Add a new line (in the add box)", mode="insert"),
     B("<C-u>", None, "Clear the search (while typing)", mode="insert"),
 ]

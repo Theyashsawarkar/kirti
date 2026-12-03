@@ -8,9 +8,11 @@ import signal
 import sqlite3
 import stat
 import subprocess
+import sys
 import time
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from test_kirti import Env
 
@@ -385,12 +387,13 @@ class SettingsAndTimes(Hard):
 class Auto(Hard):
     def setUp(self):
         super().setUp()
-        self.tried = []
+        self.tried, self.deadlines = [], []
         self.real = (cli.write_idea, cli.harvest.harvest)
         cli.harvest.harvest = lambda con, **k: []
 
-        def write_idea(con, iid, at=None):
+        def write_idea(con, iid, at=None, deadline=None):
             self.tried.append(iid)
+            self.deadlines.append(deadline)
             if iid in self.broken:
                 raise WriteError("no repo to read")
             con.execute("UPDATE ideas SET state='written' WHERE id=?", (iid,))
@@ -418,6 +421,8 @@ class Auto(Hard):
         self.broken = {a}
         _out, _err, code = self.run2("auto", "--no-track")
         self.assertEqual((self.tried, code), ([a, b], 0))
+        left = self.deadlines[0] - time.monotonic()   # the writer is told how long the unit lets it run
+        self.assertTrue(20 * 60 < left <= cli.AUTO_BUDGET, left)
         con = db.connect()
         self.assertTrue(con.execute("SELECT not_before FROM ideas WHERE id=?", (a,)).fetchone()[0])
         con.close()
@@ -572,6 +577,191 @@ class Store(Hard):
             with self.assertRaises(sqlite3.ProgrammingError):
                 con.execute("SELECT 1")
         self.assertEqual(cli._OPEN, [])
+
+
+# ── round 2
+
+class Round2(Hard):
+    def set_post(self, pid, **cols):
+        con = db.connect()
+        con.execute(f"UPDATE posts SET {', '.join(k + '=?' for k in cols)} WHERE id=?", (*cols.values(), pid))
+        con.commit()
+        con.close()
+
+    def test_again_posts_now_even_when_its_slot_passed_long_ago(self):
+        self.scheduled()
+        self.set_post(1, state="unsure", slot=(datetime.now() - timedelta(days=3)).isoformat(timespec="minutes"))
+        out, err, code = self.run2("publish", "1", "--again")
+        self.assertEqual((code, self.post()["state"]), (0, "posted"), err)
+        self.assertEqual(len(self.clicks()), 1)
+        self.assertNotIn("moved", out)
+
+    def test_a_live_run_is_never_taken_for_dead_by_the_clock(self):
+        """A run that sat out a suspend (its row is hours old) still holds the post: told by pid + start time."""
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "kirti"])
+        time.sleep(0.3)
+        try:
+            self.scheduled()
+            self.scheduled()
+            old = (datetime.now() - timedelta(hours=3)).isoformat(timespec="seconds")
+            self.set_post(1, state="posting", run_pid=live.pid, run_start=cli._pid_start(live.pid), updated=old)
+            # the same pid with another start time: a reused pid, so that run is gone
+            self.set_post(2, state="posting", run_pid=live.pid, run_start="1", updated=db.now())
+            self.run2("status")
+            self.assertEqual((self.post(1)["state"], self.post(2)["state"]), ("posting", "failed"))
+            self.assertEqual(self.run2("publish", "1", "--force")[0], "#1: posting, nothing to do\n")
+        finally:
+            live.kill()
+            live.wait()
+        self.run2("status")
+        self.assertEqual(self.post(1)["state"], "failed")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_run_whose_claim_was_taken_never_clicks(self):
+        real = publish.SITES["linkedin"]
+
+        def taken_over(b, text, image="", dry_run=False, before_click=None):
+            self.set_post(1, run_pid=12345, run_start="7")   # another run claimed it meanwhile
+            before_click()
+            raise AssertionError("clicked")
+
+        publish.SITES["linkedin"] = taken_over
+        try:
+            self.scheduled()
+            _, err, code = self.run2("publish", "1", "--force")
+        finally:
+            publish.SITES["linkedin"] = real
+        self.assertEqual(code, 1)
+        self.assertIn("not clicking Post", err)
+        p = self.post()
+        self.assertEqual((p["state"], p["clicked_at"]), ("posting", ""))   # the other run's, untouched
+
+    def test_a_timer_runs_publish_timer_with_its_slot(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        self.assertIn("publish --timer %i", (units / "kirti-publish@.service").read_text())
+        slot = datetime.fromisoformat(self.post()["slot"])
+        self.assertIn(f"Unit=kirti-publish@1-{slot:%Y%m%d%H%M}.service", (units / "kirti-publish-1.timer").read_text())
+
+    def test_a_timer_left_behind_never_posts(self):
+        self.scheduled()
+        stamp = datetime.fromisoformat(self.post()["slot"]).strftime("%Y%m%d%H%M")
+        self.run2("move", "1", "--at", "draft")
+        out, _, code = self.run2("publish", "--timer", f"1-{stamp}")
+        self.assertEqual((code, self.post()["state"]), (0, "draft"))
+        self.assertIn("nothing to do", out)
+        self.scheduled()   # scheduled, but for another slot than this timer's
+        self.run2("publish", "--timer", "2-202001010900")
+        self.assertEqual(self.post(2)["state"], "scheduled")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.run2("publish", "2-202001010900")[2], 1)   # a slot only with --timer
+
+    def test_the_timer_for_its_slot_posts(self):
+        con = db.connect()
+        slot = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="minutes")
+        db.add_post(con, topic="t", site="linkedin", text="A", state="scheduled", slot=slot, scheduler="kirti")
+        con.close()
+        _, err, code = self.run2("publish", "--timer", f"1-{datetime.fromisoformat(slot):%Y%m%d%H%M}")
+        self.assertEqual((code, self.post()["state"]), (0, "posted"), err)
+
+    def test_disarm_failure_is_said_and_the_draft_stays_safe(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")
+        stamp = datetime.fromisoformat(self.post()["slot"]).strftime("%Y%m%d%H%M")
+        (self.t / "systemctl").write_text("#!/bin/sh\necho broken >&2\nexit 1\n")
+        out, err, code = self.run2("move", "1", "--at", "draft")
+        self.assertEqual(code, 1)
+        self.assertIn("couldn't stop the timer", err)
+        self.assertNotIn("no timer", out)
+        self.assertEqual(self.post()["state"], "draft")
+        self.run2("publish", "--timer", f"1-{stamp}")     # the timer that may still be alive
+        self.assertEqual(self.post()["state"], "draft")
+        self.assertEqual(self.calls(), [])
+
+    def test_an_old_unit_is_rewritten_and_its_plain_publish_is_a_timer(self):
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "kirti-publish@.service").write_text("[Service]\nExecStart=kirti publish %i\n")
+        con = db.connect()
+        db.add_post(con, topic="t", site="linkedin", text="A", state="draft")
+        con.close()
+        os.environ["INVOCATION_ID"] = "made-up"
+        self.old.setdefault("INVOCATION_ID", None)
+        try:
+            out, _, _ = self.run2("publish", "1")          # what the old unit runs
+        finally:
+            os.environ.pop("INVOCATION_ID")
+        self.assertEqual(self.post()["state"], "draft")
+        self.assertIn("nothing to do", out)
+        self.assertIn("publish --timer %i", (units / "kirti-publish@.service").read_text())
+        self.assertIn("daemon-reload", self.sysd.read_text())
+        self.assertEqual(self.calls(), [])
+
+    def test_x_off_x_versions_are_posted_by_hand(self):
+        os.environ.pop("KIRTI_X_ENABLED")
+        self.run_cli("add", "--topic", "t", "--text", "body", "--at", "next")
+        x = self.post(2)
+        self.assertEqual((x["site"], x["state"], x["scheduler"]), ("x", "scheduled", "hand"))
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        self.assertFalse((units / "kirti-notice-2.timer").exists())    # no Veto notice for it
+        self.assertTrue((units / "kirti-notice-1.timer").exists())
+        stamp = datetime.fromisoformat(x["slot"]).strftime("%Y%m%d%H%M")
+        _, _, code = self.run2("publish", "--timer", f"2-{stamp}")
+        self.assertEqual((code, self.post(2)["state"]), (0, "scheduled"))
+        note = self.notes.read_text().splitlines()[-1]
+        self.assertIn("-u normal", note)
+        self.assertIn("Time to post on X by hand", note)
+        self.assertEqual(self.calls(), [])
+        _, err, code = self.run2("publish", "2")
+        self.assertEqual(code, 1)
+        self.assertIn("post #2 on X by hand", err)
+        self.assertIn("post on X by hand", self.run2("show", "2")[0])
+        self.assertEqual(self.run2("mark-posted", "2")[2], 0)
+
+    def test_two_processes_migrating_at_once_both_work(self):
+        path = self.t / "race.db"
+        con = sqlite3.connect(path)
+        con.executescript(db.SCHEMA)   # a store from before every added column (user_version 0)
+        con.execute("INSERT INTO posts(topic,site,state,text,created,updated) VALUES('a','x','posted','t','1','1')")
+        con.commit()
+        con.close()
+        code = (f"import sys; sys.path.insert(0, {str(Path(cli.__file__).parent.parent)!r}); "
+                f"from kirti import db; db.connect({str(path)!r}).close()")
+        procs = [subprocess.Popen([sys.executable, "-c", code], stderr=subprocess.PIPE, text=True) for _ in range(6)]
+        errs = [p.communicate()[1] for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0] * 6, errs)
+        con = db.connect(path)
+        self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], db.VERSION)
+        self.assertEqual(con.execute("SELECT story FROM posts").fetchone()[0], 1)
+        con.close()
+
+    def test_list_sorts_by_reach(self):
+        con = db.connect()
+        for topic, views in (("low", 5), ("high", 900), ("none", None)):
+            pid = db.add_post(con, topic=topic, site="linkedin", text="t", state="posted", posted_at=db.now())
+            if views is not None:
+                db.update_post(con, pid, metrics=json.dumps({"views": views}))
+        con.close()
+        out = self.run2("list", "--sort", "reach")[0].splitlines()
+        self.assertEqual([line.split()[-1] for line in out], ["high", "low", "none"])
+
+    def test_list_search_matches_wildcards_as_themselves(self):
+        con = db.connect()
+        db.add_post(con, topic="100% done", site="x", text="t", state="draft")
+        db.add_post(con, topic="1000 done", site="x", text="t", state="draft")
+        db.add_post(con, topic="snake_case", site="x", text="t", state="draft")
+        db.add_post(con, topic="snakeXcase", site="x", text="t", state="draft")
+        con.close()
+        self.assertEqual(len(self.run2("list", "100%")[0].splitlines()), 1)
+        self.assertEqual(len(self.run2("list", "snake_")[0].splitlines()), 1)
+
+    def test_more_errors_go_to_stderr(self):
+        os.environ["KIRTI_NETWORK_TOML"] = str(self.t / "network.toml")
+        self.old.setdefault("KIRTI_NETWORK_TOML", None)
+        for argv in (("net-set", "nope", "1"), ("net-set", "linkedin_per_day", "lots"),
+                     ("import", "--folder", str(self.t / "nowhere"), "--network", str(self.t / "n.csv"))):
+            _, err, code = self.run2(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertTrue(err.startswith("kirti: "), (argv, err))
 
 
 if __name__ == "__main__":

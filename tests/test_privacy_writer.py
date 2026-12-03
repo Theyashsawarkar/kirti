@@ -17,7 +17,14 @@ sys.path.insert(0, str(HERE.parent))
 
 from test_kirti import GOOD, Env, WriterEnv
 
-from kirti import cli, db, harvest, paths, privacy, writer
+from kirti import cli, db, harvest, paths, privacy, slots, writer
+
+FILE_TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "MultiEdit", "NotebookEdit")
+
+
+def bare_file_rules(allowed):
+    """File-tool allow rules without a folder (they'd reach any file the session can)."""
+    return [a for a in allowed if a.split("(")[0] in FILE_TOOLS and not a.endswith("/**)")]
 
 
 def git(repo, *a, env=None):
@@ -113,6 +120,9 @@ class Draft(WriterEnv):
         argv = call["argv"]
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
         self.assertFalse([a for a in argv if "Bash" in a or "Write" in a or "Edit" in a])
+        allowed = argv[argv.index("--allowedTools") + 1:argv.index("--permission-mode")]
+        self.assertEqual(allowed, [f"Read(/{self.repo.resolve()}/**)"])
+        self.assertEqual(bare_file_rules(allowed), [])
         for flag in ("--restricted", "--strict-mcp-config", "--disable-slash-commands"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
@@ -320,8 +330,10 @@ print(json.dumps({{"result": "Sent 1 request."}}))
         self.assertIn(f"Write(/{net}/**)", allowed)
         self.assertIn(f"Edit(/{net}/**)", allowed)   # Claude Code checks Write against Edit rules
         self.assertIn(f"Read(/{skill}/**)", allowed)
-        self.assertIn(f"Bash(python3 {skill}/scripts/net.py:*)", allowed)
-        self.assertFalse({"Read", "Write", "Edit", "Skill", "mcp__sutradhar"} & set(allowed))
+        self.assertEqual([a for a in allowed if a.startswith("Bash(")], [f"Bash({slots.kirti_cmd()} net-run:*)"])
+        self.assertFalse({"Read", "Write", "Edit", "Glob", "Grep", "Skill", "mcp__sutradhar"} & set(allowed))
+        self.assertEqual(bare_file_rules(allowed), [])
+        self.assertIn(f"Read(/{net}/**)", allowed)
         mcp_tools = {a.removeprefix("mcp__sutradhar__") for a in allowed if a.startswith("mcp__")}
         self.assertEqual(mcp_tools, set(cli.OUTREACH_TOOLS))
         for never in ("eval_js", "cookies", "clipboard", "os_input", "history", "bookmarks", "downloads"):

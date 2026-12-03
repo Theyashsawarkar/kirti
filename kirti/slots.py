@@ -152,22 +152,47 @@ def _write(path: Path, body):
     tmp.replace(path)
 
 
+TIMER_FLAG = "--timer"   # what a unit runs: `kirti publish --timer ID-SLOT` (see cli.publish)
+
+
 def _templates():
     u = paths.units_dir()
     cmd = kirti_cmd()
     _write(u / "kirti-publish@.service",
            "[Unit]\nDescription=Kīrti: publish post %i\n\n[Service]\nType=oneshot\n"
-           f"ExecStart={cmd} publish %i\nTimeoutStartSec=30min\n")
+           f"ExecStart={cmd} publish {TIMER_FLAG} %i\nTimeoutStartSec=30min\n")
     _write(u / "kirti-notice@.service",
            "[Unit]\nDescription=Kīrti: tell the user post %i goes out soon\n\n[Service]\nType=simple\n"
            f"ExecStart={cmd} notice %i\n")
 
 
+def templates_stale():
+    """True when the publish unit on disk is from before --timer (it would run a plain `kirti publish ID`)."""
+    f = paths.units_dir() / "kirti-publish@.service"
+    try:
+        return f.exists() and TIMER_FLAG not in f.read_text()
+    except OSError:
+        return False
+
+
+def refresh_templates():
+    """Rewrite the unit templates (a timer from an older Kīrti then runs `publish --timer`)."""
+    _templates()
+    _systemctl("daemon-reload")
+
+
+def stamp(when: datetime):
+    return when.strftime("%Y%m%d%H%M")
+
+
 def _timer(kind, pid, when: datetime, persistent=True):
+    # The publish unit's instance carries the slot it was armed for (ID-YYYYMMDDHHMM): a timer
+    # left behind for an older slot, or for a post that is no longer scheduled, does nothing.
+    inst = f"{pid}-{stamp(when)}" if kind == "publish" else f"{pid}"
     _write(paths.units_dir() / f"kirti-{kind}-{pid}.timer",
            f"[Unit]\nDescription=Kīrti: {kind} post {pid}\n\n[Timer]\n"
            f"OnCalendar={when.strftime('%Y-%m-%d %H:%M:00')}\n"
-           f"Persistent={'true' if persistent else 'false'}\nUnit=kirti-{kind}@{pid}.service\n\n"
+           f"Persistent={'true' if persistent else 'false'}\nUnit=kirti-{kind}@{inst}.service\n\n"
            "[Install]\nWantedBy=timers.target\n")
 
 
@@ -175,16 +200,22 @@ class ArmError(RuntimeError):
     """systemctl couldn't start a post's timers (they were taken down again)."""
 
 
-def arm(con, pid, when: datetime):
+class DisarmError(RuntimeError):
+    """systemctl couldn't stop a post's timers. Harmless (a publish timer only posts a post that is
+    still scheduled for the slot it was armed for), but said."""
+
+
+def arm(con, pid, when: datetime, notice=True):
     """Write and start this post's timers for `when`. Called before the post is
     stored as scheduled, so a post is never 'scheduled' without its timer: on
-    failure the timers are taken down and ArmError raised."""
+    failure the timers are taken down and ArmError raised. notice=False: no Veto
+    notice (an X version posted by hand: its timer only reminds the user)."""
     _templates()
     _timer("publish", pid, when)
     names = [f"kirti-publish-{pid}.timer"]
-    notice = when - timedelta(hours=float(_get(con, "notice_hours")))
-    if _get(con, "auto_level") == "veto" and notice > datetime.now():
-        _timer("notice", pid, notice, persistent=False)
+    before = when - timedelta(hours=float(_get(con, "notice_hours")))
+    if notice and _get(con, "auto_level") == "veto" and before > datetime.now():
+        _timer("notice", pid, before, persistent=False)
         names.append(f"kirti-notice-{pid}.timer")
     else:
         (paths.units_dir() / f"kirti-notice-{pid}.timer").unlink(missing_ok=True)
@@ -192,7 +223,10 @@ def arm(con, pid, when: datetime):
     if r.returncode == 0:
         r = _systemctl("enable", "--now", *names)
     if r.returncode != 0:
-        disarm(pid)
+        try:
+            disarm(pid)
+        except DisarmError:
+            pass
         raise ArmError(f"systemctl couldn't start the timers: {(r.stderr or '').strip() or 'exit ' + str(r.returncode)}")
     return True
 
@@ -220,11 +254,19 @@ def auto_timer(install=True):
 
 
 def disarm(pid):
-    names = [f"kirti-{k}-{pid}.timer" for k in ("publish", "notice")]
-    _systemctl("disable", "--now", *names)
+    """Stop and remove this post's timers. Raises DisarmError when systemctl fails
+    (the unit files are removed anyway, so the timer won't come back after a reboot)."""
+    u = paths.units_dir()
+    names = [n for n in (f"kirti-{k}-{pid}.timer" for k in ("publish", "notice")) if (u / n).exists()]
+    if not names:
+        return
+    r = _systemctl("disable", "--now", *names)
     for n in names:
-        (paths.units_dir() / n).unlink(missing_ok=True)
-    _systemctl("daemon-reload")
+        (u / n).unlink(missing_ok=True)
+    r2 = _systemctl("daemon-reload")
+    bad = r if r.returncode != 0 else r2
+    if bad.returncode != 0:
+        raise DisarmError(f"systemctl couldn't stop the timer: {(bad.stderr or '').strip() or 'exit ' + str(bad.returncode)}")
 
 
 def fmt(when):

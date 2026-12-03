@@ -9,7 +9,8 @@ import tomllib
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import paths, writer
+from . import privacy, writer
+from .settings import DAYS, LEVELS, SETTINGS
 
 SITES = ("linkedin", "x")
 SN = {"linkedin": "LinkedIn", "x": "X"}
@@ -31,6 +32,7 @@ IDEA_FILTERS = (("waiting", "Waiting"), ("written", "Written"), ("held", "Held")
 COLS = (("sent", "Waiting"), ("accepted", "Accepted"), ("hello", "Say hello"), ("said", "Said hello"))
 NEEDS_YOU = ("failed", "unsure", "held", "draft")
 # Smart order: what needs you first (failed, unsure, held, draft), then what's coming, then what went out.
+WORDS = {"posted": "posted", "scheduled": "scheduled", "soon": "soon", "posting": "posting", "skipped": "skipped"}
 RANK = {"failed": 0, "unsure": 0, "held": 1, "draft": 2, "soon": 3, "scheduled": 4, "posting": 4, "posted": 5, "skipped": 6}
 
 
@@ -88,6 +90,26 @@ def vstate(p, now=None):
     return p["state"]
 
 
+def x_by_hand():
+    """X's posting recipe is off until it's fixed (KIRTI_X_ENABLED turns it on): X goes out by hand."""
+    return not os.environ.get("KIRTI_X_ENABLED")
+
+
+def by_hand(p):
+    """An X version you post yourself (`scheduler` 'hand' while X posting is off): no Veto notice,
+    a reminder at its slot, then Mark posted."""
+    return bool(p) and p["state"] == "scheduled" and (p["scheduler"] == "hand" or p["site"] == "x" and x_by_hand())
+
+
+def vword(p, now=None):
+    """A version's state in a word or two ("Post by hand" for an X version that waits for you)."""
+    if by_hand(p):
+        return "Post by hand"
+    return {"posted": "Posted", "scheduled": "Scheduled", "soon": "Goes out within a day", "draft": "Draft",
+            "held": "Held", "skipped": "Skipped", "failed": "Failed", "posting": "Posting now",
+            "unsure": "May have gone out"}.get(vstate(p, now), p["state"])
+
+
 def metrics(p):
     try:
         return json.loads(p["metrics"] or "{}") if p else {}
@@ -125,33 +147,13 @@ def read_net():
 
 def private_count():
     """How many private words Kīrti holds posts for (never the words themselves)."""
-    try:
-        from . import privacy
-        return int(privacy.count())
-    except (ImportError, AttributeError):
-        pass
-    files = (paths.config_dir() / "private.txt", Path.home() / ".config/git/private-patterns")
-    n = 0
-    for f in files:
-        try:
-            n += sum(1 for line in f.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
-        except OSError:
-            continue
-    return n
+    return privacy.count()
 
 
 def mask(text):
-    """Text with the private words it names hidden ("•••"): a held idea can be shown
-    without ever putting the word on screen. If they can't be looked up, nothing is shown."""
-    if not text:
-        return text
-    try:
-        from . import privacy
-        for rx in privacy.patterns():
-            text = rx.sub("•••", text)
-    except Exception:   # noqa: BLE001 (no privacy module, or an unreadable list: show nothing rather than the word)
-        return ""
-    return text
+    """Text with what it shouldn't show hidden (private words and secret shapes): a held
+    idea can be shown without ever putting the word on screen."""
+    return privacy.redact(text, generic=False) if text else text
 
 
 # ───────── stories (a post's LinkedIn and X versions, as one thing)
@@ -169,7 +171,7 @@ class Story:
 
     def state(self):
         s = [vstate(p) for p in self.v.values()]
-        for w in ("failed", "unsure", "held", "draft", "soon", "scheduled", "posting"):
+        for w in ("unsure", "failed", "held", "draft", "soon", "scheduled", "posting"):
             if w in s:
                 return w
         return "skipped" if all(x == "skipped" for x in s) else "posted"
@@ -187,6 +189,21 @@ class Story:
     def next_at(self):
         ts = [dt(p["slot"]) for p in self.v.values() if p["state"] == "scheduled" and p["slot"]]
         return min(ts) if ts else None
+
+    def needs_line(self):
+        """What a cover says when the story needs you, as (state, words), or None: one phrase when
+        the versions agree, each version's word when they don't ("LinkedIn: check it · X: failed")."""
+        st = self.state()
+        if st not in NEEDS_YOU:
+            return None
+        whole = {"draft": "waiting for your OK", "held": "held: look at it first", "failed": "didn't go out: open it",
+                 "unsure": "may have gone out: check"}
+        word = {"draft": "draft", "held": "held", "failed": "failed", "unsure": "check it"}
+        each = {site: vstate(p) for site, p in self.v.items()}
+        if len(set(each.values())) > 1 and sum(1 for x in each.values() if x in NEEDS_YOU) >= 1 and len(each) > 1:
+            parts = [f"{SN[site]}: {word.get(x, WORDS.get(x, x))}" for site, x in sorted(each.items())]
+            return st, " · ".join(parts)
+        return st, whole[st]
 
     def subtitle(self):
         """'vyom · v0.13.1', never 'work · work': empty and repeated parts left out."""
@@ -233,6 +250,15 @@ def post_list(stories_, filt="all", query="", sort="smart", site=None, day=None)
           "name": lambda s: (s.topic.lower(), s.id), "name-desc": lambda s: (s.topic.lower(), s.id),
           "reach": lambda s: (-(reach(s) or 0), -s.id)}
     return sorted(lst, key=by.get(sort, smart), reverse=sort == "name-desc")
+
+
+def no_match(noun, query, filt="", pills=()):
+    """The empty state of a search: names the search and the filter, and says what to press."""
+    what = f"{filt} {noun}" if filt else noun
+    text = f"No {what} match “{query}”" if query else f"No {what} match {', '.join(pills)}"
+    keys = (["/ starts a new search"] if query else []) + (["f changes the filter"] if filt else []) + \
+        (["✕ on a pill clears it"] if pills else [])
+    return f"{text}: {', '.join(keys)}." if keys else f"{text}."
 
 
 def checks(p):
@@ -415,12 +441,14 @@ def columns(people, site="linkedin"):
 
 # ───────── Ideas
 def short(title):
-    """An idea's title without the harvest's boilerplate ('vyom v0.13.1: …')."""
-    t = re.sub(r" \(and \d+ release\(s\) before it\)", "", title or "")
-    t = re.sub(r"^\w+ v[\d.]+(-[\w.]+)?: ", "", t)
-    t = re.sub(r"^Lesson( from \w+)?: ", "", t)
-    t = t or title or ""
-    return t[:1].upper() + t[1:]
+    """An idea's title without the harvest's boilerplate ('vyom v0.13.1: …', '(and 2 releases
+    before it)'). Tool names keep their own case; only a sentence's first letter goes up."""
+    t = re.sub(r" \(and \d+ release(?:s|\(s\))? before it\)", "", title or "")
+    rest = re.sub(r"^\w+ v[\d.]+(-[\w.]+)?: ", "", t)
+    rest = re.sub(r"^Lesson( from \w+)?: ", "", rest)
+    if rest != t and rest:   # the prefix went: what's left is a sentence
+        return rest[:1].upper() + rest[1:]
+    return t or title or ""
 
 
 def idea_ok(i, filt="waiting", kind="all"):
@@ -432,6 +460,7 @@ def idea_ok(i, filt="waiting", kind="all"):
 def idea_list(ideas, filt="waiting", kind="all", query="", sort="score"):
     lst = [i for i in ideas if idea_ok(i, filt, kind) and words_match(f"{i['title']} {i['detail']} {i['tool']}", query)]
     name = lambda i: (short(i["title"]).lower(), i["id"])
+    # score: the order the daily run picks in (best first, then the oldest)
     by = {"score": lambda i: (-(i["score"] or 0), i["created"] or "", i["id"]),
           "newest": lambda i: (i["created"] or "", i["id"]), "oldest": lambda i: (i["created"] or "", i["id"]),
           "name": name, "name-desc": name}
@@ -439,67 +468,41 @@ def idea_list(ideas, filt="waiting", kind="all", query="", sort="score"):
 
 
 # ───────── Settings: each section's editable fields, in order: (key, kind, args)
-LEVELS = ("off", "ask", "veto", "full")
 LI_SLOTS = ("08:00", "09:00", "10:00", "12:30")
 X_SLOTS = ("12:00", "18:00", "20:00", "21:30")
-DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-# step, low, high: the fallback when kirti/settings.py has no range for a key
-STEPS = {"notice_hours": (1, 1, 48), "late_grace_hours": (1, 1, 12), "per_week": (1, 1, 7), "write_min_score": (5, 0, 100),
-         "tool_gap_days": (1, 0, 60), "harvest_days": (1, 1, 60), "net.linkedin_per_day": (1, 1, 40),
-         "net.linkedin_per_week": (5, 5, 100), "net.linkedin_per_run": (1, 1, 40), "net.x_per_day": (1, 1, 60),
-         "net.notes_per_month": (1, 0, 30), "net.min_score": (5, 0, 100)}
-
-
-def _table():
-    try:
-        from .settings import SETTINGS
-    except ImportError:
-        return {}
-    if isinstance(SETTINGS, dict):
-        return SETTINGS
-    out = {}
-    for row in SETTINGS or ():
-        key = row[0] if isinstance(row, (tuple, list)) else getattr(row, "key", None)
-        if key:
-            out[key] = row
-    return out
-
-
-def _range_of(row):
-    """(low, high) from a kirti/settings.py entry (a Setting with lo / hi), else None."""
-    if row is None:
-        return None
-    if isinstance(row, dict):
-        lo, hi = row.get("lo"), row.get("hi")
-    else:
-        lo, hi = getattr(row, "lo", None), getattr(row, "hi", None)
-    return (lo, hi) if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) else None
+# A number setting's range comes from kirti/settings.py; only its step lives here.
+STEP = {"write_min_score": 5, "net.linkedin_per_week": 5, "net.min_score": 5}
+# The network skill's limits aren't Kīrti settings (`kirti net-set` writes its network.toml): their ranges.
+NET_RANGES = {"net.linkedin_per_day": (1, 40), "net.linkedin_per_week": (5, 100), "net.linkedin_per_run": (1, 40),
+              "net.x_per_day": (1, 60), "net.notes_per_month": (0, 30), "net.min_score": (0, 100)}
 
 
 def step_range(key):
-    """(step, low, high) for a number setting: kirti/settings.py's range when it has one."""
-    step, lo, hi = STEPS.get(key, (1, 0, 999))
-    t = _table()
-    r = _range_of(t.get(key) or t.get(key.removeprefix("net.")))
-    if r:
-        lo, hi = int(r[0]), int(r[1])
-        if len(r) == 3:
-            step = int(r[2])
-    return step, lo, hi
+    """(step, low, high) for a number setting."""
+    lo, hi = (SETTINGS[key].lo, SETTINGS[key].hi) if key in SETTINGS else NET_RANGES[key]
+    return STEP.get(key, 1), int(lo), int(hi)
 
 
-def fields(sec, tools=()):
+def choices(base, value):
+    """A time's chips: the usual hours, plus the one set now (`kirti set slot.x 07:30`), in order."""
+    return tuple(sorted({*base, value})) if value else tuple(base)
+
+
+def fields(sec, tools=(), val=lambda _key: ""):
+    """`val(key)` gives a setting's value now (a time chip set from the shell joins its choices)."""
     step = lambda key: ("step", step_range(key))
     f = {0: [("auto_level", "choice", LEVELS), ("auto_on", "toggle", ()), ("notice_hours", *step("notice_hours")),
              ("late_grace_hours", *step("late_grace_hours"))],
-         1: [("days", "set", DAYS), ("per_week", *step("per_week")),
-             ("slot.linkedin", "choice", LI_SLOTS), ("slot.x", "choice", X_SLOTS)],
+         1: [("days", "set", tuple(DAYS)), ("per_week", *step("per_week")),
+             ("slot.linkedin", "choice", choices(LI_SLOTS, val("slot.linkedin"))),
+             ("slot.x", "choice", choices(X_SLOTS, val("slot.x")))],
          2: [("write_min_score", *step("write_min_score")), ("tool_gap_days", *step("tool_gap_days")),
              ("harvest_days", *step("harvest_days")), ("voice", "open", ()), ("tools_off", "set", tuple(tools))],
          3: [*[(f"net.{key}", *step(f"net.{key}")) for key in ("linkedin_per_day", "linkedin_per_week", "linkedin_per_run",
                                                                  "x_per_day", "notes_per_month", "min_score")],
              ("net.categories", "set", CATS)],
-         4: [("private", "open", ())]}
+         4: [("private", "open", ())],
+         5: [("x_handle", "text", ())]}
     return f.get(sec, [])
 
 
@@ -518,6 +521,26 @@ def doctor_lines(text):
         if line[:1] in ("✓", "✗"):
             out.append((line[0] == "✓", line[1:].strip()))
     return out
+
+
+def doctor_problems(lines):
+    """`kirti doctor`'s failures in plain words, without the commands it suggests (the window
+    has its own way to fix each); the X handle is left out: Accounts has its own row for it."""
+    out = []
+    for ok, what in lines:
+        if ok or what.startswith("x_handle"):
+            continue
+        out.append(what.split(": `")[0].replace("`", ""))
+    return out
+
+
+def handle_problem(text):
+    """None when `text` is a valid X handle (kirti/settings.py's rule), else what's wrong."""
+    try:
+        SETTINGS["x_handle"].check(text)
+    except ValueError:
+        return "An X handle is up to 15 letters, digits or _, like my_handle"
+    return None
 
 
 def account_state(lines, *names):

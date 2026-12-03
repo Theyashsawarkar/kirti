@@ -244,6 +244,40 @@ def main():
     before = snapshot_store()
     p.v_post(1, "now")    # Space p n on an unsure one: Post again (asks first)
     note("  Post again (unsure):", p._note, "; ".join(diff(before, snapshot_store())))
+    # Every story state, on both versions, alone and mixed: each sheet must fit the panel.
+    note("\n## Story sheets in every state")
+    limit = int(900 * 1.25)
+    con = db.connect()
+    sid, li, xx = con.execute("SELECT a.story, a.id, b.id FROM posts a JOIN posts b ON a.story=b.story AND a.site='linkedin' "
+                              "AND b.site='x' ORDER BY a.id LIMIT 1").fetchone()
+    con.close()
+    soon = "2026-12-30T09:00"
+    states = ["draft", "held", "scheduled", "failed", "unsure", "posted", "skipped"]
+    combos = [(a, a) for a in states] + [("unsure", "failed"), ("failed", "scheduled"), ("posted", "failed"),
+                                          ("draft", "scheduled"), ("scheduled", "unsure")]
+    for a, b in combos:
+        con = db.connect()
+        for pid, st in ((li, a), (xx, b)):
+            con.execute("UPDATE posts SET state=?, slot=?, error=?, scheduler='kirti' WHERE id=?",
+                        (st, soon if st == "scheduled" else "", "made-up: it stopped" if st in ("failed", "unsure") else "", pid))
+        con.commit()
+        con.close()
+        for site in ("linkedin", "x"):
+            for scope in ("this", "both"):
+                root = fresh("Posts", lambda site=site, scope=scope: (setattr(p, "sheet", ("story", sid)), setattr(p, "site", site),
+                                                                      setattr(p, "scope", scope)))
+                sheet = next((w for w in walk(root) if "k-sheet" in w.get_css_classes()), None)
+                nat = sheet.measure(Gtk.Orientation.HORIZONTAL, -1)[1] if sheet else 0
+                tall = sheet.measure(Gtk.Orientation.VERTICAL, nat)[0] if sheet else 0
+                room = int(520 * 1.25) - 104 - p.NOTE_H - 14
+                if tall > room:
+                    ERRORS.append(f"story sheet LinkedIn {a} / X {b} on {site} ({scope}) needs {tall} px of height, more than {room}")
+                btns = [text_of(w) for w in walk(sheet) if isinstance(w, Gtk.Button)] if sheet else []
+                st = next(x for x in p.data["stories"] if x.id == sid)
+                note(f"  LinkedIn {a} · X {b} · {site} · {scope}: {nat} x {tall} px · card: {st.needs_line()} · {btns}")
+                if nat > limit:
+                    ERRORS.append(f"story sheet LinkedIn {a} / X {b} on {site} ({scope}) is {nat} px, more than {limit}")
+
     note("\n## Keys with no button here")
     fresh("Home")
     p._note = None
@@ -349,6 +383,9 @@ def main():
                     sheet = sheet.get_prev_sibling()
                 if sheet is not None:
                     nat = max(nat, sheet.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+                    tall, room = sheet.measure(Gtk.Orientation.VERTICAL, nat)[0], int(520 * 1.25) - 104 - p.NOTE_H - 14
+                    if tall > room:
+                        ERRORS.append(f"{label}: {tab}{what}'s sheet needs {tall} px of height, more than {room}")
                 note(f"  {tab}{what}: {nat}")
                 if nat > limit:
                     ERRORS.append(f"{label}: {tab}{what} is {nat} px wide, more than the panel's {limit}")

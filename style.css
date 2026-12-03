@@ -157,7 +157,8 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 .k-fdot { color: @peach; font-size: 8px; }
 .k-srcchip { padding: 3px 9px 3px 7px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
 .k-bv { padding: 9px 12px; border-radius: 16px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
-.k-ifoot { padding: 12px 22px; border-top: 1px solid alpha(white, 0.07); }
+.k-ifoot, .k-sfoot { padding: 12px 22px; border-top: 1px solid alpha(white, 0.07); }
+.k-sfoot { padding: 10px 14px; }
 /* the add box: one rounded glass field, readable text and caret */
 .k-addfield { border-radius: 18px; background: alpha(white, 0.05); border: 1px solid alpha(white, 0.09); }
 .k-addfield:focus-within { border-color: alpha(white, 0.22); }

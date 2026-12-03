@@ -37,9 +37,13 @@ SECRETS = [(label, re.compile(rx)) for label, rx in (
     ("a password or token", r"(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d)\s*[:=]\s*['\"]?[^\s'\"]{8,}"),
     ("an e-mail address", r"(?<![\w.+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b"),
     ("a home-folder path", r"(?:/home/|/Users/)[A-Za-z0-9_][A-Za-z0-9_.-]*|\b[A-Z]:\\Users\\"),
+    # +country code, then 9 to 12 more digits (spaces, dots or dashes between): years and versions never start with +
+    ("a phone number", r"(?<![\w+])\+\d{1,3}(?:[ .-]?\(?\d\)?){9,12}(?![\w.]?\d)"),
 )]
+# A group with a quantifier inside, quantified again ((a+)+, (a*)*, (a{2,})+): catastrophic backtracking.
+NESTED = re.compile(r"[+*}]\)*\)[+*{?]")
 
-_cache = {"key": None, "list": []}
+_cache = {"key": None, "list": [], "problems": []}
 
 
 def sources():
@@ -59,7 +63,8 @@ def _ere(line):
 
 
 def _load():
-    out = []
+    """[(label, compiled)], and the lines that couldn't be used as regexes (said by `kirti doctor`)."""
+    out, problems = [], []
     for f, name, regex in sources():
         try:
             lines = f.read_text(errors="replace").splitlines()
@@ -72,15 +77,19 @@ def _load():
                 continue
             n += 1
             rx = None
-            if regex:
+            label = f"private {'pattern' if regex else 'word'} {n} ({name})"
+            if regex and NESTED.search(w):
+                problems.append(f"{label} nests quantifiers (like (a+)+), which can hang: matched as plain text")
+            elif regex:
                 try:
                     rx = re.compile(_ere(w), re.IGNORECASE)
-                except re.error:
-                    rx = None
+                except (re.error, OverflowError, RecursionError, ValueError):
+                    problems.append(f"{label} isn't a regex Python can use: matched as plain text")
                 if rx is not None and rx.search(""):
-                    continue   # matches everything: a broken line, not a word
-            out.append((f"private {'pattern' if regex else 'word'} {n} ({name})", rx or literal(w)))
-    return out
+                    problems.append(f"{label} matches any text: left out")
+                    continue
+            out.append((label, rx or literal(w)))
+    return out, problems
 
 
 def _entries():
@@ -93,8 +102,15 @@ def _entries():
             key.append((str(f), None, None))
     key = tuple(key)
     if _cache["key"] != key:
-        _cache["key"], _cache["list"] = key, _load()
+        _cache["key"] = key
+        _cache["list"], _cache["problems"] = _load()
     return _cache["list"]
+
+
+def problems():
+    """Pattern lines that couldn't be used as regexes (labels only), for `kirti doctor`."""
+    _entries()
+    return list(_cache["problems"])
 
 
 def patterns():
@@ -116,3 +132,14 @@ def matches(text, generic=False, secrets=True):
     if secrets:
         hits += [label for label, rx in SECRETS if rx.search(text)]
     return list(dict.fromkeys(hits))
+
+
+def redact(text, generic=False):
+    """`text` with every private match and secret shape replaced by •••, for showing a held item."""
+    text = text or ""
+    rxs = [rx for _, rx in _entries()] + [rx for _, rx in SECRETS]
+    if generic:
+        rxs += [literal(w) for w in GENERIC]
+    for rx in rxs:
+        text = rx.sub("•••", text)
+    return text

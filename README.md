@@ -132,7 +132,7 @@ one or both.
 - **Settings**: Automation (Off, Ask, Veto, Full, the daily run), Schedule,
   Writer (which tools, the gap between posts about one tool), Network (the
   limits the network skill keeps, and who to reach), Privacy (your private
-  words, as a count only), Accounts, About. Read-only until `Enter`; then
+  words, as a count only), Accounts (what `kirti doctor` checked, and your X handle: `Enter` types it), About. Read-only until `Enter` (About has nothing to change); then
   `j` / `k` pick a field, `h` / `l` change it, `Enter` toggles, `[` / `]`
   change section, `Ctrl+S` saves, `Esc` discards.
 

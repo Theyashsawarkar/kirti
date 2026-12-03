@@ -188,8 +188,14 @@ X_BROKEN = ("X publishing is off: on 2026-12-02 /compose/post opened the home pa
             "Enter garbled the text and a stray warm-up key went out. Post on X by hand until the recipe is fixed.")
 
 
+def x_enabled():
+    """X publishing is off until its recipe is fixed (tests set KIRTI_X_ENABLED): X versions are posted
+    by hand, and their timer only reminds the user."""
+    return bool(os.environ.get("KIRTI_X_ENABLED"))
+
+
 def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None):
-    if not os.environ.get("KIRTI_X_ENABLED"):   # tests set it; real runs wait for the fixed recipe
+    if not x_enabled():
         raise PublishError(X_BROKEN)
     body, link = split_link(text)
     b.open("https://x.com/compose/post")

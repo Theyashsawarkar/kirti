@@ -107,8 +107,10 @@ def connect(path=None):
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA foreign_keys=ON")
-        con.executescript(SCHEMA)
-        _migrate(con)
+        if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+            _migrate(con)
+        if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
+            _pair_stories(con)
     finally:
         os.umask(old)
     for f in (p, p.with_name(p.name + "-wal"), p.with_name(p.name + "-shm")):
@@ -116,26 +118,49 @@ def connect(path=None):
     return con
 
 
+VERSION = 2   # PRAGMA user_version once the schema and every migration below are in
+
+COLUMNS = (   # added after the first release: (table, column, definition)
+    ("posts", "story", "INTEGER NOT NULL DEFAULT 0"),             # 2026-12-02: stories
+    ("posts", "run_pid", "INTEGER NOT NULL DEFAULT 0"),           # 2026-12-03: the run posting it
+    ("posts", "clicked_at", "TEXT NOT NULL DEFAULT ''"),          # … and whether it got to the Post click
+    ("posts", "run_start", "TEXT NOT NULL DEFAULT ''"),           # … and that run's process start (pid reuse)
+    ("ideas", "not_before", "TEXT NOT NULL DEFAULT ''"),          # Later
+)
+
+
 def _migrate(con):
-    """Stories (2026-12-02): a post's LinkedIn and X versions share a story id.
-    Older rows are paired by topic, oldest id first. 2026-12-03: run_pid and
-    clicked_at (a run that died mid-post is found and told apart: before or
-    after the Post click), ideas.not_before (Later)."""
-    cols = {r[1] for r in con.execute("PRAGMA table_info(posts)")}
-    if "story" not in cols:
-        con.execute("ALTER TABLE posts ADD COLUMN story INTEGER NOT NULL DEFAULT 0")
-    if "run_pid" not in cols:
-        con.execute("ALTER TABLE posts ADD COLUMN run_pid INTEGER NOT NULL DEFAULT 0")
-    if "clicked_at" not in cols:
-        con.execute("ALTER TABLE posts ADD COLUMN clicked_at TEXT NOT NULL DEFAULT ''")
-    if "not_before" not in {r[1] for r in con.execute("PRAGMA table_info(ideas)")}:
-        con.execute("ALTER TABLE ideas ADD COLUMN not_before TEXT NOT NULL DEFAULT ''")
+    """The schema and its migrations, in one write transaction (BEGIN IMMEDIATE), each step
+    re-checked inside it: two processes starting at once never both ALTER."""
     con.commit()
-    if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
-        for (topic,) in con.execute("SELECT DISTINCT topic FROM posts WHERE story=0").fetchall():
-            first = con.execute("SELECT MIN(id) FROM posts WHERE topic=?", (topic,)).fetchone()[0]
-            con.execute("UPDATE posts SET story=? WHERE topic=? AND story=0", (first, topic))
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        if con.execute("PRAGMA user_version").fetchone()[0] >= VERSION:   # another process just did it
+            con.rollback()
+            return
+        for stmt in SCHEMA.split(";\n"):
+            if stmt.strip():
+                con.execute(stmt)
+        for table, col, decl in COLUMNS:
+            if col not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+                try:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                except sqlite3.OperationalError as e:
+                    if "duplicate column" not in str(e):
+                        raise
+        con.execute(f"PRAGMA user_version={VERSION}")
         con.commit()
+    except BaseException:
+        con.rollback()
+        raise
+
+
+def _pair_stories(con):
+    """Rows from before stories (story=0) are paired by topic, oldest id first."""
+    for (topic,) in con.execute("SELECT DISTINCT topic FROM posts WHERE story=0").fetchall():
+        first = con.execute("SELECT MIN(id) FROM posts WHERE topic=?", (topic,)).fetchone()[0]
+        con.execute("UPDATE posts SET story=? WHERE topic=? AND story=0", (first, topic))
+    con.commit()
 
 
 def setting(con, key):

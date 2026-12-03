@@ -26,6 +26,16 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - Network import skips bad ledger rows and dedupes by action; the Veto notice's Skip skips its own story only.
 - Every CLI error is "kirti: …" on stderr with exit 1; `kirti --help` is grouped with examples; `approve` takes failed posts; `import --folder` replaces the one-off `--history`.
 
+**Round 2 (the reviewers again: fixes of the fixes)**
+- A written story goes in whole: both slots are chosen before any timer starts; if one version can't be scheduled, both are held with the reason, so nothing is lost or posted twice. A killed write no longer leaves its idea "writing"; a write ends within 22.5 minutes.
+- `kirti publish ID --again` posts now. A post being published belongs to its run (pid + process start time, not the clock); a run whose claim was taken never clicks Post.
+- Timers run `kirti publish --timer ID-SLOT` and post only a post still scheduled for that slot; older unit templates are rewritten on the next run; failing to remove a timer is reported.
+- While X publishing is off, X versions are posted by hand: a gentle reminder at their slot, then `kirti mark-posted`.
+- Outreach runs net.py only through `kirti net-run` (Kīrti's network.toml, no `--config`, files only in the data folder); every file tool of the writer and outreach is limited to its folders.
+- `kirti add` and `kirti publish` check for private words and secrets too; held ideas show ••• (CLI and window); bad private patterns can't crash or hang the check; phone numbers count as secrets.
+- Migrations run once in a write transaction; harvest never holds the store while git runs; `list --sort reach` works; LIKE wildcards match as themselves; ideas are ordered as the daily run picks them, everywhere.
+- Window: a post's actions sit in a full-width footer and no sheet overflows (the walk checks 48 sheets); long commands are never killed from the window; covers name each version when they differ; X by hand shown as such; footer keys and banners follow the Ideas filter; the status strip never covers the page; an editable X handle in Accounts; no edit mode where nothing is editable; empty searches name search and filter.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

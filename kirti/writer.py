@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import tomllib
 import unicodedata
 from datetime import date
@@ -28,6 +29,12 @@ from . import paths, privacy
 
 X_LIMIT, LI_LIMIT, LI_FOLD = 280, 3000, 210
 COMMITS_LIMIT = 12000
+# Time limits. The window waits 1800 s for `kirti write` and systemd gives `kirti auto` 30 minutes,
+# so one whole write must end well before: both claude runs share CLAUDE_BUDGET, a retry only
+# starts with RETRY_MIN left; git calls 30 s each (at most 2), gh 60 s each (2), Chromium 90 s.
+# Worst case: 1080 + 60 + 120 + 90 = 1350 s (22.5 min).
+CLAUDE_BUDGET, CLAUDE_FIRST, RETRY_MIN, GIT_TIMEOUT = 1080, 720, 180, 30
+WORST_CASE = CLAUDE_BUDGET + 2 * GIT_TIMEOUT + 2 * 60 + 90
 
 
 class WriteError(Exception):
@@ -112,7 +119,8 @@ def site_info(repo):
 
 def _git(repo, *args):
     try:
-        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60, check=False)
+        r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=GIT_TIMEOUT,
+                           check=False)
     except subprocess.TimeoutExpired:
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -230,22 +238,24 @@ def check(draft, link, generic=False):
     return errs
 
 
-def claude_cmd(text):
-    """`claude -p` with only Read, Grep and Glob, confined to the repo it runs in: no Bash
-    (`git log --output=` writes files), no MCP servers, no user/project settings or hooks,
+def claude_cmd(text, repo):
+    """`claude -p` with only Read, Grep and Glob, confined to the repo (the only allow rule is a
+    Read rule for it, which Grep and Glob follow; --restricted confines them to it as well): no
+    Bash (`git log --output=` writes files), no MCP servers, no user/project settings or hooks,
     and anything not allowed here is refused, never asked."""
     exe = os.environ.get("KIRTI_CLAUDE", "claude")
     return [*exe.split(), "-p", text, "--output-format", "json", "--restricted",
-            "--tools", "Read,Grep,Glob", "--allowedTools", "Read", "Grep", "Glob",
+            "--tools", "Read,Grep,Glob", "--allowedTools", f"Read(/{Path(repo).resolve()}/**)",
             "--permission-mode", "dontAsk", "--strict-mcp-config", "--setting-sources", "",
             "--disable-slash-commands", "--no-session-persistence"]
 
 
-def ask_claude(text, cwd, timeout=900):
+def ask_claude(text, cwd, timeout=CLAUDE_FIRST):
+    timeout = max(1, int(timeout))
     try:
-        r = subprocess.run(claude_cmd(text), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+        r = subprocess.run(claude_cmd(text, cwd), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
-        raise WriteError(f"claude took longer than {timeout // 60} minutes") from e
+        raise WriteError(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
     except OSError as e:
         raise WriteError(f"claude couldn't start: {e}") from e
     if r.returncode != 0:
@@ -269,19 +279,26 @@ def ask_claude(text, cwd, timeout=900):
     return draft
 
 
-def write(idea, repo, generic=False):
-    """Returns (draft, problems). Tries twice: the second run is told what was wrong.
-    Raises WriteError when claude fails, or answers with no usable draft twice."""
+def write(idea, repo, generic=False, budget=CLAUDE_BUDGET):
+    """Returns (draft, problems). Tries twice: the second run is told what was wrong, if
+    RETRY_MIN of the `budget` (seconds for both claude runs) is left; else the problems stand
+    (the draft is held). Raises WriteError when claude fails, or answers with no usable draft."""
     link = site_url(repo)
     p = prompt(idea, repo, link)
+    end = time.monotonic() + budget
     try:
-        draft = ask_claude(p, repo)
+        draft = ask_claude(p, repo, timeout=min(CLAUDE_FIRST, budget))
         errs = check(draft, link, generic)
     except BadAnswer as e:
         draft, errs = None, [f"{e}: answer with exactly one JSON object as described"]
-    if errs:
+    left = end - time.monotonic()
+    if errs and left < RETRY_MIN:
+        if draft is None:
+            raise WriteError(f"{errs[0]} (no time left for a second try)")
+    elif errs:
         try:
-            draft = ask_claude(p + "\n\nYour last answer had these problems; fix them:\n- " + "\n- ".join(errs), repo)
+            draft = ask_claude(p + "\n\nYour last answer had these problems; fix them:\n- " + "\n- ".join(errs), repo,
+                               timeout=left)
         except BadAnswer as e:
             raise WriteError(f"{e} (twice)") from e
         errs = check(draft, link, generic)
