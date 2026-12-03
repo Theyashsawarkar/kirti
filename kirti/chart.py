@@ -13,7 +13,7 @@ def _rgba(hexc, a=1.0):
 class LineChart(Gtk.Widget):
     """series: [(hex colour, [values])]; labels: x labels (same length); avg: optional dashed line."""
 
-    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str):
+    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str, on_click=None):
         super().__init__()
         self.series, self.labels, self.avg, self.marks, self.fmt = series, list(labels), avg, list(marks), fmt
         self.hover = None
@@ -23,6 +23,11 @@ class LineChart(Gtk.Widget):
         m.connect("motion", lambda _c, x, _y: self._hover(x))
         m.connect("leave", lambda _c: self._hover(None))
         self.add_controller(m)
+        if on_click:   # a click on a day: on_click(index of that day)
+            g = Gtk.GestureClick()
+            g.connect("released", lambda _g, _n, x, _y: (self._hover(x), on_click(self.hover) if self.hover is not None else None))
+            self.add_controller(g)
+            self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
 
     def _n(self):
         return max((len(v) for _, v in self.series), default=0)

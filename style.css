@@ -194,3 +194,59 @@ textview.k-addtext, textview.k-addtext text { background: alpha(white, 0.045); b
 .k-verse { font-size: 16px; font-weight: 600; }
 button.k-close { min-width: 32px; min-height: 32px; padding: 0; border-radius: 99px; background: alpha(white, 0.07); }
 button.k-close:hover { background: alpha(white, 0.14); }
+
+/* Settings, editing by keyboard: the field you're on, and the item inside a set */
+.k-srow.cur { background: alpha(white, 0.06); border-radius: 12px; box-shadow: inset 3px 0 0 @accent; padding-left: 10px; }
+.k-srow.cur.dirty { box-shadow: inset 3px 0 0 @yellow; }
+.k-scard.cur { border-color: alpha(white, 0.35); }
+.k-scard.dirty { box-shadow: inset 0 0 0 1px alpha(@yellow, 0.5); }
+.kcur { box-shadow: 0 0 0 2px @accent; }
+.k-lvl.kcur { border-color: @accent; }
+button.k-stepb { min-width: 30px; min-height: 30px; padding: 0; border-radius: 99px; background: alpha(white, 0.08); }
+button.k-stepb:hover { background: alpha(white, 0.16); }
+
+/* Home (option A): every number is a door */
+.k-kick { font-size: 10.5px; font-weight: 750; letter-spacing: 0.06em; color: @overlay1; }
+.k-door { border-radius: 20px; }
+.k-door:hover { background-color: alpha(white, 0.07); }
+.k-tile.k-door:hover, .k-glass.k-door:hover { border-color: alpha(white, 0.16); }
+.k-door.cur { box-shadow: 0 0 0 2px @accent; }
+.k-big.yellow { color: @yellow; } .k-big.peach { color: @peach; }
+.k-mid { font-size: 18px; font-weight: 720; }
+.k-cd { min-height: 22px; padding: 2px 6px; border-radius: 9px; background: alpha(white, 0.03); }
+.k-cd:hover { background: alpha(white, 0.08); }
+.k-cd.today { box-shadow: inset 0 0 0 1px alpha(white, 0.55); }
+.k-cday { font-size: 11px; color: @subtext0; }
+.k-cd.today .k-cday { color: @text; font-weight: 700; }
+.k-pip { min-width: 6px; min-height: 6px; border-radius: 99px; }
+.k-fstage { padding: 8px 11px; border-radius: 16px; background: alpha(white, 0.035); }
+.k-chipn { font-weight: 700; font-size: 12px; }
+progressbar.k-bar-sent trough, progressbar.k-bar-acc trough { min-height: 9px; border-radius: 99px; background: transparent; }
+progressbar.k-bar-sent trough { background: alpha(white, 0.06); }
+progressbar.k-bar-sent progress { min-height: 9px; border-radius: 99px; background: alpha(#cfcac3, 0.28); }
+progressbar.k-bar-acc progress { min-height: 9px; border-radius: 99px; background: #cfcac3; }
+.k-dot-acc { color: #cfcac3; font-size: 9px; } .k-dot-sent { color: alpha(#cfcac3, 0.35); font-size: 9px; margin-left: 6px; }
+.k-leg { padding: 2px 6px; border-radius: 99px; }
+.k-leg:hover { background: alpha(white, 0.08); }
+
+/* filters Home set, the sort button */
+.k-applied { padding: 4px 6px 4px 11px; border-radius: 99px; background: alpha(@peach, 0.12); }
+.k-applied:hover { background: alpha(@peach, 0.2); }
+.k-pillt { color: @peach; font-size: 12px; font-weight: 650; }
+.k-pillx { color: @peach; font-size: 10.5px; padding: 0 6px; border-radius: 99px; background: alpha(@peach, 0.16); }
+button.k-sortbtn { padding: 5px 12px; }
+
+/* Network (option A): a pipeline board */
+.k-meter { padding: 6px 14px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
+progressbar.k-mbar trough { min-height: 6px; border-radius: 99px; background: alpha(white, 0.08); }
+progressbar.k-mbar progress { min-height: 6px; border-radius: 99px; background: #cfcac3; }
+.k-colm { padding: 10px; border-radius: 20px; background: alpha(white, 0.025); border: 1px solid alpha(white, 0.07); }
+.k-colm.focus { border-color: alpha(@peach, 0.55); }
+.k-colh { padding: 2px 4px 4px; border-radius: 12px; }
+.k-colh:hover { background: alpha(white, 0.05); }
+.k-colt { font-weight: 700; }
+.k-bcard { padding: 9px 10px; border-radius: 16px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
+.k-bcard:hover { background: alpha(white, 0.075); }
+.k-bcard.cur { border-color: @accent; box-shadow: 0 0 0 1px @accent; }
+progressbar.k-bar-sent, progressbar.k-bar-acc, progressbar.k-mbar, progressbar.k-bar { min-width: 30px; }
+progressbar.k-bar-sent > trough, progressbar.k-bar-acc > trough, progressbar.k-mbar > trough, progressbar.k-bar > trough { min-width: 30px; }

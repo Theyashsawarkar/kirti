@@ -98,29 +98,43 @@ short one; each version keeps its own time, state and reach, and you act on
 one or both.
 
 <p align="center">
-  <img alt="Home: four numbers (reach over 30 days, engagement, posts out this month, network), the month's calendar with each post as a small tag in its site's colour, a line chart of reach per day for LinkedIn and X, and the three best posts by reach" src="assets/screenshots/home.png" width="100%">
+  <img alt="Home: six numbers in a row (reach over 30 days, engagement, posts that need you, LinkedIn requests this week against the cap, the accept rate, people to say hello to), reach per day for LinkedIn and X beside the month with a dot per post, then the network from request to hello, who says yes by kind, and the best posts" src="assets/screenshots/home.png" width="100%">
 </p>
 
-- **Home**: reach over the last 30 days, engagement, posts out this month and
-  the network, then the month's calendar (each post a tag in its site's colour;
-  pick a day for a popover of its posts), reach per day for each site (hover
-  for the numbers) and your best posts.
+- **Home**: every number at a glance, posts and network side by side. Six
+  numbers (reach over 30 days, engagement, posts that need you, LinkedIn
+  requests this week, the accept rate, people to say hello to), reach per
+  day for each site beside the month, the network from request to hello,
+  who says yes by kind (founders, recruiters, engineers, builders) and your
+  best posts. **Every number, bar, chart day and calendar day opens its
+  screen with that filter on**: the accept rate opens Network on Accepted,
+  the Founders bar the founders who accepted, a day on the chart the posts
+  out that day. The filter shows as an orange pill; ✕ clears it.
 - **Posts**: one cover per story: its image (or its tool's colour and logo),
   two badges with each version's state icon and its time or reach, and the
   title. Enter opens the story on its LinkedIn version, as LinkedIn shows it
   ("…see more" marked); `Tab` switches to X; `b` switches between acting on
-  this version or both: Approve, Post now, Next slot, Skip, Edit.
-- **Network**: today's outreach against its limits, who accepted and is worth
-  a hello (you write it; Kīrti never messages anyone), X posts worth a reply,
-  then everyone as cards; a sheet per person with why Kīrti picked them, the
-  note you sent and the timeline.
+  this version or both: Approve, Post now, Next slot, Skip, Edit. While X's
+  posting recipe is off, an X version offers **Post on X by hand** (the text
+  is copied and X opens) and **Mark posted**.
+- **Network**: a pipeline board, left to right as a connection moves:
+  Waiting, Accepted, Say hello (founders and recruiters who accepted: you
+  write it; Kīrti never messages anyone), Said hello. Today's and this week's
+  requests against your limits, **Run today's outreach** (the network skill
+  in your browser, within those limits; it asks first), LinkedIn or X, a
+  kind filter, search and sort. A sheet per person with why Kīrti picked
+  them, the note you sent and the timeline.
 - **Ideas**: one small card per idea (its tool's logo, a kind icon, a star on
   top picks, a short title). The sheet shows what happened, its sources and
   what it becomes; Write drafts both versions.
-- **Settings**: Automation (Off, Ask, Veto, Full, and the steps a post takes),
-  Schedule, Writer (which tools, the gap between posts about one tool), Network,
-  Privacy (your private words, as a count only), Accounts, About. Read-only
-  until `Enter`; `Ctrl+S` saves, `Esc` discards.
+- **Settings**: Automation (Off, Ask, Veto, Full, the daily run), Schedule,
+  Writer (which tools, the gap between posts about one tool), Network (the
+  limits the network skill keeps, and who to reach), Privacy (your private
+  words, as a count only), Accounts, About. Read-only until `Enter`; then
+  `j` / `k` pick a field, `h` / `l` change it, `Enter` toggles, `[` / `]`
+  change section, `Ctrl+S` saves, `Esc` discards.
+
+Every list has search (any words, any order) and sort (`s`).
 
 State icons: a check-circle is posted, a calendar scheduled, a clock goes
 out within a day, a pencil a draft, a pause held, a slashed circle skipped.
@@ -131,7 +145,7 @@ Hover any icon for its word.
   <img alt="A story open on its LinkedIn version: the post as LinkedIn shows it, the When and Checks sections, and 'LinkedIn only / Both versions' above the actions" src="assets/screenshots/sheet.png" width="49%">
 </p>
 <p align="center">
-  <img alt="Network: today's outreach rings, say hello, worth a reply on X, then people as cards" src="assets/screenshots/network.png" width="49%">
+  <img alt="Network: the week's requests against the limits and Run today's outreach, then a board with four columns, Waiting, Accepted, Say hello and Said hello, a card per person" src="assets/screenshots/network.png" width="49%">
   <img alt="Ideas: small cards with each tool's logo, a kind icon and a short title" src="assets/screenshots/ideas.png" width="49%">
 </p>
 <p align="center">
@@ -148,15 +162,16 @@ the palette).
 
 | Key | What it does |
 |---|---|
-| `h` `j` `k` `l` | Move between covers, cards and calendar days (Settings: sections) |
+| `h` `j` `k` `l` | Move between Home's tiles, covers, cards, the board's columns and people (Settings: sections; editing: `j` `k` field, `h` `l` change) |
 | `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, two rows down / up |
-| `Enter` | Open the post, person or idea (Settings: start editing) |
+| `Enter` | Open the tile, post, person or idea (Settings: start editing, then toggle) |
 | `Tab` / `v` | In a post: switch between its LinkedIn and X versions |
 | `b` | In a post: act on this version or both |
 | `Esc` | Close the sheet (Settings: discard changes) |
 | `o`, `Space o o` | Open the post's link or the person's profile |
-| `/`, `f` | Search this page; show the next filter |
-| `[` / `]` | Home: the month before / after |
+| `/`, `f`, `s` | Search this page; the next filter (Network: kind); the next sort |
+| `[` / `]` | Home: the month before / after; Settings: the section before / after |
+| `Space r` | Run today's outreach (asks first) |
 | `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve, post now, next slot, skip, edit (this version or both) |
 | `Space p w`, `p d`, `p l` | Ideas: write both versions, drop, later |
 | `Space a i` | Add an idea |
@@ -181,6 +196,10 @@ kirti write ID [--at draft]       # draft an idea's posts (both versions), then 
 kirti idea "Lesson: …"            # something to post about later
 kirti drop ID… | kirti later ID… | kirti restore ID…
 kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
+kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
+kirti outreach                    # today's outreach: the network skill in your browser, within your limits
+kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
+                                  # x_per_day, notes_per_month, min_score, categories
 kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
 kirti import [--history]          # the network skill's ledger (contacted.csv)
 kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle,

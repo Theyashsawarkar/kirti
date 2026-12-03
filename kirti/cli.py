@@ -3,9 +3,12 @@ functions through `kirti.core` so they all agree."""
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
+import tomllib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -136,12 +139,64 @@ def cmd_move(a):
         slots.disarm(a.id)
         db.update_post(con, a.id, state="draft", slot="", held_reason="")
         return print(f"#{a.id}: back to a draft (no slot, no timer)")
-    slot = slots.free_slots(con, p["site"], n=1, ignore=a.id)[0] if when == "next" else when
+    if when == "next":   # the next free slot after where it is now: "next" never moves a post earlier
+        cur = datetime.fromisoformat(p["slot"]) if p["state"] == "scheduled" and p["slot"] else None
+        slot = slots.free_slots(con, p["site"], after=max(cur, datetime.now()) if cur else None, n=1, ignore=a.id)[0]
+    else:
+        slot = when
     slots.disarm(a.id)
     db.update_post(con, a.id, state="scheduled", slot=slot.isoformat(timespec="minutes"), scheduler="kirti",
                    held_reason="")
     slots.arm(con, a.id)
     print(f"#{a.id}: moved to {slots.fmt(slot)}")
+
+
+def cmd_mark_posted(a):
+    """You posted it yourself (X by hand): it counts as posted, its timer goes."""
+    con = _con()
+    for pid in a.ids:
+        p = db.post(con, pid)
+        if not p or p["state"] == "posted":
+            print(f"#{pid}: nothing to mark")
+            continue
+        slots.disarm(pid)
+        db.update_post(con, pid, state="posted", posted_at=a.at or db.now(), url=a.url or p["url"], held_reason="",
+                       scheduler="external")
+        db.event(con, "post", pid, "posted by hand")
+        con.commit()
+        print(f"#{pid}: marked posted")
+
+
+NET_KEYS = {"linkedin_per_day", "linkedin_per_week", "linkedin_per_run", "x_per_day", "x_per_run", "notes_per_month",
+            "min_score", "categories"}
+
+
+def cmd_net_set(a):
+    """Change one of the network skill's limits in its network.toml (shared with the skill)."""
+    if a.key not in NET_KEYS:
+        sys.exit(f"kirti: {a.key} isn't a network setting ({', '.join(sorted(NET_KEYS))})")
+    path = _network_toml()
+    if a.key == "categories":
+        cats = [c.strip() for c in a.value.split(",") if c.strip()]
+        bad = [c for c in cats if c not in ("founder", "recruiter", "engineer", "community")]
+        if bad or not cats:
+            sys.exit(f"kirti: categories are founder, recruiter, engineer, community (got {a.value!r})")
+        value = "[" + ", ".join(f'"{c}"' for c in cats) + "]"
+    else:
+        if not a.value.isdigit():
+            sys.exit(f"kirti: {a.key} takes a whole number")
+        value = a.value
+    lines = path.read_text().splitlines() if path.exists() else []
+    pat = re.compile(rf"^\s*{re.escape(a.key)}\s*=")
+    for i, line in enumerate(lines):
+        if pat.match(line):
+            lines[i] = f"{a.key} = {value}"
+            break
+    else:
+        lines.append(f"{a.key} = {value}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    print(f"{a.key} = {value}")
 
 
 def cmd_slots(a):
@@ -237,7 +292,7 @@ def cmd_notice(a):
 
 def cmd_import(a):
     con = _con()
-    csv_path = Path(a.network or Path.home() / "Documents" / "network" / "contacted.csv")
+    csv_path = Path(a.network or _network_dir() / "contacted.csv")
     people, events = importer.network(con, csv_path)
     print(f"network: {people} new people, {events} actions from {csv_path}")
     if a.history:
@@ -442,6 +497,57 @@ def cmd_auto(a):
     write_idea(con, best["id"])
 
 
+OUTREACH_PROMPT = (
+    "Run the network skill: today's LinkedIn outreach within the limits it reports (net.py status), in the user's own "
+    "browser through sutradhar. Use personalised notes only if LinkedIn's 'Add a note' box says some remain. Follow on X "
+    "within its limit too. Log every action with net.py, write the report, and end with one short paragraph: how many "
+    "requests and follows went out and who the best three were. Never message anyone.")
+
+
+def cmd_outreach(a):
+    """Today's outreach: the network skill, run by Claude in your browser, within the limits in network.toml."""
+    lock = paths.data_dir() / "outreach.lock"
+    if lock.exists() and time.time() - lock.stat().st_mtime < 3 * 3600:
+        sys.exit("kirti: an outreach run is already going (started " + datetime.fromtimestamp(lock.stat().st_mtime)
+                 .strftime("%H:%M") + ")")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(str(os.getpid()))
+    log = paths.data_dir() / f"outreach-{datetime.now():%Y-%m-%d-%H%M}.log"
+    skill = Path.home() / ".claude/skills/network/scripts"
+    exe = os.environ.get("KIRTI_CLAUDE", "claude")
+    cmd = [*exe.split(), "-p", OUTREACH_PROMPT + (f" Focus: {a.focus}." if a.focus else ""), "--output-format", "json",
+           "--allowedTools", "mcp__sutradhar", f"Bash(python3 {skill}/net.py:*)", "Read", "Write", "Skill"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3 * 3600, check=False)
+        out = r.stdout
+        try:
+            out = json.loads(out).get("result", out)
+        except (json.JSONDecodeError, AttributeError):
+            pass
+        log.write_text(f"$ {' '.join(cmd[:2])} …\n\n{out}\n{r.stderr}")
+        summary = (out or r.stderr or "").strip().splitlines()[-1:] or ["finished"]
+        ok = r.returncode == 0
+        _notify("Outreach done" if ok else "Outreach stopped", summary[0][:300], urgent=not ok)
+        print(summary[0] if ok else f"kirti: outreach stopped: {summary[0]}")
+        if not ok:
+            sys.exit(1)
+    finally:
+        lock.unlink(missing_ok=True)
+    importer.network(_con(), _network_dir() / "contacted.csv")
+
+
+def _network_toml():
+    return Path(os.environ.get("KIRTI_NETWORK_TOML") or Path.home() / ".config/vishvakarma/network.toml")
+
+
+def _network_dir():
+    try:
+        cfg = tomllib.loads(_network_toml().read_text())
+    except (OSError, tomllib.TOMLDecodeError):
+        cfg = {}
+    return Path(str(cfg.get("data_dir", "~/Documents/network"))).expanduser()
+
+
 def cmd_track(a):
     """Read each posted version's reach from your own LinkedIn and X pages (read-only)."""
     con = _con()
@@ -581,6 +687,21 @@ def main(argv=None):
     s.add_argument("id", type=int)
     s.add_argument("--at", default="next")
     s.set_defaults(fn=cmd_move)
+
+    s = sub.add_parser("outreach", help="today's outreach: the network skill in your browser, within your limits")
+    s.add_argument("--focus", default="", help="e.g. 'LinkedIn only'")
+    s.set_defaults(fn=cmd_outreach)
+
+    s = sub.add_parser("mark-posted", help="you posted these yourself (X by hand)")
+    s.add_argument("ids", nargs="+", type=int)
+    s.add_argument("--url", default="")
+    s.add_argument("--at", default="")
+    s.set_defaults(fn=cmd_mark_posted)
+
+    s = sub.add_parser("net-set", help="change a network limit in network.toml (shared with the network skill)")
+    s.add_argument("key")
+    s.add_argument("value")
+    s.set_defaults(fn=cmd_net_set)
 
     s = sub.add_parser("slots", help="the next free slots")
     s.add_argument("--site", choices=["linkedin", "x"])

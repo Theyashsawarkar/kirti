@@ -4,6 +4,16 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-03)
+
+- **Home shows every number at a glance, and every number is a door**: reach, engagement, what needs you, the week's LinkedIn requests against the cap, the accept rate and who to say hello to; reach per day beside the month; the network from request to hello; who says yes by kind; the best posts. A number, a bar, a chart day or a calendar day opens its screen with that filter on (an orange pill shows it, ✕ clears it); `h j k l` walk the tiles and `Enter` opens one.
+- **Network is a pipeline board**: Waiting, Accepted, Say hello, Said hello, a card per person; LinkedIn or X, kinds, search and sort; today's and the week's requests against your limits, and **Run today's outreach** (`kirti outreach`: the network skill in your browser through `claude -p`, sutradhar and net.py only, within the limits; it asks first and tells you when it's done). The window reads the network skill's ledger whenever it changes, so new requests show at once.
+- Sort on every list (`s`): Posts (needs you first, newest, oldest, A–Z, Z–A, most reach), Network (newest, oldest, A–Z, Z–A, best fit), Ideas.
+- Settings work from the keyboard: after `Enter`, `j` / `k` pick a field, `h` / `l` change it, `Enter` toggles, `[` / `]` change section; the field you're on is lit. Network's limits (`kirti net-set`, shared with the network skill's network.toml) and who to reach can be changed; they used to show defaults, read from the wrong place. The daily run's switch waits for Save like everything else (it used to install the timer at once, and Discard didn't undo it).
+- While X's posting recipe is off, an X version offers Post on X by hand (copies the text, opens X) and Mark posted (`kirti mark-posted`), instead of Post now turning it into "failed".
+- Fixes found by pressing every button (`scripts/ui_walk.sh`, on a private headless screen with everything faked): Next slot could move a post earlier; "Skip X? It will go out." now says it won't; opening Kīrti on a tab left the tab bar on Home; the +/− buttons were drawn askew; an empty idea and a link that isn't there yet now say why nothing happened.
+- The mode pill shows the conch (needs Vyom with picture icons in the pill).
+
 ## 0.3.0 (2026-12-02)
 
 - The window, rebuilt from the chosen designs (~/Documents/mockups/kirti-*.html): Home (reach, engagement, posts out, network; the month's calendar with a popover per day; reach per day for each site, drawn as vectors; best posts), Posts (a cover per story with each version's state icon and time or reach; a sheet that shows a version as its site does, switches LinkedIn / X with Tab and acts on this version or both with `b`), Network (today's outreach, say hello, worth a reply on X, people cards and a sheet per person), Ideas (minimal cards with each tool's logo; a sheet with what happened, its sources and what it becomes) and Settings (seven sections, read-only until Enter, Ctrl+S saves, changes marked until saved). Line icons for every state, drawn as vectors in their meaning colour; each tool's cover uses its colour and logo from its repo.

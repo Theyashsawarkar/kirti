@@ -22,21 +22,22 @@ GROUPS = {" p": "the post or idea", " a": "add", " o": "open", " y": "copy", " g
 # keybind-group: Vyom/kirti | Space y | Copy
 # keybind-group: Vyom/kirti | Space g | Go to
 # keybind-group: Vyom/kirti | Space e | Edit
-# keybind: Vyom/kirti cursor:normal | j | Move down (the next row of covers, the next week, the next section)
+# keybind: Vyom/kirti cursor:normal | j | Move down (the next row of tiles or covers, the next person, the next section or field)
 # keybind: Vyom/kirti cursor:normal | k | Move up
-# keybind: Vyom/kirti cursor:normal | l | Move right (the next cover, the next day)
+# keybind: Vyom/kirti cursor:normal | l | Move right (the next tile or cover, the next column; while editing: change the value)
 # keybind: Vyom/kirti cursor:normal | h | Move left
 # keybind: Vyom/kirti cursor:normal | g g | Jump to the first
 # keybind: Vyom/kirti cursor:normal | G | Jump to the last
 # keybind: Vyom/kirti cursor:normal | Ctrl+d | Move two rows down
 # keybind: Vyom/kirti cursor:normal | Ctrl+u | Move two rows up
-# keybind: Vyom/kirti cursor:normal | Enter | Open the picked post, person or idea (Settings: start editing)
+# keybind: Vyom/kirti cursor:normal | Enter | Open the picked tile, post, person or idea (Settings: edit, then toggle)
 # keybind: Vyom/kirti cursor:normal | o | Open the post's link or the person's profile
 # keybind: Vyom/kirti page:normal | / | Search this page (any words, any order)
 # keybind: Vyom/kirti page:normal | f | Show the next filter (All, Needs you, Coming up…)
-# keybind: Vyom/kirti page:normal | [ | Show the month before (Home)
-# keybind: Vyom/kirti page:normal | ] | Show the month after (Home)
+# keybind: Vyom/kirti page:normal | [ | Show the month before (Home), the section before (Settings)
+# keybind: Vyom/kirti page:normal | ] | Show the month after (Home), the section after (Settings)
 # keybind: Vyom/kirti page:normal | b | Act on this version or both (in a post)
+# keybind: Vyom/kirti page:normal | s | Sort the list by the next order (Posts, Network, Ideas)
 # keybind: Vyom/kirti leader:normal | Space p a | Approve the post (this version or both)
 # keybind: Vyom/kirti leader:normal | Space p n | Post it now (asks first)
 # keybind: Vyom/kirti leader:normal | Space p m | Move it to the next free slot
@@ -46,6 +47,7 @@ GROUPS = {" p": "the post or idea", " a": "add", " o": "open", " y": "copy", " g
 # keybind: Vyom/kirti leader:normal | Space p d | Drop the idea (Ideas)
 # keybind: Vyom/kirti leader:normal | Space p l | Push the idea down the list for a week (Ideas)
 # keybind: Vyom/kirti leader:normal | Space a i | Add an idea
+# keybind: Vyom/kirti leader:normal | Space r | Run today's outreach within your limits (asks first)
 # keybind: Vyom/kirti leader:normal | Space o o | Open the post's link or the person's profile
 # keybind: Vyom/kirti leader:normal | Space y t | Copy the post's text
 # keybind: Vyom/kirti leader:normal | Space y l | Copy the post's link
@@ -58,9 +60,9 @@ GROUPS = {" p": "the post or idea", " a": "add", " o": "open", " y": "copy", " g
 # END KEYBINDS
 
 CURSOR = [
-    B("j", "pick:+1", "Move down (the next row of covers, the next week, the next section)"),
+    B("j", "pick:+1", "Move down (the next row of tiles or covers, the next person, the next section or field)"),
     B("k", "pick:-1", "Move up"),
-    B("l", "pick:+r", "Move right (the next cover, the next day)"),
+    B("l", "pick:+r", "Move right (the next tile or cover, the next column; while editing: change the value)"),
     B("h", "pick:-r", "Move left"),
     B("<Down>", "pick:+1", "", hidden=True),
     B("<Up>", "pick:-1", "", hidden=True),
@@ -70,15 +72,16 @@ CURSOR = [
     B("G", "pick:last", "Jump to the last"),
     B("<C-d>", "pick:+5", "Move two rows down"),
     B("<C-u>", "pick:-5", "Move two rows up"),
-    B("<CR>", "enter", "Open the picked post, person or idea (Settings: start editing)"),
+    B("<CR>", "enter", "Open the picked tile, post, person or idea (Settings: edit, then toggle)"),
     B("o", "open", "Open the post's link or the person's profile"),
 ]
 PAGE = [
     B("/", "find", "Search this page (any words, any order)"),
     B("f", "filter", "Show the next filter (All, Needs you, Coming up…)"),
-    B("[", "month:-1", "Show the month before (Home)", when="Home"),
-    B("]", "month:+1", "Show the month after (Home)", when="Home"),
+    B("[", "month:-1", "Show the month before (Home), the section before (Settings)"),
+    B("]", "month:+1", "Show the month after (Home), the section after (Settings)"),
     B("b", "scope", "Act on this version or both (in a post)"),
+    B("s", "sort", "Sort the list by the next order (Posts, Network, Ideas)"),
 ]
 LEADER = [
     B(" pa", "post:approve", "Approve the post (this version or both)"),
@@ -90,6 +93,7 @@ LEADER = [
     B(" pd", "idea:drop", "Drop the idea (Ideas)"),
     B(" pl", "idea:later", "Push the idea down the list for a week (Ideas)"),
     B(" ai", "add_idea", "Add an idea"),
+    B(" r", "outreach", "Run today's outreach within your limits (asks first)"),
     B(" oo", "open", "Open the post's link or the person's profile"),
     B(" yt", "copy:text", "Copy the post's text"),
     B(" yl", "copy:link", "Copy the post's link"),

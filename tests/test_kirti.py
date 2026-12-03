@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import subprocess
 
-from kirti import cli, db, importer, publish, slots, tracker, writer
+from kirti import cli, db, importer, paths, publish, slots, tracker, writer
 
 
 class Env(unittest.TestCase):
@@ -521,6 +521,69 @@ class IdeasAndPeople(Env):
         con.commit()
         self.assertIn("said hello", self.run_cli("hello", "linkedin:a"))
         self.assertIn("no accepted person", self.run_cli("hello", "linkedin:a"))
+
+
+class WindowCommands(Env):
+    """What the window's buttons run: outreach, network limits, posting X by hand, the next slot."""
+
+    def test_net_set_changes_only_that_line(self):
+        toml = self.t / "network.toml"
+        toml.write_text('data_dir = "/nowhere"\nlinkedin_per_day = 20\ncategories = ["founder", "recruiter"]\n')
+        os.environ["KIRTI_NETWORK_TOML"] = str(toml)
+        try:
+            self.assertIn("linkedin_per_day = 12", self.run_cli("net-set", "linkedin_per_day", "12"))
+            self.run_cli("net-set", "categories", "engineer,founder")
+            self.run_cli("net-set", "min_score", "60")
+            self.assertIn("EXIT", self.run_cli("net-set", "linkedin_per_day", "lots"))
+            self.assertIn("EXIT", self.run_cli("net-set", "data_dir", "/etc"))
+            self.assertEqual(toml.read_text(), 'data_dir = "/nowhere"\nlinkedin_per_day = 12\n'
+                                               'categories = ["engineer", "founder"]\nmin_score = 60\n')
+        finally:
+            os.environ.pop("KIRTI_NETWORK_TOML", None)
+
+    def test_mark_posted_disarms_and_counts(self):
+        self.run_cli("add", "--site", "x", "--topic", "t", "--text", "body", "--at", "next")
+        self.assertIn("marked posted", self.run_cli("mark-posted", "1", "--url", "https://example.org/1"))
+        p = db.post(db.connect(), 1)
+        self.assertEqual((p["state"], p["url"]), ("posted", "https://example.org/1"))
+        self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
+        self.assertEqual(self.calls(), [])
+
+    def test_next_slot_never_moves_a_post_earlier(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")
+        later = (datetime.now() + timedelta(days=21)).replace(hour=9, minute=0).strftime("%Y-%m-%d %H:%M")
+        self.run_cli("move", "1", "--at", later)
+        before = db.post(db.connect(), 1)["slot"]
+        self.run_cli("move", "1", "--at", "next")
+        self.assertGreater(db.post(db.connect(), 1)["slot"], before)
+
+    def test_outreach_runs_claude_once_and_reads_the_ledger(self):
+        net = self.t / "net"
+        net.mkdir()
+        toml = self.t / "network.toml"
+        toml.write_text(f'data_dir = "{net}"\n')
+        fake = self.t / "claude"
+        fake.write_text(f"""#!/bin/sh
+echo "$@" > {self.t}/claude.args
+printf 'ts,platform,key,profile,name,headline,company,category,score,action,note,status,why\\n2026-12-03T10:00:00,linkedin,linkedin:zara-madeup,https://example.org/in/zara,Zara Madeup,CTO,Nowhere,founder,80,connect,,sent,made up\\n' > {net}/contacted.csv
+echo '{{"result": "Sent 1 request. Best: Zara Madeup."}}'
+""")
+        fake.chmod(0o755)
+        os.environ.update({"KIRTI_NETWORK_TOML": str(toml), "KIRTI_CLAUDE": str(fake)})
+        try:
+            out = self.run_cli("outreach")
+        finally:
+            for k in ("KIRTI_NETWORK_TOML", "KIRTI_CLAUDE"):
+                os.environ.pop(k, None)
+        self.assertIn("Sent 1 request", out)
+        args = (self.t / "claude.args").read_text()
+        self.assertIn("mcp__sutradhar", args)
+        self.assertIn("Never message anyone", args)
+        self.assertNotIn("Bash(*", args)
+        names = [r["name"] for r in db.connect().execute("SELECT name FROM people")]
+        self.assertEqual(names, ["Zara Madeup"])
+        self.assertFalse((paths.data_dir() / "outreach.lock").exists())
+        self.assertIn("Outreach done", self.notes.read_text())
 
 
 class Keys(unittest.TestCase):

@@ -97,6 +97,20 @@ for i, (name, head, cat, status, score, why) in enumerate([
     con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (f"{site}:{slug}", site, f"https://example.org/in/{slug}", name, head, "a made-up company", cat, score,
                  why, "follow" if site == "x" else "connect", status, "", ts, ts))
+# A fuller made-up network for the board: names from no one.
+FIRST = ["Zara", "Kian", "Ira", "Omar", "Lena", "Pia", "Sami", "Juno", "Veer", "Isha", "Nico", "Ada", "Maya", "Eli", "Anya",
+         "Kabir", "Sia", "Aru", "Bela", "Cyra", "Dhruv", "Esha", "Faiz", "Gia"]
+LAST = ["Madeup", "Example", "Sample", "Placeholder", "Fictional", "Notreal", "Imaginary", "Pretend", "Testcase", "Dummy"]
+ROLE = {"founder": "CTO · a made-up AI startup", "recruiter": "Tech recruiter · remote-first", "engineer":
+        "Staff engineer · distributed systems", "community": "Builds dev tools in public"}
+for i, f in enumerate(FIRST):
+    cat = ("founder", "engineer", "recruiter", "engineer", "founder", "community")[i % 6]
+    status = ("sent", "accepted", "sent", "accepted", "hello", "sent", "accepted")[i % 7]
+    ts = (now - timedelta(days=i % 13, hours=i)).isoformat(timespec="seconds")
+    slug = f"{f.lower()}-{LAST[i % 10].lower()}"
+    con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (f"linkedin:{slug}", "linkedin", f"https://example.org/in/{slug}", f"{f} {LAST[i % 10]}", ROLE[cat],
+                 "a made-up company", cat, 56 + (i * 7) % 38, "Works in your direction", "connect", status, "", ts, ts))
 for title, detail, kind, tool, score, src in (
         ("narada v0.15.0", "- WhatsApp groups, read and reply\n- Agents may draft; you approve each send", "release", "narada", 86,
          {"tag": "v0.15.0"}),

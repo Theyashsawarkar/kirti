@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 6 108 108" width="24" height="24">
+<!-- The conch from logo.svg, without its tile: the mode pill icon in Vyom (no Nerd Font glyph is a śaṅkha). -->
+<defs><linearGradient id="g" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fab387"/><stop offset="1" stop-color="#f5c2a0"/></linearGradient></defs>
+<g transform="rotate(-24 58 66)">
+    
+    <path d="M40 40 C33 46 29 56 31 66 C34 82 46 96 58 112 C72 94 84 76 86 58 C87 50 84 44 80 40 Z"
+          fill="url(#g)" stroke="#26272c" stroke-width="3" stroke-linejoin="round"/>
+    
+    <g fill="url(#g)" stroke="#26272c" stroke-width="3">
+      <circle cx="43" cy="39" r="5"/><circle cx="60" cy="36" r="5"/><circle cx="77" cy="39" r="5"/>
+    </g>
+    
+    <path d="M46 36 L48 28 L72 28 L74 36 Z M50 28 L53 20 L67 20 L70 28 Z M55 20 L60 11 L65 20 Z"
+          fill="url(#g)" stroke="#26272c" stroke-width="3" stroke-linejoin="round"/>
+    
+    <g fill="none" stroke="#26272c" stroke-linecap="round" stroke-width="3">
+      <path d="M78 48 C72 64 66 84 58 106"/>
+      <path d="M68 52 C64 66 61 80 57 92" stroke-opacity=".5" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>
