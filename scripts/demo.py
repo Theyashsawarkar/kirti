@@ -32,7 +32,8 @@ def story(topic, tool, kind, li, x, state_li, state_x, when_li=None, when_x=None
         pid = db.add_post(con, topic=topic, site=site, text=text, kind=kind, tool=tool, image=image, state=state,
                           slot=when or "", scheduler="kirti" if state in ("scheduled", "draft", "held") else "external",
                           posted_at=when if state == "posted" else "",
-                          url=f"https://example.org/{tool}/{site}" if state == "posted" else "",
+                          url=(f"https://www.linkedin.com/feed/update/urn:li:activity:{7000 + len(tool)}000/" if site == "linkedin" else
+                               f"https://x.com/madeup/status/{9000 + len(tool)}") if state == "posted" else "",
                           source=source or {}, story=first)
         first = first or pid
         if r:
@@ -95,7 +96,7 @@ for i, (name, head, cat, status, score, why) in enumerate([
     site = "x" if name.startswith("@") else "linkedin"
     slug = name.lower().replace(" ", "-").lstrip("@")
     con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f"{site}:{slug}", site, f"https://example.org/in/{slug}", name, head, "a made-up company", cat, score,
+                (f"{site}:{slug}", site, f"https://x.com/{slug}" if site == "x" else f"https://www.linkedin.com/in/{slug}-000/", name, head, "a made-up company", cat, score,
                  why, "follow" if site == "x" else "connect", status, "", ts, ts))
 # A fuller made-up network for the board: names from no one.
 FIRST = ["Zara", "Kian", "Ira", "Omar", "Lena", "Pia", "Sami", "Juno", "Veer", "Isha", "Nico", "Ada", "Maya", "Eli", "Anya",
@@ -109,7 +110,7 @@ for i, f in enumerate(FIRST):
     ts = (now - timedelta(days=i % 13, hours=i)).isoformat(timespec="seconds")
     slug = f"{f.lower()}-{LAST[i % 10].lower()}"
     con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f"linkedin:{slug}", "linkedin", f"https://example.org/in/{slug}", f"{f} {LAST[i % 10]}", ROLE[cat],
+                (f"linkedin:{slug}", "linkedin", f"https://www.linkedin.com/in/{slug}-000/", f"{f} {LAST[i % 10]}", ROLE[cat],
                  "a made-up company", cat, 56 + (i * 7) % 38, "Works in your direction", "connect", status, "", ts, ts))
 for title, detail, kind, tool, score, src in (
         ("narada v0.15.0", "- WhatsApp groups, read and reply\n- Agents may draft; you approve each send", "release", "narada", 86,
@@ -124,5 +125,10 @@ for title, detail, kind, tool, score, src in (
         ("Lesson: measure memory before you resize a server", "A server sized for its build, not its app.", "work", "", 60, {})):
     con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
                 (title, detail, kind, tool, score, "waiting", db.now(), json.dumps(src)))
+# A held idea (it named a made-up word on a private list) and a dropped one, for the Held and Dropped filters.
+for title, detail, state in (("Lesson: what a slow export taught me", "A made-up lesson that named something private.", "held"),
+                             ("Lesson: tabs or spaces", "A made-up idea that was dropped.", "dropped")):
+    con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
+                (title, detail, "work", "", 50, state, db.now(), "{}"))
 con.commit()
 print(f"demo store at {paths.db_path()}")

@@ -21,7 +21,7 @@ LI_READ = r"""(() => { const out = [];
     const imp = b.match(/([\d.,]+)\s*([KkMm]?)\s+impressions?/); if (!imp) continue;
     const lines = b.split("\n").map(s => s.trim());
     const ti = lines.findIndex(s => /^\d+\s*(m|h|d|w|mo|yr)\b.*•/.test(s));
-    const first = lines.slice(ti + 1).find(s => s.length > 15) || "";
+    const first = lines.slice(ti + 1).find(s => s.length > 3) || "";
     const at = b.search(/… more|…see more/); const after = at >= 0 ? b.slice(at) : b;
     out.push({first: first.slice(0, 120), impressions: imp[1] + imp[2], reactions: (after.match(/\n(\d[\d,]*)\n/) || [])[1] || "0",
       comments: (b.match(/(\d[\d,]*) comments?/) || [])[1] || "0", reposts: (b.match(/(\d[\d,]*) reposts?/) || [])[1] || "0"});
@@ -62,7 +62,7 @@ def x_label(label):
 
 
 def record(con, p, m, url=""):
-    """Add a reading to a post: its latest numbers and a point on its curve."""
+    """Add a reading to a post: its latest numbers and a point on its curve (not committed)."""
     old = json.loads(p["metrics"] or "{}")
     posted = datetime.fromisoformat(p["posted_at"]) if p["posted_at"] else datetime.now()
     hours = round((datetime.now() - posted).total_seconds() / 3600, 1)
@@ -74,40 +74,56 @@ def record(con, p, m, url=""):
     con.execute(f"UPDATE posts SET {', '.join(k + '=?' for k in fields)} WHERE id=?", (*fields.values(), p["id"]))
 
 
+def _save(con, readings, done):
+    """One site's readings in one short transaction: the browser is never visited while it's open."""
+    for p, m, url in readings:
+        record(con, p, m, url=url)
+        done[p["id"]] = m["views"]
+    con.commit()
+
+
 def track(con, days=30, handle=None, log=None):
-    """Read reach for every version posted in the last `days` days. Returns {post id: views}."""
+    """Read reach for every version posted in the last `days` days. Returns {post id: views}.
+    Each site's readings are stored as soon as that site is read, so a later failure keeps them."""
     since = datetime.now().timestamp() - days * 86400
-    posted = [p for p in con.execute("SELECT * FROM posts WHERE state='posted' AND posted_at!=''").fetchall()
+    posted = [p for p in con.execute("SELECT * FROM posts WHERE state='posted' AND posted_at!='' "
+                                     "ORDER BY posted_at DESC, id DESC").fetchall()
               if datetime.fromisoformat(p["posted_at"]).timestamp() >= since]
-    want = {s: {key(p["text"]): p for p in posted if p["site"] == s} for s in ("linkedin", "x")}
+    want = {s: [(key(p["text"]), p) for p in posted if p["site"] == s] for s in ("linkedin", "x")}
     handle = handle or db.setting(con, "x_handle")
     done = {}
     if not posted:
         return done
-    with Browser(log=log) as b:
-        if want["linkedin"]:
-            b.open("https://www.linkedin.com/in/me/recent-activity/all/")
-            b.wait(4000)
-            b.act([{"do": "scroll", "direction": "down", "amount": "end"}, {"do": "wait", "ms": 2000}])
-            for row in _json(b.js(LI_READ)):
-                p = _match(want["linkedin"], row.get("first", ""))
-                if p:
-                    record(con, p, {"views": num(row["impressions"]), "likes": num(row["reactions"]),
-                                    "comments": num(row["comments"]), "reposts": num(row["reposts"])})
-                    done[p["id"]] = num(row["impressions"])
-        if want["x"] and handle:
-            b.navigate(f"https://x.com/{handle}")
-            b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000},
-                   {"do": "scroll", "direction": "down", "amount": "page"}, {"do": "wait", "ms": 1500}])
-            for row in _json(b.js(X_READ)):
-                p = _match(want["x"], row.get("first", ""))
-                if p:
-                    m = x_label(row.get("label", ""))
-                    record(con, p, m, url=row.get("url", ""))
-                    done[p["id"]] = m["views"]
-    con.commit()
-    db.event(con, "run", "track", "tracked", posts=len(done))
-    con.commit()
+    con.commit()   # no transaction is open while the browser is driven
+    try:
+        with Browser(log=log) as b:
+            if want["linkedin"]:
+                b.open("https://www.linkedin.com/in/me/recent-activity/all/")
+                b.wait(4000)
+                b.act([{"do": "scroll", "direction": "down", "amount": "end"}, {"do": "wait", "ms": 2000}])
+                rows, used = _json(b.js(LI_READ)), set()
+                readings = []
+                for row in rows:
+                    p = _match(want["linkedin"], row.get("first", ""), used)
+                    if p:
+                        readings.append((p, {"views": num(row.get("impressions")), "likes": num(row.get("reactions")),
+                                             "comments": num(row.get("comments")), "reposts": num(row.get("reposts"))},
+                                         ""))
+                _save(con, readings, done)
+            if want["x"] and handle:
+                b.navigate(f"https://x.com/{handle}")
+                b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000},
+                       {"do": "scroll", "direction": "down", "amount": "page"}, {"do": "wait", "ms": 1500}])
+                rows, used = _json(b.js(X_READ)), set()
+                readings = []
+                for row in rows:
+                    p = _match(want["x"], row.get("first", ""), used)
+                    if p:
+                        readings.append((p, x_label(row.get("label", "")), row.get("url", "")))
+                _save(con, readings, done)
+    finally:
+        db.event(con, "run", "track", "tracked", posts=len(done))
+        con.commit()
     return done
 
 
@@ -121,11 +137,33 @@ def _json(v):
     return v if isinstance(v, list) else []
 
 
-def _match(by_key, first):
+MIN_KEY = 8   # an opening shorter than this (in letters and digits) matches too much to trust
+
+
+def _common(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def _match(candidates, first, used=None):
+    """The stored post a page post is, by opening words: the closest of the posts whose
+    key agrees with it all along the shorter one (up to 30 letters), newest first when
+    two read the same; a post is matched once per page."""
+    used = set() if used is None else used
     k = key(first)
-    if not k:
+    if len(k) < MIN_KEY:
         return None
-    for kk, p in by_key.items():
-        if kk and (k.startswith(kk[:30]) or kk.startswith(k[:30])):
-            return p
-    return None
+    best, best_n = None, 0
+    for kk, p in candidates:
+        if p["id"] in used or len(kk) < MIN_KEY:
+            continue
+        n = _common(k, kk)
+        if n >= min(30, len(k), len(kk)) and n > best_n:
+            best, best_n = p, n
+    if best is not None:
+        used.add(best["id"])
+    return best

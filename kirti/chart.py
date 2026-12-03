@@ -11,11 +11,13 @@ def _rgba(hexc, a=1.0):
 
 
 class LineChart(Gtk.Widget):
-    """series: [(hex colour, [values])]; labels: x labels (same length); avg: optional dashed line."""
+    """series: [(hex colour, [values])]; labels: x labels (same length); avg: optional dashed line;
+    marks: [(index, hex colour)] dots along the top; top: the y scale's top."""
 
-    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str, on_click=None):
+    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str, on_click=None, top=None):
         super().__init__()
         self.series, self.labels, self.avg, self.marks, self.fmt = series, list(labels), avg, list(marks), fmt
+        self.top = top            # the y scale's top (the labels beside the chart use the same), else the highest value
         self.hover = None
         self.set_size_request(-1, height)
         self.set_hexpand(True)
@@ -48,7 +50,7 @@ class LineChart(Gtk.Widget):
         w, h, n = self.get_width(), self.get_height(), self._n()
         if n < 2 or w < 10:
             return
-        top = max([1] + [max(v) for _, v in self.series if v] + ([self.avg] if self.avg else []))
+        top = self.top or max([1] + [max(v) for _, v in self.series if v] + ([self.avg] if self.avg else []))
         x = lambda i: 6 + i * (w - 12) / (n - 1)
         y = lambda v: 6 + (h - 12) * (1 - v / top)
         grid = Gsk.Stroke.new(1)

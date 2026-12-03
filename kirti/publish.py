@@ -8,7 +8,7 @@ step but the last click, then discards the draft.
 import os
 import re
 
-from .sutra import Browser, SutraError
+from .sutra import Browser, Stopped, SutraError
 
 LINK = re.compile(r"https?://\S+")
 
@@ -34,6 +34,20 @@ def _norm(s):
     return re.sub(r"\s+", " ", (s or "").replace("\u200b", "")).strip()
 
 
+def _final_click(b, steps, before_click):
+    """The click that publishes. `before_click` runs first (the caller stores that the
+    post may go out from here on). A Stopped on the click step itself (the user said
+    no to it, or pressed Stop) means it never happened: marked `not_clicked`."""
+    if before_click:
+        before_click()
+    try:
+        b.act(steps)
+    except Stopped as e:
+        if e.step == 1:
+            e.not_clicked = True
+        raise
+
+
 def _one(found, want_role=None, exclude=()):
     for ref, role, name in found:
         if want_role and role != want_role:
@@ -57,7 +71,7 @@ def _li_editor_ready(b):
     return v is True
 
 
-def linkedin(b: Browser, text, image="", dry_run=False):
+def linkedin(b: Browser, text, image="", dry_run=False, before_click=None):
     b.open("https://www.linkedin.com/feed/")
     b.wait(3500)
     start = _one(b.find("Start a post", role="button"))
@@ -104,7 +118,7 @@ def linkedin(b: Browser, text, image="", dry_run=False):
     post = _one([f for f in b.find("Post", role="button") if f[2] == "Post"])
     if not post:
         raise PublishError("LinkedIn: no Post button")
-    b.act([{"do": "click", "ref": post}, {"do": "wait", "ms": 4000}])
+    _final_click(b, [{"do": "click", "ref": post}, {"do": "wait", "ms": 4000}], before_click)
     url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
                "return a?a.href:''})()") or ""
     if not url:
@@ -174,7 +188,7 @@ X_BROKEN = ("X publishing is off: on 2026-12-02 /compose/post opened the home pa
             "Enter garbled the text and a stray warm-up key went out. Post on X by hand until the recipe is fixed.")
 
 
-def x(b: Browser, text, image="", dry_run=False, handle=""):
+def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None):
     if not os.environ.get("KIRTI_X_ENABLED"):   # tests set it; real runs wait for the fixed recipe
         raise PublishError(X_BROKEN)
     body, link = split_link(text)
@@ -188,7 +202,8 @@ def x(b: Browser, text, image="", dry_run=False, handle=""):
     if dry_run:
         _discard_x(b)
         return {"url": "", "dry_run": True, "reply": link}
-    b.act([{"do": "click", "selector": '[data-testid="tweetButton"]'}, {"do": "wait", "ms": 4000}])
+    _final_click(b, [{"do": "click", "selector": '[data-testid="tweetButton"]'}, {"do": "wait", "ms": 4000}],
+                 before_click)
     url = _latest_x(b, handle) if handle else ""
     if link and url:
         b.navigate(url)

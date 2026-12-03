@@ -15,16 +15,26 @@ import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import db
+from . import db, privacy
 
 LESSON = re.compile(r"^(lesson|learned|learnt|til)\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 WHY = re.compile(r"^why\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 SCORES = {"release": 85, "patch": 70, "feature": 65, "lesson": 70}
+REPO = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+PUBLIC_DAYS = 7     # how long a yes/no from GitHub is trusted
+TIMEOUT = 60        # seconds for one git or gh call
 
 
 def git(repo, *args):
-    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    """git's output ("" on an error). A call that hangs raises TimeoutExpired: the caller tries later."""
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False, timeout=TIMEOUT)
     return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def full_name(repo):
+    """owner/name of the repo's GitHub origin (dots kept: foo.js stays foo.js), or ""."""
+    m = REPO.search(git(repo, "remote", "get-url", "origin"))
+    return m.group(1) if m else ""
 
 
 def owner(con):
@@ -41,30 +51,50 @@ def repos(con):
     home = Path(os.environ.get("KIRTI_REPOS_HOME", Path.home()))
     found = [home / "dotfiles"] + sorted(p for p in (home / "personal").glob("*") if p.is_dir())
     want = f"{owner(con)}/".lower()
-    return [p for p in found if (p / "CHANGELOG.md").exists() and want in git(p, "remote", "get-url", "origin").lower()]
+    out = []
+    for p in found:
+        if not (p / "CHANGELOG.md").exists():
+            continue
+        try:
+            if full_name(p).lower().startswith(want):
+                out.append(p)
+        except subprocess.TimeoutExpired:
+            continue
+    return out
 
 
-def is_public(con, repo):
-    """Asked of GitHub once per repo and remembered; unknown counts as private."""
-    key = f"public.{repo.name}"
-    known = db.setting(con, key)
-    if known:
-        return known == "yes"
-    url = git(repo, "remote", "get-url", "origin")
-    m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", url)
-    if not m:
+def is_public(con, repo, fresh=False):
+    """Asked of GitHub and remembered for PUBLIC_DAYS days (`fresh` asks again now);
+    unknown (no GitHub origin, gh failing or hanging) counts as private and isn't remembered."""
+    try:
+        name = full_name(repo)
+    except subprocess.TimeoutExpired:
         return False
+    if not name:
+        return False
+    key = f"public.{name.lower()}"
+    known = (db.setting(con, key) or "").split()
+    if not fresh and len(known) == 2:
+        try:
+            if datetime.now() - datetime.fromisoformat(known[1]) < timedelta(days=PUBLIC_DAYS):
+                return known[0] == "yes"
+        except ValueError:
+            pass
     exe = os.environ.get("KIRTI_GH", "gh")
     env = dict(os.environ)
-    tok = subprocess.run([exe, "auth", "token", "--user", owner(con)], capture_output=True, text=True, check=False)
-    if tok.returncode == 0 and tok.stdout.strip():
-        env["GH_TOKEN"] = tok.stdout.strip()
-    r = subprocess.run([exe, "repo", "view", m.group(1), "--json", "visibility", "-q", ".visibility"],
-                       capture_output=True, text=True, check=False, env=env)
+    try:
+        tok = subprocess.run([exe, "auth", "token", "--user", owner(con)], capture_output=True, text=True,
+                             check=False, timeout=TIMEOUT)
+        if tok.returncode == 0 and tok.stdout.strip():
+            env["GH_TOKEN"] = tok.stdout.strip()
+        r = subprocess.run([exe, "repo", "view", name, "--json", "visibility", "-q", ".visibility"],
+                           capture_output=True, text=True, check=False, env=env, timeout=TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
     if r.returncode != 0:
         return False
     vis = "yes" if r.stdout.strip().upper() == "PUBLIC" else "no"
-    db.set_setting(con, key, vis)
+    db.set_setting(con, key, f"{vis} {datetime.now().isoformat(timespec='seconds')}")
     return vis == "yes"
 
 
@@ -112,19 +142,24 @@ def _minor_or_more(tags):
     return any(re.match(r"^v?\d+\.\d+\.0(\D|$)", tg) or re.match(r"^v?\d+\.\d+$", tg) for tg in tags)
 
 
-def _add(con, title, detail, kind, tool, source, private, score=None):
+def _add(con, title, detail, kind, tool, source, score=None):
     key = source["key"]
     if con.execute("SELECT 1 FROM ideas WHERE json_extract(source,'$.key')=?", (key,)).fetchone():
         return None
-    state = "held" if any(w in f"{title}\n{detail}".lower() for w in private) else "waiting"
+    state = "held" if privacy.matches(f"{title}\n{detail}") else "waiting"
     cur = con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
                       (title[:140], detail, kind, tool, score or SCORES[kind], state, db.now(), json.dumps(source)))
     db.event(con, "idea", cur.lastrowid, "harvested", idea_kind=kind, key=key)
     return cur.lastrowid, state
 
 
-def harvest(con, private=(), now=None, only=None):
-    """Reads each public repo; returns [(idea id, state, title)] for new ideas."""
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def harvest(con, now=None, only=None):
+    """Reads each public repo; returns [(idea id, state, title)] for new ideas. Ideas naming
+    something private (kirti/privacy.py) are held. A repo whose git hangs is tried next run."""
     now = now or datetime.now()
     days = int(db.setting(con, "harvest_days") or 14)
     made = []
@@ -133,68 +168,78 @@ def harvest(con, private=(), now=None, only=None):
             continue
         if not repo.exists() or not is_public(con, repo):
             continue
-        tool = repo.name if repo.name != "dotfiles" else "vayu"
-        seen_key = f"seen.{repo.name}"
-        seen = db.setting(con, seen_key)
-        since = datetime.fromisoformat(seen) if seen else now - timedelta(days=days)
-        sections = changelog_sections(repo)
+        try:
+            made += _harvest_repo(con, repo, now, days)
+        except subprocess.TimeoutExpired:
+            continue   # its "seen" mark isn't moved: the next run reads the same span
+    con.commit()
+    return made
 
-        # Releases: every tag since the last look, as ONE idea for the newest (its notes and the ones
-        # before it), replacing an older waiting release idea of this tool. A patch scores lower.
-        tags = []
-        for line in git(repo, "for-each-ref", "--sort=creatordate",
-                        "--format=%(refname:short)\t%(creatordate:iso-strict)", "refs/tags").splitlines():
-            tag, _, when = line.partition("\t")
-            if when and datetime.fromisoformat(when).replace(tzinfo=None) > since:
-                tags.append(tag)
-        if tags:
-            newest = tags[-1]
-            notes = "\n\n".join(f"{tg}:\n{_section_for(sections, tg)}" for tg in reversed(tags)
-                                if _section_for(sections, tg))[:6000]
-            title = f"{tool} {newest}" + (f" (and {len(tags) - 1} release(s) before it)" if len(tags) > 1 else "")
-            src = {"key": f"{repo.name}:tag:{newest}", "repo": str(repo), "tag": newest, "tags": tags}
-            r = _add(con, title, notes, "release", tool, src, private,
-                     score=SCORES["release"] if _minor_or_more(tags) else SCORES["patch"])
+
+def _harvest_repo(con, repo, now, days):
+    made = []
+    tool = repo.name if repo.name != "dotfiles" else "vayu"
+    seen_key = f"seen.{repo.name}"
+    seen = db.setting(con, seen_key)
+    since = datetime.fromisoformat(seen) if seen else now - timedelta(days=days)
+    sections = changelog_sections(repo)
+
+    # Releases: every tag since the last look, as ONE idea for the newest (its notes and the ones
+    # before it), replacing an older waiting release idea of this tool. A patch scores lower.
+    tags = []
+    for line in git(repo, "for-each-ref", "--sort=creatordate",
+                    "--format=%(refname:short)\t%(creatordate:iso-strict)", "refs/tags").splitlines():
+        tag, _, when = line.partition("\t")
+        # Tag dates carry their own zone; `since` is local time: compare in local time.
+        if when and datetime.fromisoformat(when).astimezone().replace(tzinfo=None) > since:
+            tags.append(tag)
+    if tags:
+        newest = tags[-1]
+        notes = "\n\n".join(f"{tg}:\n{_section_for(sections, tg)}" for tg in reversed(tags)
+                            if _section_for(sections, tg))[:6000]
+        title = f"{tool} {newest}" + (f" (and {plural(len(tags) - 1, 'release')} before it)" if len(tags) > 1 else "")
+        src = {"key": f"{repo.name}:tag:{newest}", "repo": str(repo), "tag": newest, "tags": tags}
+        r = _add(con, title, notes, "release", tool, src,
+                 score=SCORES["release"] if _minor_or_more(tags) else SCORES["patch"])
+        if r:
+            con.execute("UPDATE ideas SET state='dropped' WHERE tool=? AND kind='release' AND state='waiting' "
+                        "AND id!=?", (tool, r[0]))
+            made.append((*r, title))
+
+    # Unreleased notes: one idea per tool per ISO week, with what's new since the last idea.
+    unreleased = bullets(sections.get("Unreleased", ""))
+    if unreleased:
+        week = now.strftime("%G-W%V")
+        had = set()
+        for (src,) in con.execute("SELECT source FROM ideas WHERE tool=? AND kind='feature'", (tool,)):
+            had.update(json.loads(src).get("bullets", []))
+        fresh = [b for b in unreleased if b[:80] not in had]
+        if fresh:
+            title = f"What's new in {tool}"
+            r = _add(con, title, "\n".join(f"- {b}" for b in fresh), "feature", tool,
+                     {"key": f"{repo.name}:unreleased:{week}", "repo": str(repo),
+                      "bullets": [b[:80] for b in fresh]})
             if r:
-                con.execute("UPDATE ideas SET state='dropped' WHERE tool=? AND kind='release' AND state='waiting' "
-                            "AND id!=?", (tool, r[0]))
                 made.append((*r, title))
 
-        # Unreleased notes: one idea per tool per ISO week, with what's new since the last idea.
-        unreleased = bullets(sections.get("Unreleased", ""))
-        if unreleased:
-            week = now.strftime("%G-W%V")
-            had = set()
-            for (src,) in con.execute("SELECT source FROM ideas WHERE tool=? AND kind='feature'", (tool,)):
-                had.update(json.loads(src).get("bullets", []))
-            fresh = [b for b in unreleased if b[:80] not in had]
-            if fresh:
-                title = f"What's new in {tool}"
-                r = _add(con, title, "\n".join(f"- {b}" for b in fresh), "feature", tool,
-                         {"key": f"{repo.name}:unreleased:{week}", "repo": str(repo),
-                          "bullets": [b[:80] for b in fresh]}, private)
-                if r:
-                    made.append((*r, title))
-
-        # Lessons from commit messages since the last look.
-        log = git(repo, "log", f"--since={since.isoformat(timespec='seconds')}", "--format=%H%x1f%s%x1f%b%x1e")
-        for rec in log.split("\x1e"):
-            parts = rec.strip().split("\x1f")
-            if len(parts) < 3:
-                continue
-            sha, subject, body = parts
-            m = LESSON.search(body)
-            why = WHY.search(body)
-            if m:
-                lesson = m.group(2).strip()
-            elif why and re.match(r"(?i)fix", subject):
-                lesson = f"{subject}: {why.group(1).strip()}"
-            else:
-                continue
-            r = _add(con, f"Lesson from {tool}: {lesson[:100]}", f"{subject}\n\n{body.strip()}", "lesson", tool,
-                     {"key": f"{repo.name}:commit:{sha[:12]}", "repo": str(repo), "commit": sha[:12]}, private)
-            if r:
-                made.append((*r, f"Lesson from {tool}"))
-        db.set_setting(con, seen_key, now.isoformat(timespec="seconds"))
-    con.commit()
+    # Lessons from commit messages since the last look.
+    log = git(repo, "log", f"--since={since.isoformat(timespec='seconds')}", "--format=%H%x1f%s%x1f%b%x1e")
+    for rec in log.split("\x1e"):
+        parts = rec.strip().split("\x1f")
+        if len(parts) < 3:
+            continue
+        sha, subject, body = parts
+        m = LESSON.search(body)
+        why = WHY.search(body)
+        if m:
+            lesson = m.group(2).strip()
+        elif why and re.match(r"(?i)fix", subject):
+            lesson = f"{subject}: {why.group(1).strip()}"
+        else:
+            continue
+        r = _add(con, f"Lesson from {tool}: {lesson[:100]}", f"{subject}\n\n{body.strip()}", "lesson", tool,
+                 {"key": f"{repo.name}:commit:{sha[:12]}", "repo": str(repo), "commit": sha[:12]})
+        if r:
+            made.append((*r, f"Lesson from {tool}"))
+    db.set_setting(con, seen_key, now.isoformat(timespec="seconds"))
     return made

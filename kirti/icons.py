@@ -22,6 +22,7 @@ P = {
     "held": '<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>',
     "skipped": '<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>',
     "failed": '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.5"/>',
+    "unsure": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/>',
     # actions
     "approve": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     "now": '<path d="M7 17 17 7M9 7h8v8"/>',
@@ -73,13 +74,14 @@ P = {
 }
 
 # What each state means, in words: the icon's tooltip and the sheet's text.
-WORD = {"posted": "Posted", "scheduled": "Scheduled", "soon": "Goes out within a day", "draft": "Draft: waits for your approve",
+WORD = {"posted": "Posted", "scheduled": "Scheduled", "soon": "Goes out within a day", "draft": "Draft: waits for your OK",
         "held": "Held: look at it first", "skipped": "Skipped", "failed": "Failed", "posting": "Posting now",
+        "unsure": "May have gone out: check",
         "sent": "Request sent", "accepted": "Accepted", "followed": "Following", "hello": "You said hello",
         "withdrawn": "Withdrawn", "release": "Release", "feature": "New features", "lesson": "Lesson", "work": "Work lesson",
         "founder": "Founder", "recruiter": "Recruiter", "engineer": "Engineer", "community": "Builder"}
-STATE_COLOR = {"posted": "green", "scheduled": "set", "soon": "yellow", "draft": "blue", "held": "red", "skipped": "mute",
-               "failed": "red", "posting": "yellow", "sent": "set", "accepted": "green", "followed": "li", "hello": "peach",
+STATE_COLOR = {"posted": "green", "scheduled": "set", "soon": "yellow", "draft": "blue", "held": "yellow", "skipped": "mute",
+               "failed": "red", "unsure": "yellow", "posting": "yellow", "sent": "set", "accepted": "green", "followed": "li", "hello": "peach",
                "withdrawn": "mute", "release": "peach", "feature": "mauve", "lesson": "yellow", "work": "blue",
                "founder": "peach", "recruiter": "blue", "engineer": "mauve", "community": "yellow"}
 

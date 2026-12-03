@@ -1,12 +1,14 @@
 """Kīrti's core, against stand-ins: a fake sutradhar (no browser), a fake
 systemctl and a fake notify-send, in a throwaway HOME. Never the user's."""
+import gc
 import io
 import json
 import os
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+import warnings
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -39,6 +41,9 @@ class Env(unittest.TestCase):
         for k in ("FAKE_GARBLE", "FAKE_FAIL", "FAKE_CHOICE"):
             os.environ.pop(k, None)
         self.t = t
+        # A made-up private list: with none at all, every draft is held (kirti/privacy.py).
+        (t / "config" / "kirti").mkdir(parents=True)
+        (t / "config" / "kirti" / "private.txt").write_text("# made up\nNowhere Widgets Ltd\n")
 
     def tearDown(self):
         for k, v in self.old.items():
@@ -49,8 +54,11 @@ class Env(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *argv):
+        """Runs `kirti ARGV`; returns stdout and stderr together (errors go to stderr)."""
+        gc.collect()   # a test's own unclosed connections warn now, not inside the captured output
         out = io.StringIO()
-        with redirect_stdout(out):
+        with redirect_stdout(out), redirect_stderr(out), warnings.catch_warnings():
+            warnings.simplefilter("ignore", ResourceWarning)
             try:
                 cli.main(list(argv))
             except SystemExit as e:
@@ -244,7 +252,7 @@ class Notice(Env):
 class Ideas(Env):
     def test_work_idea_naming_something_private_is_held_and_not_echoed(self):
         cfg = Path(self.env["XDG_CONFIG_HOME"]) / "kirti"
-        cfg.mkdir(parents=True)
+        cfg.mkdir(parents=True, exist_ok=True)
         (cfg / "private.txt").write_text("# words\nAcme Retail\n")
         out = self.run_cli("idea", "Lesson: cursor pagination at Acme Retail")
         self.assertIn("held", out)
@@ -289,14 +297,19 @@ class ListAndImport(Env):
         self.assertEqual((r["status"], r["first_ts"]), ("accepted", "2026-11-12T10:00"))
 
     def test_history_import_never_arms_or_posts(self):
-        f = self.t / "home" / "Pictures" / "posts" / "ekatva-2026-12-02"
+        f = self.t / "home" / "Pictures" / "posts" / "demo-2026-12-02"
         f.mkdir(parents=True)
         (f / "linkedin.txt").write_text("L")
         (f / "x.txt").write_text("X")
-        (f / "ekatva-approvals.png").write_bytes(b"png")
-        out = self.run_cli("import", "--history", "--network", str(self.t / "none.csv"))
+        (f / "demo-shot.png").write_bytes(b"png")
+        args = ["import", "--folder", str(f), "--topic", "demo 1.0: a made-up release", "--tool", "demo",
+                "--linkedin", "scheduled@2026-12-03T09:00", "--x", "posted@2026-12-02T20:02"]
+        ledger = self.t / "contacted.csv"
+        ledger.write_text("ts,platform,key,profile,name,headline,company,category,score,action,note,status,why\n")
+        out = self.run_cli(*args, "--network", str(ledger))
         self.assertIn("posts: 2 imported", out)
-        self.assertIn("posts: 0 imported", self.run_cli("import", "--history", "--network", str(self.t / "n.csv")))
+        self.assertIn("posts: 0 imported", self.run_cli(*args, "--network", str(ledger)))
+        self.assertIn("EXIT", self.run_cli("import", "--network", str(ledger), "--folder", str(f), "--x", "soon@tomorrow"))
         con = db.connect()
         self.assertEqual({r["scheduler"] for r in con.execute("SELECT scheduler FROM posts")}, {"linkedin", "external"})
         self.assertFalse(self.sysd.exists())
@@ -307,8 +320,8 @@ GOOD = {"topic": "demo 0.2: a made-up release", "linkedin": "🧪 demo 0.2 is ou
         "card": {"title": "demo 0.2", "points": ["It does a thing"]}, "facts": ["CHANGELOG 0.2"], "guesses": []}
 
 
-class Writer(Env):
-    """The harvester and writer, on a made-up repo with fake gh, claude and chromium."""
+class WriterEnv(Env):
+    """A made-up public repo with fake gh, claude and chromium (no tests of its own)."""
 
     def setUp(self):
         super().setUp()
@@ -346,6 +359,10 @@ class Writer(Env):
         os.environ.update(more)
         os.environ.pop("FAKE_VIS", None)
 
+
+class Writer(WriterEnv):
+    """The harvester and writer, on a made-up repo with fake gh, claude and chromium."""
+
     def test_harvest_finds_release_features_and_lessons_once(self):
         out = self.run_cli("harvest")
         self.assertIn("demo v0.2.0", out)
@@ -360,7 +377,7 @@ class Writer(Env):
         for v in ("v0.2.1", "v0.2.2"):
             subprocess.run([*g, "tag", v], check=True)
         out = self.run_cli("harvest")
-        self.assertIn("demo v0.2.2 (and 2 release(s) before it)", out)
+        self.assertIn("demo v0.2.2 (and 2 releases before it)", out)
         con = db.connect()
         rows = con.execute("SELECT score, detail FROM ideas WHERE kind='release'").fetchall()
         self.assertEqual(len(rows), 1)
@@ -447,7 +464,7 @@ class Writer(Env):
 
     def test_tool_posts_may_say_client(self):
         self.assertEqual(writer.check(dict(GOOD, x="🔌 an MCP client\nhttps://demo.example.dev/"),
-                                      "https://demo.example.dev/", cli.private_words(generic=False)), [])
+                                      "https://demo.example.dev/"), [])
 
 
 class Stories(Env):
@@ -507,8 +524,10 @@ class IdeasAndPeople(Env):
         con = db.connect()
         con.execute("INSERT INTO ideas(title,kind,score,state,created) VALUES('a','release',80,'waiting','2026-01-01')")
         con.commit()
-        self.run_cli("later", "1")
-        self.assertEqual(db.connect().execute("SELECT score FROM ideas").fetchone()[0], 70)
+        self.run_cli("later", "1")   # put off for a week: the daily run leaves it alone, its score stays
+        r = db.connect().execute("SELECT score, not_before FROM ideas").fetchone()
+        self.assertEqual(r[0], 80)
+        self.assertGreater(datetime.fromisoformat(r[1]), datetime.now() + timedelta(days=6))
         self.run_cli("drop", "1")
         self.assertEqual(db.connect().execute("SELECT state FROM ideas").fetchone()[0], "dropped")
         self.run_cli("restore", "1")
@@ -520,7 +539,8 @@ class IdeasAndPeople(Env):
                     "'accepted','','2026-01-01','2026-01-01')")
         con.commit()
         self.assertIn("said hello", self.run_cli("hello", "linkedin:a"))
-        self.assertIn("no accepted person", self.run_cli("hello", "linkedin:a"))
+        self.assertIn("already marked", self.run_cli("hello", "linkedin:a"))
+        self.assertIn("EXIT 1", self.run_cli("hello", "linkedin:nobody"))
 
 
 class WindowCommands(Env):

@@ -1,0 +1,200 @@
+"""The window's logic without GTK (kirti/model.py): stories and their states, the
+lists' filter + search + sort, Home's numbers, the reach series, Home's keyboard,
+the Settings fields, the post checks, which links may open. Made-up data only."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from kirti import model as M
+from kirti import writer
+
+NOW = datetime(2026, 12, 3, 12, 0)
+
+
+def post(pid, site="linkedin", state="draft", story=None, topic="A made-up post", text="Made-up words.", slot="",
+         posted_at="", views=None, tool="vyom", image="", reply="", url="", curve=None):
+    m = {} if views is None else {"views": views, "likes": 1, "comments": 0, "reposts": 0, **({"curve": curve} if curve else {})}
+    return {"id": pid, "site": site, "state": state, "story": story or pid, "topic": topic, "text": text, "slot": slot,
+            "posted_at": posted_at, "metrics": json.dumps(m), "tool": tool, "kind": "release", "image": image, "reply": reply,
+            "url": url, "source": "{}", "held_reason": "", "error": "", "scheduler": "kirti"}
+
+
+def person(key, status="sent", category="founder", site="linkedin", name="", first_ts="2026-12-01T10:00:00", score=60):
+    return {"key": key, "platform": site, "profile": "", "name": name or key.split(":")[-1], "headline": "CTO · a made-up startup",
+            "company": "Nowhere", "category": category, "score": score, "why": "made up",
+            "action": "follow" if site == "x" else "connect", "status": status, "note": "", "first_ts": first_ts,
+            "last_ts": first_ts}
+
+
+def idea(iid, title, state="waiting", kind="release", score=70, created="2026-12-01T10:00:00", tool="vyom", detail=""):
+    return {"id": iid, "title": title, "detail": detail, "kind": kind, "tool": tool, "score": score, "state": state,
+            "created": created, "source": "{}"}
+
+
+class Stories(unittest.TestCase):
+    def test_a_story_is_its_worst_state_and_unsure_needs_you(self):
+        s = M.stories([post(1, state="posted", posted_at="2026-12-01T09:00"), post(2, "x", "unsure", story=1)])[0]
+        self.assertEqual(s.state(), "unsure")
+        self.assertTrue(s.needs_you())
+        s = M.stories([post(3, state="scheduled", slot="2026-12-20T09:00"), post(4, "x", "failed", story=3)])[0]
+        self.assertEqual(s.state(), "failed")
+
+    def test_subtitle_leaves_out_empty_and_repeated_parts(self):
+        s = M.stories([{**post(1, tool=""), "kind": "work"}])[0]
+        self.assertEqual(s.subtitle(), "work")
+        s = M.stories([{**post(2), "source": json.dumps({"tag": "v1.2.0"})}])[0]
+        self.assertEqual(s.subtitle(), "vyom · v1.2.0")
+
+    def test_post_list_filters_searches_and_sorts(self):
+        posts = [post(1, topic="Bravo panels", state="draft"),
+                 post(2, topic="alpha keys", state="posted", posted_at="2026-11-20T09:00", views=900),
+                 post(3, topic="Charlie phone", state="scheduled", slot="2026-12-28T09:00"),
+                 post(4, topic="Delta skipped", state="skipped")]
+        st = M.stories(posts)
+        self.assertEqual([s.id for s in M.post_list(st, "all", "", "name")], [2, 1, 3])
+        self.assertEqual([s.id for s in M.post_list(st, "all", "", "name-desc")], [3, 1, 2])
+        self.assertEqual(M.post_list(st, "all", "", "smart")[0].id, 1)    # what needs you first
+        self.assertEqual([s.id for s in M.post_list(st, "need")], [1])
+        self.assertEqual([s.id for s in M.post_list(st, "skipped")], [4])
+        self.assertEqual([s.id for s in M.post_list(st, "all", "KEYS alpha")], [2])      # any order, any case
+        self.assertEqual([s.id for s in M.post_list(st, "posted", "panels")], [])      # search and filter combine
+        self.assertEqual(M.post_list(st, "all", "", "reach")[0].id, 2)
+
+    def test_checks_use_the_writers_limits_and_x_weight(self):
+        link = "https://example.org/" + "a" * 100
+        x = post(1, "x", text="Short words " + link)
+        first = M.checks(x)[0]
+        self.assertTrue(first[0])
+        self.assertIn(f"{writer.x_weight(x['text'])} of {writer.X_LIMIT}", first[1])
+        long_li = post(2, text="word " * 700)
+        self.assertFalse(M.checks(long_li)[0][0])
+        self.assertIsNone(M.checks(post(3))[1][0])     # no image: worth a look, not an error
+
+
+class Home(unittest.TestCase):
+    def test_stats_rates_are_dashes_without_requests(self):
+        st = M.stats([], [], [], {}, now=NOW)
+        self.assertEqual(st["rate"], "—")
+        self.assertEqual(st["change"], "")
+        self.assertEqual(M.pct(0, 0), "—")
+        people = [person("linkedin:a", "accepted"), person("linkedin:b"), person("linkedin:c", "hello", "recruiter")]
+        st = M.stats([], people, [], {"linkedin_per_week": "bad"}, now=NOW)
+        self.assertEqual(st["rate"], "67%")
+        self.assertEqual(st["cap"]["linkedin_per_week"], 80)
+        self.assertEqual([p["key"] for p in st["hello"]], ["linkedin:a"])
+
+    def test_reach_series_spreads_readings_over_days(self):
+        today = date(2026, 12, 3)
+        p = post(1, state="posted", posted_at="2026-12-01T09:00:00", views=1000, curve=[[24, 600], [48, 1000]])
+        days, series, marks = M.reach_series([p], today)
+        self.assertEqual(len(days), 30)
+        self.assertEqual(round(sum(series["linkedin"])), 1000)
+        self.assertEqual(marks, [(days.index(date(2026, 12, 1)), "linkedin")])
+        self.assertEqual(M.scale_top([0, 1300]), 2000)
+        self.assertEqual(M.scale_top([]), 1)
+
+    def test_home_move_keeps_to_the_tiles(self):
+        doors = [(0, c) for c in range(6)] + [(1, 0), (1, 1)] + [(2, c) for c in range(3)]
+        self.assertEqual(M.home_move(doors, (0, 0), "+r"), (0, 1))
+        self.assertEqual(M.home_move(doors, (0, 5), "+r"), (0, 5))
+        self.assertEqual(M.home_move(doors, (0, 5), "+1"), (1, 1))
+        self.assertEqual(M.home_move(doors, (1, 1), "+1"), (2, 2))
+        self.assertEqual(M.home_move(doors, (2, 2), "first"), (0, 0))
+        self.assertEqual(M.home_move(doors, (0, 0), "last"), (2, 0))
+        self.assertEqual(M.home_move([], (0, 0), "+1"), (0, 0))
+
+
+class Network(unittest.TestCase):
+    def test_board_columns_kind_search_and_sort(self):
+        people = [person("linkedin:zed", name="Zed Madeup"), person("linkedin:amy", "accepted", "engineer", name="Amy Sample"),
+                  person("linkedin:bo", "accepted", "founder", name="Bo Example"), person("linkedin:cy", "hello", name="Cy Test"),
+                  person("x:dee", "followed", site="x"), person("linkedin:old", "withdrawn")]
+        lst = M.net_people(people, "linkedin", sort="name")
+        self.assertEqual([p["key"] for p in lst], ["linkedin:amy", "linkedin:bo", "linkedin:cy", "linkedin:zed"])
+        self.assertEqual(M.net_people(people, sort="name-desc")[0]["key"], "linkedin:zed")
+        cols = M.columns(lst)
+        self.assertEqual([[p["key"] for p in c] for c in cols],
+                         [["linkedin:zed"], ["linkedin:amy"], ["linkedin:bo"], ["linkedin:cy"]])
+        self.assertEqual([p["key"] for p in M.net_people(people, kind="engineer")], ["linkedin:amy"])
+        self.assertEqual([p["key"] for p in M.net_people(people, query="example BO")], ["linkedin:bo"])
+        self.assertEqual(len(M.columns(M.net_people(people, "x"), "x")), 1)
+
+
+class Ideas(unittest.TestCase):
+    def test_filters_include_writing_and_held_and_sort_by_name(self):
+        ideas = [idea(1, "vyom v1.0.0: Bravo"), idea(2, "Alpha", state="writing"), idea(3, "Charlie", state="held", kind="work"),
+                 idea(4, "Delta", state="dropped")]
+        self.assertEqual([i["id"] for i in M.idea_list(ideas, "waiting", sort="name")], [2, 1])
+        self.assertEqual([i["id"] for i in M.idea_list(ideas, "held")], [3])
+        self.assertEqual([i["id"] for i in M.idea_list(ideas, "held", kind="release")], [])
+        self.assertEqual([i["id"] for i in M.idea_list(ideas, "waiting", query="bravo")], [1])
+        self.assertEqual(M.short("vyom v1.0.0: bravo things"), "Bravo things")
+        self.assertEqual(M.short("Lesson from ekatva: keep one owner"), "Keep one owner")
+
+    def test_a_held_idea_is_shown_without_its_private_words(self):
+        with tempfile.TemporaryDirectory() as t:
+            old = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "HOME")}
+            os.environ.update({"XDG_CONFIG_HOME": t, "HOME": t})
+            try:
+                (Path(t) / "kirti").mkdir()
+                (Path(t) / "kirti" / "private.txt").write_text("Fooblecorp\n")
+                masked = M.mask("A lesson from fooblecorp's export")
+                self.assertNotIn("fooblecorp", masked.lower())
+                self.assertIn("•••", masked)
+                self.assertGreaterEqual(M.private_count(), 1)
+            finally:
+                for k, v in old.items():
+                    os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+
+class Settings(unittest.TestCase):
+    def test_fields_take_their_ranges_from_the_settings_table(self):
+        f = {key: (kind, args) for key, kind, args in M.fields(0)}
+        self.assertEqual(f["notice_hours"][0], "step")
+        _step, lo, hi = f["notice_hours"][1]
+        from kirti.settings import SETTINGS
+        self.assertEqual((lo, hi), (SETTINGS["notice_hours"].lo, SETTINGS["notice_hours"].hi))
+        self.assertEqual(M.step_range("net.min_score"), (5, 0, 100))     # network limits keep the window's own
+        self.assertEqual([k for k, _, _ in M.fields(2, ["vyom"])][-1], "tools_off")
+        self.assertEqual(M.toggle_in("mon,wed", "tue", M.DAYS), "mon,tue,wed")
+        self.assertEqual(M.toggle_in("mon,wed", "mon", M.DAYS), "wed")
+
+    def test_doctor_lines_and_account_state(self):
+        lines = M.doctor_lines("✓ sutradhar: drives the browser\n✗ x_handle unset: kirti set x_handle\nplain line")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(M.account_state(lines, "sutradhar"))
+        self.assertFalse(M.account_state(lines, "x", "x_handle"))
+        self.assertIsNone(M.account_state(lines, "linkedin"))
+
+    def test_tilde(self):
+        self.assertEqual(M.tilde(Path.home() / ".local/share/kirti/kirti.db"), "~/.local/share/kirti/kirti.db")
+        self.assertEqual(M.tilde("/srv/x"), "/srv/x")
+
+
+class Links(unittest.TestCase):
+    def test_only_linkedin_and_x_pages_open(self):
+        for ok in ("https://www.linkedin.com/in/zara-madeup-000/", "https://linkedin.com/feed/update/urn:li:activity:1/",
+                   "https://x.com/madeup/status/1", "https://twitter.com/madeup"):
+            self.assertTrue(M.safe_link(ok), ok)
+        for bad in ("http://www.linkedin.com/in/a", "https://example.org/in/zara", "file:///etc/passwd",
+                    "https://linkedin.com.evil.example/in/a", "https://x.com/a b", "", None, "javascript:alert(1)"):
+            self.assertFalse(M.safe_link(bad), bad)
+
+    def test_network_toml_is_read_at_call_time(self):
+        old = os.environ.get("KIRTI_NETWORK_TOML")
+        try:
+            os.environ["KIRTI_NETWORK_TOML"] = "/nowhere/made-up.toml"
+            self.assertEqual(str(M.network_toml()), "/nowhere/made-up.toml")
+            self.assertEqual(M.read_net(), {})
+        finally:
+            os.environ.pop("KIRTI_NETWORK_TOML", None) if old is None else os.environ.__setitem__("KIRTI_NETWORK_TOML", old)
+
+
+if __name__ == "__main__":
+    unittest.main()

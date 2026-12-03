@@ -4,6 +4,35 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security) found 95 problems; all fixed, with tests (47 → 128).
+
+**Safety**
+- A post is never left "posting": if sutradhar dies, the run is killed (Ctrl-C, systemd) or anything fails, the post becomes failed (before the Post click) or the new **unsure** state after it ("Kīrti may have posted #N: check your profile"). Unsure posts are never retried by accident (`publish/move --again`; `mark-posted` takes them; the window offers "It went out" and "Post again"). Rows left by dead runs are recovered on the next run.
+- Two runs can't both post one post, and one idea can't be written twice (atomic claims; ideas show "Writing…").
+- The sutradhar session has one reader: a timed-out answer can't be taken by the next call; a dead sutradhar is reported at once. Stop and failures are read from sutradhar's own report, never from page text.
+- `kirti track` never holds the store locked while the browser runs; reach is saved per site; post matching is closest-first and ignores very short openings.
+- A post is armed before it's stored as scheduled; systemctl, git and gh calls time out.
+
+**Security**
+- Outreach's Claude gets only the network skill's folder (read), its data folder (read/write), `net.py` and 13 named sutradhar tools (no eval_js, cookies, clipboard…), no other MCP servers, settings, hooks or skills.
+- The writer has no shell and reads only the repo it writes about; Kīrti puts the commits in the prompt.
+- The privacy check works with `~/.config/git/private-patterns` (regexes), checks the card's text too, catches secrets (tokens, keys, e-mails, home paths) in every public text, matches `@handles`, and holds every draft when there's no private list. Held ideas are visible (Ideas › Held, `kirti ideas --state held`) without showing the private word.
+- The store is private (0700/0600); the window opens only LinkedIn and X links; the card's logo is an image, not inline SVG; public-repo checks keep dotted names and expire after a week.
+
+**Behaviour**
+- Settings are checked against one table (`kirti set --help` lists them); bad times (past, 25:00) are refused before anything is stored; "no free slot" is a clear error.
+- `kirti auto` puts an idea it can't write off for a week and tries the next; `later` means a week; ideas with no tool count; "this week" is the coming week.
+- Harvest compares tag dates in local time (tags made on GitHub were missed); each idea's card has its own image.
+- Network import skips bad ledger rows and dedupes by action; the Veto notice's Skip skips its own story only.
+- Every CLI error is "kirti: …" on stderr with exit 1; `kirti --help` is grouped with examples; `approve` takes failed posts; `import --folder` replaces the one-off `--history`.
+
+**Window**
+- No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
+- Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.
+- Reach chart has a scale, a legend and "Read reach now"; empty states say what to do; rates show "—" with nothing to count; Accounts comes from `kirti doctor`; About shows the real store path.
+- The window's logic lives in `kirti/model.py`, with tests; the walk checks widths on an empty store.
+- README up to date with new screenshots; `AGENTS.md` points to `CLAUDE.md`; the verse's full meaning.
+
 ## 0.4.0 (2026-12-03)
 
 - **Home shows every number at a glance, and every number is a door**: reach, engagement, what needs you, the week's LinkedIn requests against the cap, the accept rate and who to say hello to; reach per day beside the month; the network from request to hello; who says yes by kind; the best posts. A number, a bar, a chart day or a calendar day opens its screen with that filter on (an orange pill shows it, ✕ clears it); `h j k l` walk the tiles and `Enter` opens one.

@@ -8,7 +8,7 @@
 <p align="center">
   <b>मृत्युः सर्वहरश्चाहमुद्भवश्च भविष्यताम् ।<br>
   कीर्तिः श्रीर्वाक्च नारीणां स्मृतिर्मेधा धृतिः क्षमा ॥</b><br>
-  <i>Among the feminine qualities, I am renown (kīrti), fortune and speech, memory, intelligence, steadfastness and forbearance.</i><br>
+  <i>I am all-devouring death, and the source of all that is yet to be; among the feminine qualities, I am renown (kīrti), fortune and speech, memory, intelligence, steadfastness and forbearance.</i><br>
   <sub>Bhagavad Gītā 10.34</sub>
 </p>
 <!-- /identity -->
@@ -18,16 +18,17 @@ build into LinkedIn and X posts, puts each one out at the hour it reaches the
 most people, through your own browser (signed in as you, with
 [sutradhar](https://github.com/Theyashsawarkar/sutradhar)), and keeps the
 people you reach in one place. A [Vyom](https://github.com/Theyashsawarkar/vyom)
-window shows the week, what went out and who answered.
+window shows every number at a glance (reach, what needs you, who answered)
+and opens each one.
 
 <p align="center">
-  <img alt="Kīrti's Week tab: two weeks of Tuesday-to-Thursday slots, one lane for LinkedIn and one for X, posted ones green, the next one yellow, a held one red, a draft waiting below; beside it the picked post as LinkedIn and X show it, with its image, then its checks and Post now, Move and Skip" src="assets/screenshots/week.png" width="100%">
+  <img alt="Kīrti's Home: six numbers in a row (reach over 30 days, engagement, posts that need you, requests this week, the accept rate, people to say hello to), reach per day for LinkedIn and X with a scale, the month with a mark per post, the network from request to hello, who says yes by kind, and the best posts" src="assets/screenshots/home.png" width="100%">
 </p>
 
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
-**Status: 0.3.** Scheduling, publishing to LinkedIn, the writer, the reach
-tracker and the redesigned window work. X publishing is off until its
+**Status: 0.4.** Scheduling, publishing to LinkedIn, the writer, the reach
+tracker, the network board and the window work. X publishing is off until its
 recipe is fixed (post on X by hand); the phone (ekatva) and the bar capsule
 come next: see the [roadmap](#roadmap).
 
@@ -97,10 +98,6 @@ panel. A post is a **story** with two versions, LinkedIn's long one and X's
 short one; each version keeps its own time, state and reach, and you act on
 one or both.
 
-<p align="center">
-  <img alt="Home: six numbers in a row (reach over 30 days, engagement, posts that need you, LinkedIn requests this week against the cap, the accept rate, people to say hello to), reach per day for LinkedIn and X beside the month with a dot per post, then the network from request to hello, who says yes by kind, and the best posts" src="assets/screenshots/home.png" width="100%">
-</p>
-
 - **Home**: every number at a glance, posts and network side by side. Six
   numbers (reach over 30 days, engagement, posts that need you, LinkedIn
   requests this week, the accept rate, people to say hello to), reach per
@@ -114,19 +111,24 @@ one or both.
   two badges with each version's state icon and its time or reach, and the
   title. Enter opens the story on its LinkedIn version, as LinkedIn shows it
   ("…see more" marked); `Tab` switches to X; `b` switches between acting on
-  this version or both: Approve, Post now, Next slot, Skip, Edit. While X's
-  posting recipe is off, an X version offers **Post on X by hand** (the text
-  is copied and X opens) and **Mark posted**.
+  this version or both: Approve, Post now, Next slot, Skip, Edit. A failed
+  version offers **Try again** (the next free slot); one that may have gone
+  out (the run stopped after its Post click) offers **It went out** and
+  **Post again** (asks first). While X's posting recipe is off, an X version
+  offers **Post on X by hand** (the text is copied and X opens) and **Mark
+  posted**.
 - **Network**: a pipeline board, left to right as a connection moves:
   Waiting, Accepted, Say hello (founders and recruiters who accepted: you
   write it; Kīrti never messages anyone), Said hello. Today's and this week's
   requests against your limits, **Run today's outreach** (the network skill
-  in your browser, within those limits; it asks first), LinkedIn or X, a
-  kind filter, search and sort. A sheet per person with why Kīrti picked
+  in your browser, within those limits; it asks first), LinkedIn or X (`v`),
+  a kind filter (`f` or `t`), search and sort. A sheet per person with why Kīrti picked
   them, the note you sent and the timeline.
 - **Ideas**: one small card per idea (its tool's logo, a kind icon, a star on
-  top picks, a short title). The sheet shows what happened, its sources and
-  what it becomes; Write drafts both versions.
+  top picks, a short title), filtered by Waiting, Written, Held and Dropped
+  and by kind. The sheet shows what happened, its sources and what it
+  becomes; Write drafts both versions. **Held** ideas name something on your
+  private list: they show with those words hidden, and Restore or Drop.
 - **Settings**: Automation (Off, Ask, Veto, Full, the daily run), Schedule,
   Writer (which tools, the gap between posts about one tool), Network (the
   limits the network skill keeps, and who to reach), Privacy (your private
@@ -134,10 +136,13 @@ one or both.
   `j` / `k` pick a field, `h` / `l` change it, `Enter` toggles, `[` / `]`
   change section, `Ctrl+S` saves, `Esc` discards.
 
-Every list has search (any words, any order) and sort (`s`).
+Every list has search (any words, any order; `Ctrl+U` clears it) and sort
+(`s`). What the window says shows above the footer and passes after a few
+seconds; a failure stays longer, in red.
 
 State icons: a check-circle is posted, a calendar scheduled, a clock goes
-out within a day, a pencil a draft, a pause held, a slashed circle skipped.
+out within a day, a pencil a draft, a pause held, a question mark "may have
+gone out: check", a slashed circle skipped.
 Hover any icon for its word.
 
 <p align="center">
@@ -164,19 +169,28 @@ the palette).
 |---|---|
 | `h` `j` `k` `l` | Move between Home's tiles, covers, cards, the board's columns and people (Settings: sections; editing: `j` `k` field, `h` `l` change) |
 | `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, two rows down / up |
-| `Enter` | Open the tile, post, person or idea (Settings: start editing, then toggle) |
-| `Tab` / `v` | In a post: switch between its LinkedIn and X versions |
+| `Enter` | Open the tile, post, person or idea (Settings: start editing, then toggle; on a number it moves on) |
+| `Tab` / `Shift+Tab` | In a post: switch between its LinkedIn and X versions |
+| `v` | Switch LinkedIn / X: a post's other version, or Network's board |
 | `b` | In a post: act on this version or both |
-| `Esc` | Close the sheet (Settings: discard changes) |
-| `o`, `Space o o` | Open the post's link or the person's profile |
-| `/`, `f`, `s` | Search this page; the next filter (Network: kind); the next sort |
+| `Esc` | Close the sheet (Settings while editing: discard changes) |
+| `o`, `Space o o` | Open the post's link or the person's profile (only LinkedIn and X links open); a written idea: its story |
+| `/` | Search this page anew (`Ctrl+U` clears the search while typing; `Esc` keeps it) |
+| `f` | The next filter (Posts, Ideas; Network: the next kind) |
+| `t` | The next kind (Network, Ideas) |
+| `s` | The next sort |
 | `[` / `]` | Home: the month before / after; Settings: the section before / after |
+| `R` | Read reach now from your own pages (asks first) |
 | `Space r` | Run today's outreach (asks first) |
-| `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve, post now, next slot, skip, edit (this version or both) |
+| `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve (a failed one: try again), post now, next slot, skip, edit (this version or both) |
+| `Space p r` | Restore: a skipped post as a draft, a dropped or held idea |
 | `Space p w`, `p d`, `p l` | Ideas: write both versions, drop, later |
-| `Space a i` | Add an idea |
+| `Space m p` | Mark the post as posted (you posted it by hand, or it went out) |
+| `Space m h` | Mark that you said hello to the picked person |
+| `Space a i` | Add an idea (in the box: `Enter` adds, `Shift+Enter` a new line, `Esc` cancels) |
 | `Space y t` / `Space y l` | Copy the post's text / link |
 | `Space g h`, `g p`, `g n`, `g i`, `Space ,` | Go to Home, Posts, Network, Ideas, Settings |
+| `Space e e` | Edit the settings (again: save) |
 | `Ctrl+S` | Settings: save |
 | `H` / `L` | Previous / next page (Vyom's) |
 | `q` | Close |
@@ -188,22 +202,29 @@ kirti status                      # what's next, counts
 kirti list [words] [--state posted] [--site x] [--sort newest|oldest|soonest|name|name-desc|reach]
 kirti add --topic "Vyom 0.13" --text post.txt [--x-text x.txt] --image card.png [--at next|now|draft|"tue 9:00"]
 kirti slots                       # the next free slots per site
-kirti approve ID… | kirti skip ID… | kirti move ID --at next
+kirti approve ID… | kirti skip ID… | kirti move ID --at next   # approve also retries a failed one
 kirti publish ID --dry-run        # every step but the last click; the draft is discarded
+kirti publish ID --again          # post one marked unsure again (look on the site first)
+kirti move ID --again [--at WHEN] # move one marked unsure, once you checked it isn't out
 kirti track                       # read each posted version's reach from your own pages (read-only)
 kirti harvest [repo…]             # new tags, changelog notes and lessons, as ideas
 kirti write ID [--at draft]       # draft an idea's posts (both versions), then follow the auto level
 kirti idea "Lesson: …"            # something to post about later
-kirti drop ID… | kirti later ID… | kirti restore ID…
+kirti ideas [words] [--state waiting|held|writing|written|dropped|all] [--sort score|newest|oldest|name|name-desc]
+kirti drop ID… | kirti later ID… | kirti restore ID…   # restore checks a held idea again
 kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
 kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
 kirti outreach                    # today's outreach: the network skill in your browser, within your limits
 kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
                                   # x_per_day, notes_per_month, min_score, categories
 kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
-kirti import [--history]          # the network skill's ledger (contacted.csv)
-kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, x_handle,
-                                  # repos, harvest_days, write_min_score, tool_gap_days, tools_off
+kirti import [--network CSV]      # the network skill's ledger (contacted.csv)
+kirti import --folder DIR [--topic T] [--tool T] [--kind K] [--linkedin STATE@WHEN[@sched]] [--x STATE@WHEN[@sched]]
+                                  # a post made by hand before Kīrti (linkedin.txt / x.txt and its image)
+kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, late_grace_hours,
+                                  # harvest_days, write_min_score, tool_gap_days, tools_off, x_handle, github_owner,
+                                  # repos (`kirti set --help` lists each one's range)
+kirti doctor                      # check what Kīrti needs (the window's Settings → Accounts reads it)
 ```
 
 ## How sure is "on its own"?
@@ -211,9 +232,9 @@ kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, s
 | Level | What happens |
 |---|---|
 | `off` | Nothing is posted. |
-| `ask` | Every draft waits for your Approve. |
+| `ask` | Every draft waits for your OK (Approve). |
 | `veto` (default) | Scheduled on its own; a notice 12 h ahead lets you skip it. |
-| `full` | Posted with no notice; a daily digest says what went out. |
+| `full` | Posted with no notice. |
 
 Whatever the level, a post the privacy check flags is held for you.
 

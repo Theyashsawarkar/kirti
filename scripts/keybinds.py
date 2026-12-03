@@ -9,7 +9,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 VIM = ROOT / "kirti" / "vim.py"
-NAMES = {"<CR>": "Enter", "<C-d>": "Ctrl+d", "<C-u>": "Ctrl+u", "<Down>": "Down", "<Up>": "Up"}
+NAMES = {"<CR>": "Enter", "<C-d>": "Ctrl+d", "<C-u>": "Ctrl+u", "<C-s>": "Ctrl+s", "<Down>": "Down", "<Up>": "Up",
+         "<Tab>": "Tab", "<S-Tab>": "Shift+Tab", "<Esc>": "Esc", "<S-CR>": "Shift+Enter"}
 
 
 def spell(seq):
@@ -38,7 +39,7 @@ def block():
     out = ["# KEYBINDS (generated from kirti/vim.py by scripts/keybinds.py; don't edit by hand)"]
     out += [f"# keybind-group: Vyom/kirti | {spell(k)} | {v[0].upper()}{v[1:]}" for k, v in ns["GROUPS"].items()]
     for scope, mode, _title, binds in ns["SECTIONS"]:
-        out += [f"# keybind: Vyom/{scope.replace('kirti ', 'kirti ')}:{mode} | {spell(b.seq)} | {b.desc}"
+        out += [f"# keybind: Vyom/{scope}:{mode} | {spell(b.seq)} | {b.desc}"
                 for b in binds if not b.hidden]
     out.append("# END KEYBINDS")
     return "\n".join(out)

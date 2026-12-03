@@ -9,7 +9,9 @@ headless screen, never the live desktop:
 
     scripts/ui_walk.sh            # makes the store, starts a headless sway, runs this
 """
+import os
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -26,6 +28,9 @@ from kirti import db, panel
 
 LOG = []
 ERRORS = []
+# What the window rightly says in red in this made-up world: kirti refuses to write about a
+# repo it can't see is public (gh is faked as failing), and the add box is empty.
+EXPECTED = ("isn't a public repo", "Type the idea first")
 
 
 def note(*a):
@@ -183,7 +188,7 @@ def main():
                 note(f"  ! {label}: widget gone on rebuild")
                 continue
             k2, l2, w2 = cur[n]
-            before, fp.status = snapshot_store(), ""
+            before, fp.status, p._note = snapshot_store(), "", None
             try:
                 press(k2, w2)
             except Exception:  # noqa: BLE001
@@ -193,7 +198,10 @@ def main():
             ch = diff(before, snapshot_store())
             after = (f"sheet={p.sheet} tab={p.tab} site={p.site} scope={p.scope} home={p.pext or p.next_ or ''} col={p.ncol} sort={p.sorts.get(p.tab, '')} filt={p.filt.get(p.tab, '')}"
                      f" kind={p.kindf.get(p.tab, '')} editing={p.editing} draft={p.draft or ''}")
-            note(f"  · {kind} {str(l2)!r} → status={fp.status!r} {after} {'; '.join(ch)}")
+            said = f"{p._note[1]}:{p._note[0]}" if p._note else fp.status
+            if p._note and p._note[1] == "bad" and not any(x in p._note[0] for x in EXPECTED):
+                ERRORS.append(f"{name} / {l2}: said {p._note[0]!r}")
+            note(f"  · {kind} {str(l2)!r} → status={said!r} {after} {'; '.join(ch)}")
 
     run_page("Home", "Home")
     run_page("Posts", "Posts")
@@ -213,6 +221,45 @@ def main():
         run_page(f"Settings {sec} (read-only)", "Settings", lambda n=n: p.cur.__setitem__("Settings", n))
         run_page(f"Settings {sec} (editing)", "Settings",
                  lambda n=n: (p.cur.__setitem__("Settings", n), setattr(p, "editing", True)))
+
+    # A failed version and one that may have gone out (unsure): Try again, It went out, Post again.
+    con = db.connect()
+    rows = con.execute("SELECT id FROM posts WHERE site='linkedin' ORDER BY id DESC LIMIT 2").fetchall()
+    for (pid,), st in zip(rows, ("failed", "unsure")):
+        con.execute("UPDATE posts SET state=?, error=? WHERE id=?", (st, "made-up: the browser stopped", pid))
+    con.commit()
+    con.close()
+    p.data = p._load()
+    for st in p.data["stories"]:
+        if st.state() in ("failed", "unsure"):
+            run_page(f"Story sheet {st.state()} {st.topic[:30]}", "Posts",
+                     lambda st=st: (setattr(p, "sheet", ("story", st.id)), setattr(p, "site", "linkedin")))
+    con = db.connect()
+    pid = con.execute("SELECT id FROM posts WHERE site='linkedin' AND state!='unsure' ORDER BY id LIMIT 1").fetchone()[0]
+    con.execute("UPDATE posts SET state='unsure' WHERE id=?", (pid,))
+    con.commit()
+    con.close()
+    st = next(x for x in p._load()["stories"] if pid in [v["id"] for v in x.v.values()])
+    fresh("Posts", lambda: (setattr(p, "sheet", ("story", st.id)), setattr(p, "site", "linkedin")))
+    before = snapshot_store()
+    p.v_post(1, "now")    # Space p n on an unsure one: Post again (asks first)
+    note("  Post again (unsure):", p._note, "; ".join(diff(before, snapshot_store())))
+    note("\n## Keys with no button here")
+    fresh("Home")
+    p._note = None
+    p.v_track(1, "")
+    note("  R (read reach):", p._note)
+    fresh("Network")
+    p.v_version(1, "")
+    note("  v on Network → site", p.nsite)
+    fresh("Ideas")
+    p.v_kind(1, "")
+    note("  t on Ideas → kind", p.kindf["Ideas"])
+    p.v_filter(1, "")
+    p.v_filter(1, "")
+    note("  f f on Ideas → filter", p.filt["Ideas"], [i["title"] for i in p._idea_list()])
+    p._open_link("https://example.org/not-linkedin")
+    note("  a non-LinkedIn link:", p._note)
 
     # Settings: a real edit, saved, read back.
     note("\n## Settings round trip")
@@ -272,6 +319,47 @@ def main():
     note("  daily run draft:", p.draft, "timer on before save:", p._load()["auto_on"])
     p.key("Escape", 0, set())
     note("  after Esc:", fp.status, "editing", p.editing, "timer on:", p._load()["auto_on"])
+
+    # Every page's natural width must fit the panel, or the panel grows past the screen:
+    # the demo store, then an empty one (the first run), where long empty-state texts live.
+    limit = int(900 * 1.25)
+
+    def widths(label):
+        note(f"\n## Widths ({label}, panel {limit})")
+        for tab in ("Home", "Posts", "Network", "Ideas", "Settings"):
+            setups = [("", None)]
+            if tab == "Settings":
+                setups = [(f" {sec}", lambda n=n: p.cur.__setitem__("Settings", n)) for n, (sec, _ic) in enumerate(p.SECTIONS)]
+                setups += [(f" {sec} editing", lambda n=n: (p.cur.__setitem__("Settings", n), setattr(p, "editing", True)))
+                           for n, (sec, _ic) in enumerate(p.SECTIONS)]
+            if tab == "Ideas":
+                setups += [(f" {f}", lambda f=f: p.filt.__setitem__("Ideas", f)) for f, _n in p.IDEA_FILTERS]
+                setups.append((" add", lambda: setattr(p, "sheet", ("add", None))))
+            if tab == "Posts":
+                setups += [(f" {f}", lambda f=f: p.filt.__setitem__("Posts", f)) for f, _n in p.POST_FILTERS]
+                setups += [(f" sheet {st.id}", lambda st=st: setattr(p, "sheet", ("story", st.id))) for st in p.data["stories"]]
+            if tab == "Network":
+                setups.append((" on X", lambda: setattr(p, "nsite", "x")))
+                setups += [(f" sheet {x['key']}", lambda x=x: setattr(p, "sheet", ("person", x["key"]))) for x in p.data["people"][:3]]
+            for what, setup in setups:
+                root = fresh(tab, setup)
+                nat = root.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+                sheet = root.get_last_child()   # an overlay doesn't measure its sheet: measure it too
+                while sheet is not None and "k-sheet" not in sheet.get_css_classes():
+                    sheet = sheet.get_prev_sibling()
+                if sheet is not None:
+                    nat = max(nat, sheet.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+                note(f"  {tab}{what}: {nat}")
+                if nat > limit:
+                    ERRORS.append(f"{label}: {tab}{what} is {nat} px wide, more than the panel's {limit}")
+
+    widths("demo store")
+    empty = tempfile.mkdtemp()
+    os.environ["KIRTI_DATA"] = empty
+    p.data = p._load()
+    note("  empty store:", len(p.data["posts"]), "posts,", len(p.data["people"]), "people,", len(p.data["ideas"]), "ideas")
+    widths("empty store")
+    os.environ.pop("KIRTI_DATA")
 
     print("\n".join(LOG))
     print(f"\nopened: {len(opened)}")

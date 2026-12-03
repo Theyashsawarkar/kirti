@@ -1,0 +1,529 @@
+"""What Kīrti's window shows, without GTK: a story and its state, the lists
+(filter, search, sort), Home's numbers, the reach series, the Settings
+fields, a version's checks, which links may open. kirti/panel.py draws these;
+tests/test_model.py checks them."""
+import json
+import os
+import re
+import tomllib
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from . import paths, writer
+
+SITES = ("linkedin", "x")
+SN = {"linkedin": "LinkedIn", "x": "X"}
+KIND_NAME = {"release": "Release", "feature": "New features", "lesson": "Lesson", "work": "Work lesson",
+             "fix": "Fix", "manual": "Post"}
+IDEA_KINDS = ("release", "feature", "lesson", "work")
+IDEA_KIND_LABEL = {"release": "Releases", "feature": "Features", "lesson": "Lessons", "work": "Work"}
+CATS = ("founder", "recruiter", "engineer", "community")
+CAT_NAME = {"founder": "Founders", "recruiter": "Recruiters", "engineer": "Engineers", "community": "Builders"}
+NET_DEFAULTS = {"linkedin_per_day": 20, "linkedin_per_week": 80, "linkedin_per_run": 15, "x_per_day": 25,
+                "notes_per_month": 5, "min_score": 55}
+# The same names as `kirti list --sort` (name, name-desc), plus what fits each page.
+SORTS = {"Posts": (("smart", "Needs you first"), ("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"),
+                   ("name-desc", "Z–A"), ("reach", "Most reach")),
+         "Network": (("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"), ("name-desc", "Z–A"), ("fit", "Best fit")),
+         "Ideas": (("score", "Best first"), ("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"), ("name-desc", "Z–A"))}
+POST_FILTERS = (("all", "All"), ("need", "Needs you"), ("up", "Coming up"), ("posted", "Posted"), ("skipped", "Skipped"))
+IDEA_FILTERS = (("waiting", "Waiting"), ("written", "Written"), ("held", "Held"), ("dropped", "Dropped"))
+COLS = (("sent", "Waiting"), ("accepted", "Accepted"), ("hello", "Say hello"), ("said", "Said hello"))
+NEEDS_YOU = ("failed", "unsure", "held", "draft")
+# Smart order: what needs you first (failed, unsure, held, draft), then what's coming, then what went out.
+RANK = {"failed": 0, "unsure": 0, "held": 1, "draft": 2, "soon": 3, "scheduled": 4, "posting": 4, "posted": 5, "skipped": 6}
+
+
+# ───────── small helpers
+def k(n):
+    n = int(n or 0)
+    return f"{n / 1000:.1f}".rstrip("0").rstrip(".") + "k" if n >= 1000 else str(n)
+
+
+def dt(s):
+    return datetime.fromisoformat(s) if s else None
+
+
+def fmt_day(d):
+    return d.strftime("%a %-d %b") if d else ""
+
+
+def fmt_when(d):
+    return f"{fmt_day(d)} · {d:%H:%M}" if d else "no slot yet"
+
+
+def in_h(d, now=None):
+    if not d:
+        return ""
+    s = (d - (now or datetime.now())).total_seconds()
+    if s < 0:
+        return ""
+    h = s / 3600
+    return f"in {round(h)} h" if h < 24 else f"in {round(h / 24)} d"
+
+
+def ago(d, now=None):
+    if not d:
+        return ""
+    n = ((now or datetime.now()) - d).days
+    return "today" if n <= 0 else "yesterday" if n == 1 else f"{n} d ago" if n < 7 else f"{n // 7} w ago"
+
+
+def pct(part, whole):
+    """A rate, or '—' when there is nothing to divide by (never a made-up 0%)."""
+    return f"{round(part / whole * 100)}%" if whole else "—"
+
+
+def tilde(p):
+    p, home = str(p), str(Path.home())
+    return "~" + p[len(home):] if p == home or p.startswith(home + "/") else p
+
+
+def vstate(p, now=None):
+    """A version's state as the window shows it: scheduled within a day is 'soon'."""
+    if not p:
+        return None
+    if p["state"] == "scheduled" and p["slot"] and dt(p["slot"]) - (now or datetime.now()) < timedelta(hours=24):
+        return "soon"
+    return p["state"]
+
+
+def metrics(p):
+    try:
+        return json.loads(p["metrics"] or "{}") if p else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def words_match(text, query):
+    """Every word of the query, in any order, case-insensitive."""
+    t = (text or "").lower()
+    return all(w in t for w in (query or "").lower().split())
+
+
+_SAFE = re.compile(r"^https://((www\.)?linkedin\.com|(www\.)?x\.com|(www\.)?twitter\.com)/[^\s]*$")
+
+
+def safe_link(url):
+    """Only a LinkedIn or X page opens from the window: a ledger row or a post's
+    link is data someone else wrote, and xdg-open would run whatever it names."""
+    return bool(url) and bool(_SAFE.match(str(url).strip()))
+
+
+def network_toml():
+    """The network skill's config, looked up each time (tests and the CLI set KIRTI_NETWORK_TOML)."""
+    return Path(os.environ.get("KIRTI_NETWORK_TOML") or Path.home() / ".config" / "vishvakarma" / "network.toml")
+
+
+def read_net():
+    f = network_toml()
+    try:
+        return tomllib.loads(f.read_text()) if f.exists() else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def private_count():
+    """How many private words Kīrti holds posts for (never the words themselves)."""
+    try:
+        from . import privacy
+        return int(privacy.count())
+    except (ImportError, AttributeError):
+        pass
+    files = (paths.config_dir() / "private.txt", Path.home() / ".config/git/private-patterns")
+    n = 0
+    for f in files:
+        try:
+            n += sum(1 for line in f.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
+        except OSError:
+            continue
+    return n
+
+
+def mask(text):
+    """Text with the private words it names hidden ("•••"): a held idea can be shown
+    without ever putting the word on screen. If they can't be looked up, nothing is shown."""
+    if not text:
+        return text
+    try:
+        from . import privacy
+        for rx in privacy.patterns():
+            text = rx.sub("•••", text)
+    except Exception:   # noqa: BLE001 (no privacy module, or an unreadable list: show nothing rather than the word)
+        return ""
+    return text
+
+
+# ───────── stories (a post's LinkedIn and X versions, as one thing)
+class Story:
+    def __init__(self, sid, versions):
+        self.id = sid
+        self.v = {p["site"]: p for p in versions}
+        first = versions[0]
+        self.topic, self.tool, self.kind = first["topic"], first["tool"] or "work", first["kind"]
+        self.image = next((p["image"] for p in versions if p["image"] and Path(p["image"]).exists()), "")
+        try:
+            self.source = json.loads(first["source"] or "{}")
+        except json.JSONDecodeError:
+            self.source = {}
+
+    def state(self):
+        s = [vstate(p) for p in self.v.values()]
+        for w in ("failed", "unsure", "held", "draft", "soon", "scheduled", "posting"):
+            if w in s:
+                return w
+        return "skipped" if all(x == "skipped" for x in s) else "posted"
+
+    def needs_you(self):
+        return self.state() in NEEDS_YOU
+
+    def reach(self):
+        return sum(metrics(p).get("views", 0) for p in self.v.values())
+
+    def when(self):
+        ts = [dt(p["slot"] or p["posted_at"]) for p in self.v.values() if p["slot"] or p["posted_at"]]
+        return min(ts) if ts else None
+
+    def next_at(self):
+        ts = [dt(p["slot"]) for p in self.v.values() if p["state"] == "scheduled" and p["slot"]]
+        return min(ts) if ts else None
+
+    def subtitle(self):
+        """'vyom · v0.13.1', never 'work · work': empty and repeated parts left out."""
+        parts = [self.tool, self.source.get("tag") or KIND_NAME.get(self.kind, self.kind)]
+        out = []
+        for x in parts:
+            if x and x.lower() not in (o.lower() for o in out) and not (x == "Work lesson" and self.tool == "work"):
+                out.append(x)
+        return " · ".join(out)
+
+
+def stories(posts):
+    by = {}
+    for p in posts:
+        by.setdefault(p["story"] or p["id"], []).append(p)
+    return [Story(sid, ps) for sid, ps in by.items()]
+
+
+def post_ok(s, f):
+    st = s.state()
+    return {"all": st != "skipped", "need": s.needs_you(), "up": st in ("soon", "scheduled", "posting"),
+            "posted": st == "posted", "skipped": st == "skipped"}[f]
+
+
+def story_on(s, day):
+    return any((p["slot"] or p["posted_at"] or "")[:10] == day.isoformat() for p in s.v.values())
+
+
+def post_list(stories_, filt="all", query="", sort="smart", site=None, day=None):
+    lst = [s for s in stories_ if post_ok(s, filt)
+           and (not site or site in s.v and (filt != "posted" or s.v[site]["state"] == "posted"))
+           and (not day or story_on(s, day))
+           and words_match(" ".join([s.topic, s.tool] + [p["text"] for p in s.v.values()]), query)]
+
+    def when(s):
+        w = s.when()
+        return w.timestamp() if w else 0
+
+    def smart(s):
+        r = RANK[s.state()]
+        return (r, -when(s) if r >= 5 else when(s), -s.id)
+    reach = (lambda s: metrics(s.v[site]).get("views", 0)) if site else (lambda s: s.reach())
+    by = {"smart": smart, "newest": lambda s: (-when(s), -s.id), "oldest": lambda s: (when(s), s.id),
+          "name": lambda s: (s.topic.lower(), s.id), "name-desc": lambda s: (s.topic.lower(), s.id),
+          "reach": lambda s: (-(reach(s) or 0), -s.id)}
+    return sorted(lst, key=by.get(sort, smart), reverse=sort == "name-desc")
+
+
+def checks(p):
+    """A version's checks before it goes out: [(ok, text)], ok None = worth a look.
+    The same limits and counting the writer uses (X weighs links and emoji)."""
+    text = p["text"] or ""
+    if p["site"] == "linkedin":
+        n, lim, what = len(text), writer.LI_LIMIT, "characters"
+    else:
+        n, lim, what = writer.x_weight(text), writer.X_LIMIT, "of X's weighted characters"
+    rows = [(n <= lim, f"{n:,} of {lim:,} {what}"),
+            (True, "Image attached") if p["image"] else (None, "No image: a picture draws more eyes")]
+    if p["site"] == "linkedin":
+        rows.append((len(text) <= writer.LI_FOLD or "\n" in text[:writer.LI_FOLD], "The opening fits before “see more”"))
+    if p["reply"] or (p["site"] == "x" and "http" in text):
+        rows.append((True, "The link goes in a reply"))
+    if any(w in f" {text.lower()} " for w in (" i ", " my ", " i've ", " i'm ")):
+        rows.append((None, "Speaks as you: confirm it's true"))
+    return rows
+
+
+# ───────── Home
+def stats(posts, people, stories_, net, sent_week=0, now=None):
+    now = now or datetime.now()
+    d30, d60 = now - timedelta(days=30), now - timedelta(days=60)
+    out = [p for p in posts if p["state"] == "posted" and p["posted_at"]]
+    recent = [p for p in out if dt(p["posted_at"]) >= d30]
+    before = [p for p in out if d60 <= dt(p["posted_at"]) < d30]
+    reach = sum(metrics(p).get("views", 0) for p in recent)
+    prev = sum(metrics(p).get("views", 0) for p in before)
+    inter = sum(metrics(p).get("likes", 0) + metrics(p).get("comments", 0) + metrics(p).get("reposts", 0) for p in recent)
+    cap = {}
+    for key, d in NET_DEFAULTS.items():
+        try:
+            cap[key] = int(net.get(key, d))
+        except (TypeError, ValueError):
+            cap[key] = d
+    reqs = [p for p in people if p["platform"] == "linkedin" and p["action"] == "connect"
+            and p["status"] in ("sent", "accepted", "hello")]
+    acc = [p for p in reqs if p["status"] in ("accepted", "hello")]
+    m0 = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    notes = sum(1 for p in people if p["note"] and (p["first_ts"] or "") >= m0)
+    kinds = {c: (sum(1 for p in reqs if p["category"] == c), sum(1 for p in acc if p["category"] == c)) for c in CATS}
+    since = min((p["first_ts"] for p in reqs if p["first_ts"]), default="")
+    if not out:
+        change = ""
+    elif prev:
+        d = round((reach - prev) / prev * 100)
+        change = f"{'▲' if d >= 0 else '▼'} {abs(d)}% on the 30 days before"
+    else:
+        change = "the first 30 days tracked"
+    return {"out": out, "reach": reach, "prev": prev, "change": change, "inter": inter, "cap": cap, "reqs": reqs,
+            "acc": acc, "rate": pct(len(acc), len(reqs)),
+            "said": [p for p in reqs if p["status"] == "hello"], "hello": [p for p in people if hello_worthy(p)],
+            "waiting": [p for p in reqs if p["status"] == "sent"],
+            "xf": [p for p in people if p["platform"] == "x" and p["status"] == "followed"],
+            "notes_left": max(0, cap["notes_per_month"] - notes), "kinds": kinds, "since": since,
+            "need": [s for s in stories_ if s.needs_you()],
+            "up": [s for s in stories_ if s.state() in ("soon", "scheduled")], "sent_week": sent_week}
+
+
+def reach_series(out, today=None):
+    """Reach per day over the last 30 days, per site: each version's readings spread
+    over the days they came in. marks: (day index, site) where a version went out."""
+    today = today or date.today()
+    days = [today - timedelta(days=29 - i) for i in range(30)]
+    idx = {d: i for i, d in enumerate(days)}
+    series = {s: [0.0] * 30 for s in SITES}
+    marks = []
+    for p in out:
+        m, posted = metrics(p), dt(p["posted_at"])
+        views = m.get("views", 0)
+        if not views or not posted:
+            continue
+        pts = [(0.0, 0)] + [(float(h), v) for h, v in m.get("curve", [])]
+        if len(pts) == 1:
+            pts.append((0.0, views))
+        if len(pts) == 2:       # one reading: the usual shape (most reach comes on day 0 and 1)
+            h, v = pts[1]
+            pts = [(0, 0), (min(h, 24), v * (0.6 if h > 24 else 1)), (min(h, 48), v * (0.85 if h > 48 else 1)), (h, v)]
+        prev_v = 0
+        for h, v in sorted(pts)[1:]:
+            d = (posted + timedelta(hours=h)).date()
+            if d in idx and p["site"] in series:
+                series[p["site"]][idx[d]] += max(0, v - prev_v)
+            prev_v = max(prev_v, v)
+        if posted.date() in idx:
+            marks.append((idx[posted.date()], p["site"]))
+    return days, series, marks
+
+
+def scale_top(values):
+    """A round top for the chart's y labels (1, 2, 5 × 10ⁿ), never below 1."""
+    top = max([1, *values])
+    mag = 10 ** (len(str(int(top))) - 1)
+    for f in (1, 2, 5, 10):
+        if top <= f * mag:
+            return f * mag
+    return 10 * mag
+
+
+def home_move(doors, hcur, arg, n=1):
+    """Home's keyboard: doors are (row, col) tiles; returns the new (row, col)."""
+    rows = {}
+    for r, c in doors:
+        rows[r] = max(rows.get(r, 0), c + 1)
+    if not rows:
+        return hcur
+    r, c = hcur
+    if r not in rows:
+        r, c = min(rows), 0
+    if arg in ("+r", "-r"):
+        c = max(0, min(rows[r] - 1, c + (n if arg == "+r" else -n)))
+    elif arg in ("first", "last"):
+        r, c = (min(rows), 0) if arg == "first" else (max(rows), 0)
+    else:
+        step = n * (2 if arg in ("+5", "-5") else 1)
+        nr = max(min(rows), min(max(rows), r + (step if arg.startswith("+") else -step)))
+        while nr not in rows and min(rows) < nr < max(rows):   # skip a row with no doors
+            nr += 1 if arg.startswith("+") else -1
+        if nr != r:   # land in the same part of the next row
+            c = round(c / max(1, rows[r] - 1) * (rows[nr] - 1)) if rows[r] > 1 else 0
+            r = nr
+    return r, c
+
+
+# ───────── Network
+def hello_worthy(p):
+    return p["status"] == "accepted" and p["category"] in ("founder", "recruiter")
+
+
+def col_of(p):
+    st = p["status"]
+    if st == "sent":
+        return 0
+    if st == "accepted":
+        return 2 if hello_worthy(p) else 1
+    if st == "hello":
+        return 3
+    return None
+
+
+def pstate(p):
+    return p["status"] if p["status"] in ("sent", "accepted", "followed", "hello", "withdrawn") else "sent"
+
+
+def person_name(p):
+    return (p["name"] or p["key"].split(":")[-1]).lstrip("@")
+
+
+def net_people(people, site="linkedin", query="", kind="all", week=False, sort="newest", today=None):
+    """Everyone on the board's site after search, kind and Home's filters, sorted."""
+    today = today or date.today()
+    week0 = (today - timedelta(days=today.weekday())).isoformat()
+    lst = [p for p in people if p["platform"] == site and p["action"] != "skip"
+           and p["status"] not in ("skipped", "withdrawn", "already", "failed")
+           and (kind == "all" or p["category"] == kind) and (not week or (p["first_ts"] or "") >= week0)
+           and words_match(f"{p['name']} {p['headline']} {p['company']} {p['why']} {CAT_NAME.get(p['category'], '')}", query)]
+
+    def ts(p):
+        w = p["last_ts"] or p["first_ts"]
+        return dt(w).timestamp() if w else 0
+    name = lambda p: (person_name(p).lower(), p["key"])
+    by = {"newest": lambda p: (-ts(p), p["key"]), "oldest": lambda p: (ts(p), p["key"]),
+          "name": name, "name-desc": name, "fit": lambda p: (-(p["score"] or 0), p["key"])}
+    return sorted(lst, key=by.get(sort, by["newest"]), reverse=sort == "name-desc")
+
+
+def columns(people, site="linkedin"):
+    """The board: one list per column (LinkedIn), or one list (X follows)."""
+    if site == "x":
+        return [people]
+    cols = [[] for _ in COLS]
+    for p in people:
+        c = col_of(p)
+        if c is not None:
+            cols[c].append(p)
+    return cols
+
+
+# ───────── Ideas
+def short(title):
+    """An idea's title without the harvest's boilerplate ('vyom v0.13.1: …')."""
+    t = re.sub(r" \(and \d+ release\(s\) before it\)", "", title or "")
+    t = re.sub(r"^\w+ v[\d.]+(-[\w.]+)?: ", "", t)
+    t = re.sub(r"^Lesson( from \w+)?: ", "", t)
+    t = t or title or ""
+    return t[:1].upper() + t[1:]
+
+
+def idea_ok(i, filt="waiting", kind="all"):
+    """Waiting shows the ones being written too (they say "Writing…")."""
+    states = ("waiting", "writing") if filt == "waiting" else (filt,)
+    return i["state"] in states and (kind == "all" or i["kind"] == kind)
+
+
+def idea_list(ideas, filt="waiting", kind="all", query="", sort="score"):
+    lst = [i for i in ideas if idea_ok(i, filt, kind) and words_match(f"{i['title']} {i['detail']} {i['tool']}", query)]
+    name = lambda i: (short(i["title"]).lower(), i["id"])
+    by = {"score": lambda i: (-(i["score"] or 0), i["created"] or "", i["id"]),
+          "newest": lambda i: (i["created"] or "", i["id"]), "oldest": lambda i: (i["created"] or "", i["id"]),
+          "name": name, "name-desc": name}
+    return sorted(lst, key=by.get(sort, by["score"]), reverse=sort in ("newest", "name-desc"))
+
+
+# ───────── Settings: each section's editable fields, in order: (key, kind, args)
+LEVELS = ("off", "ask", "veto", "full")
+LI_SLOTS = ("08:00", "09:00", "10:00", "12:30")
+X_SLOTS = ("12:00", "18:00", "20:00", "21:30")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+# step, low, high: the fallback when kirti/settings.py has no range for a key
+STEPS = {"notice_hours": (1, 1, 48), "late_grace_hours": (1, 1, 12), "per_week": (1, 1, 7), "write_min_score": (5, 0, 100),
+         "tool_gap_days": (1, 0, 60), "harvest_days": (1, 1, 60), "net.linkedin_per_day": (1, 1, 40),
+         "net.linkedin_per_week": (5, 5, 100), "net.linkedin_per_run": (1, 1, 40), "net.x_per_day": (1, 1, 60),
+         "net.notes_per_month": (1, 0, 30), "net.min_score": (5, 0, 100)}
+
+
+def _table():
+    try:
+        from .settings import SETTINGS
+    except ImportError:
+        return {}
+    if isinstance(SETTINGS, dict):
+        return SETTINGS
+    out = {}
+    for row in SETTINGS or ():
+        key = row[0] if isinstance(row, (tuple, list)) else getattr(row, "key", None)
+        if key:
+            out[key] = row
+    return out
+
+
+def _range_of(row):
+    """(low, high) from a kirti/settings.py entry (a Setting with lo / hi), else None."""
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        lo, hi = row.get("lo"), row.get("hi")
+    else:
+        lo, hi = getattr(row, "lo", None), getattr(row, "hi", None)
+    return (lo, hi) if isinstance(lo, (int, float)) and isinstance(hi, (int, float)) else None
+
+
+def step_range(key):
+    """(step, low, high) for a number setting: kirti/settings.py's range when it has one."""
+    step, lo, hi = STEPS.get(key, (1, 0, 999))
+    t = _table()
+    r = _range_of(t.get(key) or t.get(key.removeprefix("net.")))
+    if r:
+        lo, hi = int(r[0]), int(r[1])
+        if len(r) == 3:
+            step = int(r[2])
+    return step, lo, hi
+
+
+def fields(sec, tools=()):
+    step = lambda key: ("step", step_range(key))
+    f = {0: [("auto_level", "choice", LEVELS), ("auto_on", "toggle", ()), ("notice_hours", *step("notice_hours")),
+             ("late_grace_hours", *step("late_grace_hours"))],
+         1: [("days", "set", DAYS), ("per_week", *step("per_week")),
+             ("slot.linkedin", "choice", LI_SLOTS), ("slot.x", "choice", X_SLOTS)],
+         2: [("write_min_score", *step("write_min_score")), ("tool_gap_days", *step("tool_gap_days")),
+             ("harvest_days", *step("harvest_days")), ("voice", "open", ()), ("tools_off", "set", tuple(tools))],
+         3: [*[(f"net.{key}", *step(f"net.{key}")) for key in ("linkedin_per_day", "linkedin_per_week", "linkedin_per_run",
+                                                                 "x_per_day", "notes_per_month", "min_score")],
+             ("net.categories", "set", CATS)],
+         4: [("private", "open", ())]}
+    return f.get(sec, [])
+
+
+def toggle_in(value, item, order=None):
+    """Turn one item of a list setting on or off; keeps the list's own order."""
+    cur = [x.strip() for x in (value or "").split(",") if x.strip()]
+    cur = [x for x in cur if x != item] if item in cur else [*cur, item]
+    return ",".join(x for x in order if x in cur) if order else ",".join(sorted(cur))
+
+
+def doctor_lines(text):
+    """`kirti doctor`'s lines as (ok, what): ✓ ok, ✗ not."""
+    out = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line[:1] in ("✓", "✗"):
+            out.append((line[0] == "✓", line[1:].strip()))
+    return out
+
+
+def account_state(lines, *names):
+    """Did `kirti doctor` check this account? True / False, None when it didn't say."""
+    for ok, what in lines:
+        w = what.lower()
+        if any(re.search(rf"\b{re.escape(n)}\b", w) for n in names):
+            return ok
+    return None

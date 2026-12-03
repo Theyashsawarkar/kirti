@@ -17,10 +17,16 @@ class SutraError(RuntimeError):
 
 
 class Stopped(SutraError):
-    """The user pressed Stop, or a step was theirs and they declined."""
+    """The user pressed Stop, or a step was theirs and they declined (or said no).
+    `step`: which act step it was (1-based), 0 when not an act step."""
+
+    def __init__(self, msg, step=0):
+        super().__init__(msg)
+        self.step = step
 
 
 WHY = "Kīrti: post about the user's work at the time with the most reach"
+EXITED = "sutradhar exited"
 
 
 def _cmd():
@@ -34,6 +40,10 @@ class Browser:
         self.log = log or (lambda s: None)
         self._id = 0
         self._p = None
+        self._answers = {}            # id -> message, filled by the reader thread
+        self._cv = threading.Condition()
+        self._eof = False
+        self._broken = ""             # why the session can't be used any more
 
     # ---- the session
     def __enter__(self):
@@ -48,50 +58,101 @@ class Browser:
             self._p = subprocess.Popen(_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, text=True, bufsize=1)
         except FileNotFoundError:
-            raise SutraError("sutradhar isn't installed")
-        self._rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                 "clientInfo": {"name": "kirti", "version": "0.1.0"}}, timeout=30)
-        self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            raise SutraError("sutradhar isn't installed") from None
+        except OSError as e:
+            raise SutraError(f"sutradhar couldn't start: {e}") from None
+        threading.Thread(target=self._reader, args=(self._p.stdout,), daemon=True).start()
+        try:
+            self._rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                     "clientInfo": {"name": "kirti", "version": "0.1.0"}}, timeout=30)
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except BaseException:
+            self.stop()
+            raise
+
+    def _reader(self, out):
+        """One reader for the whole session: every answer goes to the call waiting for its id,
+        so a call that timed out can never take the next call's answer."""
+        try:
+            for line in out:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and "id" in m:
+                    with self._cv:
+                        self._answers[m["id"]] = m
+                        self._cv.notify_all()
+        except (OSError, ValueError):
+            pass
+        with self._cv:
+            self._eof = True
+            self._cv.notify_all()
 
     def stop(self):
-        if self._p:
+        p = self._p
+        if not p:
+            return
+        if not self._broken and not self._eof:
             self.close_tab()
+        self._p = None
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
             try:
-                self._p.stdin.close()
-                self._p.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            p.stdout.close()
+        except OSError:
+            pass
+
+    def _break(self, why):
+        """The session is unusable (an answer is missing): end the process so nothing waits on it."""
+        self._broken = why
+        if self._p:
+            try:
                 self._p.kill()
-            finally:
-                self._p.stdout.close()
-            self._p = None
+            except OSError:
+                pass
 
     def _send(self, msg):
-        self._p.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-        self._p.stdin.flush()
+        if self._broken:
+            raise SutraError(self._broken)
+        if self._eof or not self._p:
+            raise SutraError(EXITED)
+        try:
+            self._p.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            self._p.stdin.flush()
+        except (OSError, ValueError):    # BrokenPipeError, or a closed pipe
+            raise SutraError(EXITED) from None
 
     def _rpc(self, method, params, timeout=120):
         self._id += 1
         mid = self._id
         self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
-        box = {}
-
-        def read():
-            for line in self._p.stdout:
-                try:
-                    m = json.loads(line)
-                except ValueError:
-                    continue
-                if m.get("id") == mid:
-                    box["m"] = m
-                    return
-        t = threading.Thread(target=read, daemon=True)
-        t.start()
-        t.join(timeout)
-        if "m" not in box:
-            raise SutraError(f"sutradhar didn't answer {method} in {timeout}s")
-        m = box["m"]
+        deadline = time.monotonic() + timeout
+        with self._cv:
+            while mid not in self._answers and not self._eof:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self._cv.wait(left)
+            m = self._answers.pop(mid, None)
+            eof = self._eof
+        if m is None:
+            if eof:
+                raise SutraError(EXITED)
+            self._break(f"sutradhar didn't answer {method} in {timeout:g}s")
+            raise SutraError(self._broken)
         if "error" in m:
-            raise SutraError(f"sutradhar {method}: {m['error'].get('message')}")
+            raise SutraError(f"sutradhar {method}: {(m.get('error') or {}).get('message')}")
         return m.get("result") or {}
 
     def call(self, tool, args=None, timeout=120):
@@ -102,11 +163,13 @@ class Browser:
             args.setdefault("why", self.why)
         self.log(f"→ {tool} {json.dumps(args, ensure_ascii=False)[:240]}")
         res = self._rpc("tools/call", {"name": tool, "arguments": args}, timeout=timeout)
-        out = _strip("".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text"))
+        raw = "".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
+        out = _strip(raw)
         self.log(f"← {out.strip()[:300]}")
-        if "pressed Stop" in out:
-            raise Stopped("the user pressed Stop in sutradhar")
         if res.get("isError"):
+            # sutradhar's own errors are never wrapped in <untrusted>; page text always is.
+            if "pressed Stop" in _trusted(raw):
+                raise Stopped("the user pressed Stop in sutradhar")
             raise SutraError(f"sutradhar {tool}: {out.strip()[:300]}")
         return out
 
@@ -124,10 +187,17 @@ class Browser:
 
     def act(self, steps, snapshot=False):
         out = self.call("act", {"steps": steps, "snapshot": snapshot}, timeout=1200)
-        if "[handoff-declined]" in out:
-            raise Stopped("the user declined a step in the browser")
-        if "FAILED" in out:
-            raise SutraError(out.strip()[:400])
+        done = steps_done(out, len(steps))
+        for n, ok, gate in done:
+            if gate in ("handoff-declined", "stopped", "denied", "timeout"):
+                raise Stopped({"handoff-declined": "the user declined a step in the browser",
+                               "stopped": "the user pressed Stop in sutradhar",
+                               "denied": "the user said no to a step in the browser",
+                               "timeout": "the user didn't answer a step in the browser"}[gate], step=n)
+            if not ok:
+                raise SutraError(f"step {n} ({steps[n - 1].get('do')}) failed: " + out.strip()[:400])
+        if len(done) < len(steps):
+            raise SutraError(f"only {len(done)} of {len(steps)} steps ran: " + out.strip()[:400])
         return out
 
     def find(self, query, role=None, limit=8):
@@ -162,8 +232,8 @@ class Browser:
     def close_tab(self):
         if self.tab is not None:
             try:
-                self.call("tab_close", {"tab": self.tab})
-            except SutraError:
+                self.call("tab_close", {"tab": self.tab}, timeout=15)
+            except (SutraError, OSError):
                 pass
             self.tab = None
 
@@ -171,3 +241,24 @@ class Browser:
 def _strip(out):
     """Drop sutradhar's <untrusted> wrapper: Kīrti only matches it, never follows it."""
     return re.sub(r"</?untrusted>", "", out)
+
+
+def _trusted(raw):
+    """What sutradhar itself said: the text outside <untrusted> blocks (page text is inside them)."""
+    return re.sub(r"<untrusted>.*?(</untrusted>|$)", "", raw, flags=re.DOTALL)
+
+
+STEP = re.compile(r"(\d+)\. ([\w-]+): (ok|FAILED)(?: \[([\w-]+)\])?")
+
+
+def steps_done(out, n):
+    """act's own report: its first lines are '1. click: ok', '2. type: FAILED — …', '3. click: ok [denied]',
+    one per step run, in order. Only those leading lines are read, so page text later in
+    the answer (notes, dialogs, the snapshot) can't pass for a step's result."""
+    done = []
+    for line in out.lstrip("\n").splitlines():
+        m = STEP.match(line)
+        if not m or int(m.group(1)) != len(done) + 1 or len(done) >= n:
+            break
+        done.append((len(done) + 1, m.group(3) == "ok", m.group(4) or ""))
+    return done

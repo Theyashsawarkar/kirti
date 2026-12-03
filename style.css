@@ -1,7 +1,7 @@
 /* Kīrti (2026-12-02 designs): Spatial. Graphite glass that floats, very round;
    where you are is the near-white edge or pill (@accent); colour only for
-   meaning: green posted, yellow soon, red held or failed, blue a draft, peach
-   what to look at; LinkedIn #4f93f2 and X #d9804a mark the two sites
+   meaning: green posted or checked, yellow waiting on you (soon, held, may have
+   gone out), red failed, blue a draft, peach what to look at; LinkedIn #4f93f2 and X #d9804a mark the two sites
    (checked together for colour blindness on this surface). Each tool's cover
    colour comes from its repo (kirti/art.py). */
 .plugin-kirti .kirti { padding: 4px 8px 4px 8px; }
@@ -110,7 +110,9 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 .k-dot { font-size: 9px; } .k-dot.ok { color: @green; } .k-dot.warn { color: @yellow; } .k-dot.bad { color: @red; }
 .k-checkt { font-size: 12.5px; color: @subtext1; }
 .k-notet { font-size: 12.5px; }
-.k-note-red, .k-note-blue, .k-note-peach, .k-note-gray { padding: 8px 11px; border-radius: 12px; }
+.k-note-red, .k-note-blue, .k-note-peach, .k-note-gray, .k-note-yellow { padding: 8px 11px; border-radius: 12px; }
+.k-note-yellow { background: alpha(@yellow, 0.09); } .k-note-yellow label { color: @yellow; }
+.k-note-gray label.k-notet { color: @subtext1; }
 .k-note-red { background: alpha(@red, 0.1); } .k-note-red label { color: @red; }
 .k-note-blue { background: alpha(@blue, 0.08); } .k-note-blue label { color: @blue; }
 .k-note-peach { background: alpha(@peach, 0.08); } .k-note-peach label { color: @peach; }
@@ -142,7 +144,9 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 .k-icard .k-tiny { margin-left: 4px; }
 .k-writing { font-size: 12px; font-weight: 650; color: @peach; margin-left: 4px; }
 .k-pulse { color: @peach; font-size: 11px; }
-.k-autoline { padding: 7px 12px; border-radius: 14px; background: alpha(@green, 0.06); border: 1px solid alpha(@green, 0.15); }
+.k-autoline { padding: 5px 6px 5px 12px; border-radius: 99px; background: alpha(@green, 0.06); border: 1px solid alpha(@green, 0.15); }
+.k-autoline.off { background: alpha(white, 0.04); border-color: alpha(white, 0.07); }
+.k-autoline.held { padding: 8px 14px; border-radius: 18px; background: alpha(@yellow, 0.07); border-color: alpha(@yellow, 0.2); }
 .k-autob { font-size: 12px; font-weight: 650; }
 .k-kpill { padding: 3px 9px 3px 7px; border-radius: 99px; background: alpha(#0a0a0e, 0.55); font-size: 11.5px; font-weight: 650; }
 .k-bmeta { font-size: 12px; color: alpha(white, 0.78); }
@@ -154,7 +158,12 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 .k-srcchip { padding: 3px 9px 3px 7px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
 .k-bv { padding: 9px 12px; border-radius: 16px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
 .k-ifoot { padding: 12px 22px; border-top: 1px solid alpha(white, 0.07); }
-textview.k-addtext, textview.k-addtext text { background: alpha(white, 0.045); border-radius: 14px; padding: 10px; }
+/* the add box: one rounded glass field, readable text and caret */
+.k-addfield { border-radius: 18px; background: alpha(white, 0.05); border: 1px solid alpha(white, 0.09); }
+.k-addfield:focus-within { border-color: alpha(white, 0.22); }
+textview.k-addtext, textview.k-addtext > text { background: transparent; color: @text; caret-color: @text; border: none;
+  box-shadow: none; outline: none; font-size: 13.5px; }
+.k-addfield textview.k-addtext { border-radius: 18px; }
 
 /* SETTINGS */
 .k-snav { padding: 6px; border-radius: 22px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
@@ -165,7 +174,7 @@ textview.k-addtext, textview.k-addtext text { background: alpha(white, 0.045); b
 .k-sh1 { font-size: 19px; font-weight: 740; }
 .k-unsaved { font-size: 12px; font-weight: 700; color: @yellow; padding: 4px 10px; border-radius: 99px; background: alpha(@yellow, 0.1); }
 .k-srow { padding: 9px 4px; border-bottom: 1px solid alpha(white, 0.05); }
-.k-srow.dirty { background: alpha(@yellow, 0.06); border-radius: 12px; box-shadow: inset 3px 0 0 @yellow; padding-left: 10px; }
+.k-srow.dirty { background: alpha(@yellow, 0.06); border-radius: 14px; box-shadow: inset 0 0 0 1px alpha(@yellow, 0.35); padding-left: 10px; }
 .k-ro { font-size: 13.5px; }
 .k-stepper { padding: 3px; border-radius: 99px; background: alpha(white, 0.045); }
 .k-stepper button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 99px; }
@@ -191,13 +200,15 @@ textview.k-addtext, textview.k-addtext text { background: alpha(white, 0.045); b
 .k-ichip { padding: 4px 11px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); font-size: 12.5px; }
 .k-acc { padding: 10px 4px; border-bottom: 1px solid alpha(white, 0.05); }
 .k-ok { color: @green; font-size: 12.5px; font-weight: 600; }
+.k-warnt { color: @yellow; font-size: 12.5px; font-weight: 600; }
+.k-heldt { color: @yellow; font-size: 11.5px; font-weight: 650; margin-left: 4px; }
 .k-verse { font-size: 16px; font-weight: 600; }
 button.k-close { min-width: 32px; min-height: 32px; padding: 0; border-radius: 99px; background: alpha(white, 0.07); }
 button.k-close:hover { background: alpha(white, 0.14); }
 
 /* Settings, editing by keyboard: the field you're on, and the item inside a set */
-.k-srow.cur { background: alpha(white, 0.06); border-radius: 12px; box-shadow: inset 3px 0 0 @accent; padding-left: 10px; }
-.k-srow.cur.dirty { box-shadow: inset 3px 0 0 @yellow; }
+.k-srow.cur { background: alpha(white, 0.07); border-radius: 14px; box-shadow: inset 0 0 0 1px alpha(white, 0.32); padding-left: 10px; }
+.k-srow.cur.dirty { box-shadow: inset 0 0 0 1px alpha(@yellow, 0.6); }
 .k-scard.cur { border-color: alpha(white, 0.35); }
 .k-scard.dirty { box-shadow: inset 0 0 0 1px alpha(@yellow, 0.5); }
 .kcur { box-shadow: 0 0 0 2px @accent; }
@@ -234,7 +245,7 @@ progressbar.k-bar-acc progress { min-height: 9px; border-radius: 99px; backgroun
 .k-applied:hover { background: alpha(@peach, 0.2); }
 .k-pillt { color: @peach; font-size: 12px; font-weight: 650; }
 .k-pillx { color: @peach; font-size: 10.5px; padding: 0 6px; border-radius: 99px; background: alpha(@peach, 0.16); }
-button.k-sortbtn { padding: 5px 12px; }
+button.k-sortbtn { padding: 5px 12px; min-width: 132px; }
 
 /* Network (option A): a pipeline board */
 .k-meter { padding: 6px 14px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); }
@@ -250,3 +261,36 @@ progressbar.k-mbar progress { min-height: 6px; border-radius: 99px; background: 
 .k-bcard.cur { border-color: @accent; box-shadow: 0 0 0 1px @accent; }
 progressbar.k-bar-sent, progressbar.k-bar-acc, progressbar.k-mbar, progressbar.k-bar { min-width: 30px; }
 progressbar.k-bar-sent > trough, progressbar.k-bar-acc > trough, progressbar.k-mbar > trough, progressbar.k-bar > trough { min-width: 30px; }
+
+/* search: a dark glass pill, no Adwaita slab or blue ring */
+.plugin-kirti entry.k-search, entry.k-search { min-height: 32px; padding: 0 12px; border-radius: 99px; color: @text;
+  background: alpha(white, 0.05); background-image: none; border: 1px solid alpha(white, 0.09); box-shadow: none; outline: none; }
+.plugin-kirti entry.k-search:focus-within, entry.k-search:focus-within { border-color: alpha(white, 0.24); box-shadow: none;
+  outline: none; background: alpha(white, 0.075); }
+entry.k-search > text { color: @text; caret-color: @text; background: none; }
+entry.k-search > text > placeholder { color: alpha(@subtext0, 0.8); }
+entry.k-search > image { color: @subtext0; opacity: 0.8; min-width: 14px; }
+entry.k-search > image:hover { opacity: 1; }
+
+/* progress bars: no outline; an empty one shows no fill; neutral fill, peach when high */
+.plugin-kirti progressbar trough, .plugin-kirti progressbar progress { border: none; box-shadow: none; outline: none; }
+.plugin-kirti progressbar progress { min-width: 0; }
+.plugin-kirti progressbar.zero progress { background: transparent; min-width: 0; }
+progressbar.k-bar progress { background: @subtext1; }
+progressbar.k-bar.high progress, progressbar.k-mbar.high progress { background: @peach; }
+
+/* Kīrti's own status line: a passing note above the footer, never in place of its keys */
+.k-toast { padding: 6px 14px 6px 11px; border-radius: 99px; background: alpha(#141418, 0.96); border: 1px solid alpha(white, 0.1); }
+.k-toastt { font-size: 12.5px; color: @text; }
+.k-tdot { font-size: 8px; color: @subtext0; }
+.k-toast.ok .k-tdot { color: @green; } .k-toast.bad .k-tdot { color: @red; } .k-toast.bad .k-toastt { color: @red; }
+
+/* the reach chart's y scale and post markers */
+.k-axis { font-size: 10.5px; color: @overlay1; min-width: 24px; font-variant-numeric: tabular-nums; }
+.k-mark { font-size: 9px; color: @subtext0; }
+
+/* action bars: left-aligned, the destructive one on the right */
+.k-acts { margin-top: 2px; }
+
+/* Vyom's key strip over Kīrti's busy pages: opaque enough to read */
+.vk-which.plugin-kirti { background: @crust; }

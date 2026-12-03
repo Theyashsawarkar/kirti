@@ -1,0 +1,579 @@
+"""The agni-pariksha fixes to posting, the store, slots, settings, the tracker and the
+importer: each test names the failure it guards against. Everything is faked
+(tests/fake_sutradhar.py, fake systemctl and notify-send) in a throwaway HOME."""
+import io
+import json
+import os
+import signal
+import sqlite3
+import stat
+import subprocess
+import time
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta
+
+from test_kirti import Env
+
+from kirti import cli, db, importer, publish, settings, slots, sutra, tracker
+from kirti.writer import WriteError
+
+FAKES = ("FAKE_DIE", "FAKE_SLOW", "FAKE_STOP", "FAKE_AFTER_POST", "FAKE_POST_GATE", "FAKE_NOISE", "FAKE_NO_IMAGE")
+
+
+class Hard(Env):
+    def setUp(self):
+        super().setUp()
+        self.old.update({k: os.environ.get(k) for k in FAKES})
+        for k in FAKES:
+            os.environ.pop(k, None)
+
+    def run2(self, *argv):
+        """(stdout, stderr, exit code) of `kirti ARGV`."""
+        out, err, code = io.StringIO(), io.StringIO(), 0
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                cli.main(list(argv))
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else (1 if e.code else 0)
+                if isinstance(e.code, str):
+                    err.write(e.code)
+        return out.getvalue(), err.getvalue(), code
+
+    def post(self, pid=1):
+        con = db.connect()
+        try:
+            return db.post(con, pid)
+        finally:
+            con.close()
+
+    def scheduled(self, site="linkedin", text="One\nTwo", **kw):
+        con = db.connect()
+        slot = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
+        pid = db.add_post(con, topic=kw.pop("topic", "t"), site=site, text=text, state="scheduled", slot=slot,
+                          scheduler="kirti", **kw)
+        con.close()
+        return pid
+
+    def clicks(self):
+        return [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
+                if s["do"] == "click" and (s.get("ref") == "e6" or "tweetButton\"" in s.get("selector", ""))]
+
+
+# ── 1 · 3 · 4: a post is never stuck in 'posting', never posted twice
+
+class Posting(Hard):
+    def test_sutradhar_dying_mid_post_marks_failed_at_once(self):
+        os.environ["FAKE_DIE"] = "find"
+        self.scheduled()
+        t = time.monotonic()
+        _out, _err, code = self.run2("publish", "1", "--force")
+        self.assertLess(time.monotonic() - t, 20)        # not "didn't answer in 120s"
+        self.assertEqual(code, 1)
+        p = self.post()
+        self.assertEqual(p["state"], "failed")
+        self.assertIn("sutradhar exited", p["error"])
+        self.assertIn("couldn't post", self.notes.read_text())
+
+    def test_error_after_the_post_click_is_unsure_never_failed(self):
+        os.environ["FAKE_AFTER_POST"] = "fail"
+        self.scheduled()
+        _, _, code = self.run2("publish", "1", "--force")
+        self.assertEqual(code, 1)
+        p = self.post()
+        self.assertEqual(p["state"], "unsure")
+        self.assertTrue(p["clicked_at"])
+        self.assertIn("Kīrti may have posted #1: check your profile", self.notes.read_text())
+        self.assertEqual(len(self.clicks()), 1)
+        # a retry can't post it twice: publish and move refuse it, unless --again
+        os.environ.pop("FAKE_AFTER_POST")
+        _, err, code = self.run2("publish", "1", "--force")
+        self.assertEqual(code, 1)
+        self.assertIn("may already be posted", err)
+        self.assertEqual(self.run2("move", "1", "--at", "next")[2], 1)
+        self.assertEqual(len(self.clicks()), 1)
+        _out, _, code = self.run2("publish", "1", "--force", "--again")
+        self.assertEqual((code, self.post()["state"]), (0, "posted"))
+
+    def test_unsure_can_be_marked_posted(self):
+        os.environ["FAKE_AFTER_POST"] = "die"
+        self.scheduled()
+        self.run2("publish", "1", "--force")
+        self.assertEqual(self.post()["state"], "unsure")
+        _out, _, code = self.run2("mark-posted", "1")
+        self.assertEqual((code, self.post()["state"]), (0, "posted"))
+
+    def test_status_names_unsure_posts(self):
+        self.scheduled()
+        con = db.connect()
+        db.update_post(con, 1, state="unsure")
+        con.close()
+        self.assertIn("kirti mark-posted 1", self.run2("status")[0])
+
+    def test_the_user_saying_no_to_the_post_click_is_held_not_unsure(self):
+        os.environ["FAKE_POST_GATE"] = "denied"
+        self.scheduled()
+        _out, _err, code = self.run2("publish", "1", "--force")
+        self.assertEqual(self.post()["state"], "held")
+        self.assertEqual(code, 0)
+
+    def test_sigterm_after_the_click_is_unsure_and_before_it_failed(self):
+        real = publish.SITES["linkedin"]
+
+        def killed_after(b, text, image="", dry_run=False, before_click=None):
+            before_click()
+            os.kill(os.getpid(), signal.SIGTERM)   # systemd's TimeoutStartSec
+            time.sleep(5)
+
+        def interrupted_before(b, text, image="", dry_run=False, before_click=None):
+            raise KeyboardInterrupt
+
+        try:
+            publish.SITES["linkedin"] = killed_after
+            self.scheduled()
+            _, _, code = self.run2("publish", "1", "--force")
+            self.assertEqual((code, self.post(1)["state"]), (143, "unsure"))
+            publish.SITES["linkedin"] = interrupted_before
+            self.scheduled()
+            _, _err, code = self.run2("publish", "2", "--force")
+            self.assertEqual((code, self.post(2)["state"]), (130, "failed"))
+            self.assertIn("Ctrl-C", self.post(2)["error"])
+        finally:
+            publish.SITES["linkedin"] = real
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    def test_a_dead_runs_posting_row_is_recovered(self):
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        for clicked in ("", db.now()):
+            pid = self.scheduled()
+            con = db.connect()
+            con.execute("UPDATE posts SET state='posting', run_pid=?, clicked_at=? WHERE id=?",
+                        (dead.pid, clicked, pid))
+            con.commit()
+            con.close()
+        live = self.scheduled()   # a live run (this process), just started: left alone
+        old = self.scheduled()    # no pid, older than any run may take
+        con = db.connect()
+        con.execute("UPDATE posts SET state='posting', run_pid=? WHERE id=?", (os.getpid(), live))
+        con.execute("UPDATE posts SET state='posting', updated=? WHERE id=?",
+                    ((datetime.now() - timedelta(hours=2)).isoformat(timespec="seconds"), old))
+        con.commit()
+        con.close()
+        self.run2("status")
+        self.assertEqual([self.post(i)["state"] for i in (1, 2, 3, 4)], ["failed", "unsure", "posting", "failed"])
+        self.assertIn("may have posted #2", self.notes.read_text())
+
+    def test_skip_and_move_take_a_stale_posting(self):
+        self.scheduled()
+        self.scheduled()
+        con = db.connect()
+        con.execute("UPDATE posts SET state='posting', run_pid=0, updated='2020-01-01T00:00:00'")
+        con.commit()
+        con.close()
+        self.assertEqual(self.run2("skip", "1")[2], 0)
+        self.assertEqual(self.post(1)["state"], "skipped")
+        self.assertEqual(self.run2("move", "2", "--at", "next")[2], 0)
+        self.assertEqual(self.post(2)["state"], "scheduled")
+
+    def test_two_runs_never_both_post(self):
+        """The claim is one conditional UPDATE: a run that read the post as 'scheduled' just before
+        another claimed it backs off without touching the browser."""
+        self.scheduled()
+        con = db.connect()
+        before = db.post(con, 1)
+        con.execute("UPDATE posts SET state='posting', run_pid=? WHERE id=1", (os.getpid(),))
+        con.commit()
+        real = db.post
+        db.post = lambda c, pid: before if pid == 1 and db.post.first.pop() else real(c, pid)
+        db.post.first = [False, True]
+        try:
+            out, _, _code = self.run2("publish", "1", "--force")
+        finally:
+            db.post = real
+            con.close()
+        self.assertIn("another run took it", out)
+        self.assertEqual(self.calls(), [])
+
+
+# ── 2 · 13: the sutradhar session
+
+class Session(Hard):
+    def test_a_timed_out_answer_is_never_taken_by_the_next_call(self):
+        os.environ["FAKE_SLOW"] = "find:1.5"
+        with sutra.Browser() as b:
+            with self.assertRaises(sutra.SutraError):
+                b.call("find", {"query": "Start a post"}, timeout=0.3)
+            with self.assertRaises(sutra.SutraError):   # broken: never the stale "Start a post" answer
+                b.call("tabs", timeout=5)
+
+    def test_answers_go_to_the_call_that_asked(self):
+        with sutra.Browser() as b:
+            self.assertIn("Start a post", b.call("find", {"query": "Start a post"}))
+            self.assertIn("Media", b.call("find", {"query": "Media"}))
+
+    def test_exit_is_reported_at_once(self):
+        os.environ["FAKE_DIE"] = "tabs"
+        with sutra.Browser() as b:
+            t = time.monotonic()
+            with self.assertRaisesRegex(sutra.SutraError, "sutradhar exited"):
+                b.call("tabs", timeout=60)
+            self.assertLess(time.monotonic() - t, 10)
+            with self.assertRaisesRegex(sutra.SutraError, "sutradhar exited"):
+                b.call("tabs")
+
+    def test_page_text_saying_failed_or_stop_is_not_a_failure(self):
+        os.environ["FAKE_NOISE"] = "1"
+        self.scheduled()
+        _out, err, code = self.run2("publish", "1", "--force")
+        self.assertEqual((code, self.post()["state"]), (0, "posted"), err)
+
+    def test_sutradhars_own_stop_holds_the_post(self):
+        os.environ["FAKE_STOP"] = "find"
+        self.scheduled()
+        self.run2("publish", "1", "--force")
+        self.assertEqual(self.post()["state"], "held")
+        self.assertIn("pressed Stop", self.post()["held_reason"])
+
+    def test_steps_done_reads_only_act_s_own_lines(self):
+        out = "1. click: ok — \"2. click: FAILED [denied]\"\n2. wait: ok\nnow: x — FAILED"
+        self.assertEqual(sutra.steps_done(out, 2), [(1, True, ""), (2, True, "")])
+        self.assertEqual(sutra.steps_done("1. click: FAILED [denied]\n(1 step(s) not run)", 2), [(1, False, "denied")])
+
+
+# ── 5 · 14: the tracker
+
+class Track(Hard):
+    def _two_posted(self):
+        con = db.connect()
+        posted = (datetime.now() - timedelta(hours=30)).isoformat(timespec="minutes")
+        a = db.add_post(con, topic="t", site="linkedin", text="🚀 Made-up launch post for the demo tool\n\nmore",
+                        state="posted", posted_at=posted)
+        b = db.add_post(con, topic="t", site="x", text="🚀 Made-up launch post on X", state="posted", posted_at=posted,
+                        story=a)
+        db.set_setting(con, "x_handle", "me")
+        con.close()
+        return a, b
+
+    def test_no_write_lock_is_held_while_the_browser_is_driven(self):
+        self._two_posted()
+        seen = []
+        real = sutra.Browser.navigate
+
+        def navigate(b, url):
+            other = sqlite3.connect(db.paths.db_path(), timeout=0.2)
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("UPDATE settings SET value=value")
+                other.commit()
+                seen.append("free")
+            except sqlite3.OperationalError:
+                seen.append("locked")
+            finally:
+                other.close()
+            return real(b, url)
+
+        sutra.Browser.navigate = navigate
+        try:
+            self.run2("track")
+        finally:
+            sutra.Browser.navigate = real
+        self.assertEqual(seen, ["free"])
+
+    def test_a_failure_on_x_keeps_linkedins_readings(self):
+        a, b = self._two_posted()
+        os.environ["FAKE_FAIL"] = "navigate"
+        _, _err, code = self.run2("track")
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(self.post(a)["metrics"])["views"], 1200)
+        self.assertEqual(self.post(b)["metrics"], "{}")
+
+    def test_matching_is_closest_once_each_and_never_on_a_short_opening(self):
+        older = {"id": 1}
+        newer = {"id": 2}
+        other = {"id": 3}
+        cands = [(tracker.key("Same opening line here\nnewer"), newer), (tracker.key("Same opening line here\nolder"),
+                                                                         older),
+                 (tracker.key("Something else entirely"), other)]
+        used = set()
+        self.assertIs(tracker._match(cands, "Same opening line here", used), newer)
+        self.assertIs(tracker._match(cands, "Same opening line here", used), older)
+        self.assertIsNone(tracker._match(cands, "Same opening line here", used))
+        self.assertIsNone(tracker._match(cands, "Some", set()))          # too short to trust
+        self.assertIs(tracker._match(cands, "Something else entirely!", set()), other)
+
+
+# ── 6 · 7 · 9 · 15: settings, times, timers
+
+class SettingsAndTimes(Hard):
+    def test_bad_settings_are_refused(self):
+        for key, value in (("days", ""), ("days", "foo"), ("per_week", "0"), ("per_week", "eight"),
+                           ("slot.linkedin", "9"), ("slot.x", "24:00"), ("notice_hours", "banana"),
+                           ("auto_level", "sometimes"), ("no_such_key", "1"), ("x_handle", "not a handle!")):
+            _, err, code = self.run2("set", key, value)
+            self.assertEqual(code, 1, (key, value))
+            self.assertTrue(err.startswith("kirti: "), err)
+        self.assertEqual(self.run2("set", "days", "Thu, tue")[0], "days = tue,thu\n")
+        self.assertEqual(self.run2("set", "x_handle", "@made_up")[0], "x_handle = made_up\n")
+        self.assertEqual(self.run2("set", "no_such_key")[2], 1)
+        self.assertIn("slot.linkedin", self.run2("set", "--help")[0])
+
+    def test_the_window_reads_the_same_table(self):
+        self.assertEqual(settings.SETTINGS["per_week"].lo, 1)
+        self.assertEqual(settings.SETTINGS["auto_level"].choices, ("off", "ask", "veto", "full"))
+
+    def test_a_bad_stored_setting_falls_back_instead_of_crashing(self):
+        con = db.connect()
+        con.execute("INSERT INTO settings VALUES('days','foo'),('slot.linkedin','9'),('per_week','x')")
+        con.commit()
+        self.assertTrue(slots.free_slots(con, "linkedin"))
+        con.close()
+        self.assertEqual(self.run2("doctor")[2], 1)
+
+    def test_no_free_slot_is_a_clear_error_with_no_orphan_row(self):
+        real = slots.free_slots
+        slots.free_slots = lambda *a, **k: []
+        try:
+            _, err, code = self.run2("add", "--topic", "t", "--text", "body")
+        finally:
+            slots.free_slots = real
+        self.assertEqual(code, 1)
+        self.assertIn("no free LinkedIn slot", err)
+        self.assertIsNone(self.post(1))
+
+    def test_bad_times_are_refused_before_anything_is_stored(self):
+        for at in ("2020-01-01 09:00", "tue 25:00", "tue 9:75", "someday"):
+            _out, err, code = self.run2("add", "--topic", "t", "--text", "body", "--at", at)
+            self.assertEqual(code, 1, at)
+            self.assertTrue(err.startswith("kirti: "), err)
+            self.assertNotIn("Traceback", err)
+        self.assertIsNone(self.post(1))
+        self.scheduled()
+        self.assertEqual(self.run2("move", "1", "--at", "2020-01-01 09:00")[2], 1)
+        self.assertEqual(self.run2("mark-posted", "1", "--at", "2999-01-01 09:00")[2], 1)
+
+    def test_a_timer_that_wont_start_never_leaves_a_scheduled_post(self):
+        (self.t / "systemctl").write_text(f"#!/bin/sh\necho \"$@\" >> {self.sysd}\n"
+                                          "case \"$*\" in *enable*) echo nope >&2; exit 1;; esac\n")
+        _, err, code = self.run2("add", "--site", "linkedin", "--topic", "t", "--text", "body")
+        self.assertEqual(code, 1)
+        self.assertIn("kept as a draft", err)
+        self.assertEqual(self.post(1)["state"], "draft")
+        self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
+        self.scheduled()
+        _, err, code = self.run2("move", "2", "--at", "next")
+        self.assertEqual((code, self.post(2)["state"]), (1, "held"))
+
+    def test_systemctl_has_a_timeout(self):
+        (self.t / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+        real = subprocess.run
+        seen = {}
+
+        def run(*a, **k):
+            seen.update(k)
+            return real(*a, **k)
+
+        subprocess.run = run
+        try:
+            slots._systemctl("daemon-reload")
+        finally:
+            subprocess.run = real
+        self.assertEqual(seen.get("timeout"), 60)
+
+
+# ── 8: the daily run
+
+class Auto(Hard):
+    def setUp(self):
+        super().setUp()
+        self.tried = []
+        self.real = (cli.write_idea, cli.harvest.harvest)
+        cli.harvest.harvest = lambda con, **k: []
+
+        def write_idea(con, iid, at=None):
+            self.tried.append(iid)
+            if iid in self.broken:
+                raise WriteError("no repo to read")
+            con.execute("UPDATE ideas SET state='written' WHERE id=?", (iid,))
+            db.event(con, "idea", iid, "written")
+            con.commit()
+            return []
+        cli.write_idea = write_idea
+        self.broken = set()
+
+    def tearDown(self):
+        cli.write_idea, cli.harvest.harvest = self.real
+        super().tearDown()
+
+    def idea(self, title, tool="demo", score=80, source="{}", created="2026-01-01T00:00:00"):
+        con = db.connect()
+        cur = con.execute("INSERT INTO ideas(title,kind,tool,score,state,source,created) VALUES(?,?,?,?,?,?,?)",
+                          (title, "release", tool, score, "waiting", source, created))
+        con.commit()
+        con.close()
+        return cur.lastrowid
+
+    def test_a_failed_write_puts_the_idea_off_and_the_next_is_tried(self):
+        a = self.idea("a", tool="one")
+        b = self.idea("b", tool="two")
+        self.broken = {a}
+        _out, _err, code = self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, code), ([a, b], 0))
+        con = db.connect()
+        self.assertTrue(con.execute("SELECT not_before FROM ideas WHERE id=?", (a,)).fetchone()[0])
+        con.close()
+
+    def test_tool_less_ideas_with_a_repo_and_ties_oldest_first(self):
+        a = self.idea("newer", tool="", source=json.dumps({"repo": "/nowhere"}), created="2026-02-01T00:00:00")
+        b = self.idea("older", tool="", source=json.dumps({"repo": "/nowhere"}), created="2026-01-01T00:00:00")
+        self.idea("unwritable", tool="", score=99)     # no tool, no repo: never picked
+        self.run2("auto", "--no-track")
+        self.assertEqual(self.tried, [b])
+        self.assertNotEqual(a, b)
+
+    def test_later_is_left_alone_for_a_week(self):
+        a = self.idea("a", score=90, tool="one")
+        b = self.idea("b", score=70, tool="two")
+        self.run2("later", str(a))
+        self.run2("auto", "--no-track")
+        self.assertEqual(self.tried, [b])
+
+    def test_planned_this_week_counts_only_the_coming_week(self):
+        con = db.connect()
+        db.set_setting(con, "per_week", "1")
+        far = (datetime.now() + timedelta(days=10)).isoformat(timespec="minutes")
+        past = (datetime.now() - timedelta(days=3)).isoformat(timespec="minutes")
+        db.add_post(con, topic="later", site="linkedin", text="t", state="scheduled", slot=far, scheduler="kirti")
+        db.add_post(con, topic="stale", site="linkedin", text="t", state="draft", slot=past)
+        con.close()
+        a = self.idea("a", tool="one")
+        self.run2("auto", "--no-track")
+        self.assertEqual(self.tried, [a])
+
+
+# ── 10 · 11 · 16 · 17 · 18 · 19 · 20 · 21 · 22
+
+class Store(Hard):
+    HEAD = "ts,platform,key,profile,name,headline,company,category,score,action,note,status,why\n"
+
+    def test_bad_ledger_rows_are_skipped_not_fatal(self):
+        csvp = self.t / "contacted.csv"
+        csvp.write_text(self.HEAD +
+                        "2026-11-12T10:00,linkedin,linkedin:ann,https://example.org/in/ann,Ann Madeup,CTO,Co,founder,"
+                        "n/a,connect,,sent,x\n"
+                        ",linkedin,linkedin:bad,https://example.org/in/bad,Bad,,,,1,connect,,sent,x\n"
+                        "2026-11-13T10:00,linkedin,,https://example.org/in/nokey,No Key,,,,1,connect,,sent,x\n"
+                        "2026-11-14T10:00,linkedin,linkedin:bo,https://example.org/in/bo,Bo Madeup,Eng,Co,engineer,"
+                        "72.5,connect,,sent,x\n")
+        out, err, _code = self.run2("import", "--network", str(csvp))
+        self.assertIn("2 new people, 2 actions", out)
+        self.assertIn("2 row(s) skipped", err)
+        con = db.connect()
+        self.assertEqual(dict(con.execute("SELECT key, score FROM people").fetchall()),
+                         {"linkedin:ann": 0, "linkedin:bo": 72})
+        con.close()
+
+    def test_ledger_dedupe_is_by_action_not_line(self):
+        csvp = self.t / "contacted.csv"
+        a = "2026-11-12T10:00,linkedin,linkedin:ann,https://example.org/in/ann,Ann,CTO,Co,founder,80,connect,,sent,x\n"
+        b = "2026-12-02T10:00,linkedin,linkedin:ann,https://example.org/in/ann,Ann,CTO,Co,founder,80,connect,,accepted,x\n"
+        csvp.write_text(self.HEAD + a)
+        con = db.connect()
+        self.assertEqual(importer.network(con, csvp), (1, 1))
+        csvp.write_text(self.HEAD + b + a)     # a new row above the old one
+        self.assertEqual(importer.network(con, csvp), (0, 1))
+        r = con.execute("SELECT status, first_ts FROM people").fetchone()
+        self.assertEqual((r["status"], r["first_ts"]), ("accepted", "2026-11-12T10:00"))
+        con.close()
+
+    def test_notice_skip_skips_its_story_only(self):
+        self.run_cli("add", "--topic", "Same topic", "--text", "body", "--at", "next")
+        self.run_cli("add", "--site", "x", "--topic", "Same topic", "--text", "other story", "--at", "next")
+        os.environ["FAKE_CHOICE"] = "skip"
+        self.run2("notice", "1")
+        self.assertEqual([self.post(i)["state"] for i in (1, 2, 3)], ["skipped", "skipped", "scheduled"])
+        line = self.notes.read_text().splitlines()[-1]
+        self.assertLess(line.index("-A skip=Skip"), line.index("-A open=Look"))   # actions in order
+
+    def test_the_store_is_private(self):
+        con = db.connect()
+        con.execute("INSERT INTO settings VALUES('k','v')")
+        con.commit()
+        d = db.paths.data_dir()
+        self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
+        for f in d.glob("kirti.db*"):
+            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600, f)
+        con.close()
+
+    def test_unknown_ids_and_keys_are_errors_on_stderr(self):
+        for argv in (("skip", "9999"), ("approve", "9999"), ("mark-posted", "9999"), ("drop", "9999"),
+                     ("later", "9999"), ("hello", "linkedin:nobody"), ("show", "9999"), ("move", "9999"),
+                     ("publish", "9999"), ("notice", "9999")):
+            out, err, code = self.run2(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("kirti: ", err, argv)
+            self.assertEqual(out, "", argv)
+
+    def test_a_batch_does_the_good_ones_and_fails_for_the_bad(self):
+        self.scheduled()
+        _out, err, code = self.run2("skip", "1", "9999")
+        self.assertEqual((code, self.post()["state"]), (1, "skipped"))
+        self.assertIn("no post 9999", err)
+
+    def test_approve_takes_a_failed_post_and_says_when_nothing_was_approved(self):
+        self.scheduled()
+        con = db.connect()
+        db.update_post(con, 1, state="failed", error="x")
+        con.close()
+        self.assertEqual(self.run2("approve", "1")[2], 0)
+        self.assertEqual(self.post()["state"], "scheduled")
+        _, err, code = self.run2("approve", "1")
+        self.assertEqual(code, 1)
+        self.assertIn("only a draft, a held or a failed post", err)
+
+    def test_mark_posted_logs_one_event(self):
+        self.scheduled()
+        self.run2("mark-posted", "1")
+        con = db.connect()
+        what = [r[0] for r in con.execute("SELECT what FROM events WHERE ref='1' AND what LIKE 'posted%'")]
+        con.close()
+        self.assertEqual(what, ["posted by hand"])
+
+    def test_help_is_grouped_verb_first_and_every_flag_is_explained(self):
+        out = self.run2("--help")[0]
+        self.assertLess(out.index("Posts:"), out.index("Ideas:"))
+        self.assertLess(out.index("Ideas:"), out.index("Network:"))
+        self.assertLess(out.index("Network:"), out.index("Setup:"))
+        self.assertIn("examples:", out)
+        for name in ("list", "add", "move", "publish", "set"):
+            sub = self.run2(name, "--help")[0]
+            self.assertIn("examples:", sub, name)
+            self.assertIn("Show this help and exit", sub)
+        add = self.run2("add", "--help")[0]
+        for flag in ("--topic", "--image", "--tool", "--x-text", "--at", "--kind"):
+            self.assertRegex(add, rf"{flag}[^\n]*\n?\s+[A-Z]", flag)
+
+    def test_main_closes_its_connections(self):
+        opened = []
+        real = db.connect
+
+        def connect(*a, **k):
+            con = real(*a, **k)
+            opened.append(con)
+            return con
+
+        db.connect = connect
+        try:
+            self.run2("status")
+            self.run2("skip", "9999")
+        finally:
+            db.connect = real
+        self.assertTrue(opened)
+        for con in opened:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                con.execute("SELECT 1")
+        self.assertEqual(cli._OPEN, [])
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main()
