@@ -143,3 +143,10 @@ def redact(text, generic=False):
     for rx in rxs:
         text = rx.sub("•••", text)
     return text
+
+
+def redact_idea(idea):
+    """An idea's (title, detail) with what's private or secret hidden; a work idea's generic
+    words ("client", "customer") too. For showing a held idea, in the CLI and the window alike."""
+    generic = idea["kind"] == "work"
+    return redact(idea["title"], generic=generic), redact(idea["detail"] or "", generic=generic)

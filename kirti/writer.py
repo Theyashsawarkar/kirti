@@ -41,6 +41,14 @@ class WriteError(Exception):
     """The writer couldn't make a draft (claude failed, timed out, or answered nonsense)."""
 
 
+class NoTime(WriteError):
+    """Not enough time left in this run to write an idea (raised before it's claimed)."""
+
+
+class ClaudeDown(WriteError):
+    """claude couldn't be used at all (not installed, not signed in, offline, timed out): not the idea's fault."""
+
+
 class BadAnswer(WriteError):
     """claude answered, but not with the JSON the contract asks for: worth one more try."""
 
@@ -103,8 +111,7 @@ def site_url(repo):
     cname = repo / "docs" / "CNAME"
     if cname.exists() and cname.read_text().strip():
         return f"https://{cname.read_text().strip()}/"
-    url = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"], capture_output=True,
-                         text=True, check=False).stdout.strip()
+    url = _git(repo, "remote", "get-url", "origin")
     m = re.search(r"github\.com[:/](.+?)(\.git)?$", url)
     return f"https://github.com/{m.group(1)}" if m else ""
 
@@ -255,11 +262,11 @@ def ask_claude(text, cwd, timeout=CLAUDE_FIRST):
     try:
         r = subprocess.run(claude_cmd(text, cwd), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
-        raise WriteError(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
+        raise ClaudeDown(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
     except OSError as e:
-        raise WriteError(f"claude couldn't start: {e}") from e
-    if r.returncode != 0:
-        raise WriteError(f"claude failed: {(r.stderr or r.stdout).strip()[:300]}")
+        raise ClaudeDown(f"claude couldn't start: {e}") from e
+    if r.returncode != 0:   # signed out, offline, rate-limited, crashed: claude's trouble, not the idea's
+        raise ClaudeDown(f"claude failed: {(r.stderr or r.stdout).strip()[:300]}")
     out = r.stdout
     try:
         out = json.loads(out).get("result", out)

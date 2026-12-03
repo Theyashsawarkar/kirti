@@ -95,7 +95,6 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 .k-sinfo { padding: 14px; }
 .k-sbody { padding: 14px; }
 .k-fp-li, .k-fp-x { padding: 14px 16px; border-radius: 18px; border: 1px solid alpha(white, 0.07); background: #15171b; }
-.k-fp-x { background: black; }
 .k-av { min-width: 34px; min-height: 34px; border-radius: 99px; font-weight: 800; color: #2b1406;
   background-image: linear-gradient(145deg, @peach, #e98f5e); }
 .k-ptext { font-size: 13px; }

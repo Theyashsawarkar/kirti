@@ -150,10 +150,10 @@ def private_count():
     return privacy.count()
 
 
-def mask(text):
-    """Text with what it shouldn't show hidden (private words and secret shapes): a held
-    idea can be shown without ever putting the word on screen."""
-    return privacy.redact(text, generic=False) if text else text
+def mask_idea(idea):
+    """A held idea's (title, detail) with what it shouldn't show hidden (private words, secret
+    shapes, and for a work idea "client" and the like), exactly as `kirti ideas` shows it."""
+    return privacy.redact_idea(idea)
 
 
 # ───────── stories (a post's LinkedIn and X versions, as one thing)
@@ -259,6 +259,46 @@ def no_match(noun, query, filt="", pills=()):
     keys = (["/ starts a new search"] if query else []) + (["f changes the filter"] if filt else []) + \
         (["✕ on a pill clears it"] if pills else [])
     return f"{text}: {', '.join(keys)}." if keys else f"{text}."
+
+
+def version_actions(p):
+    """What one version offers: [(id, label, key, kind)], each key on one action only."""
+    st = p["state"]
+    if st == "unsure":
+        return [("posted", "It went out", "Space m p", "primary"), ("again", "Post again", "Space p n", "")]
+    if st in ("draft", "held"):
+        return [("approve", "Approve", "Space p a", "primary"), ("edit", "Edit", "Space p e", ""),
+                ("skip", "Skip", "Space p s", "danger")]
+    if st == "failed":
+        acts = [("approve", "Try again", "Space p a", "primary"), ("edit", "Edit", "Space p e", "")]
+        if p["site"] == "x" and x_by_hand():
+            acts += [("byhand", "Post by hand", "Space p n", ""), ("posted", "Mark posted", "Space m p", "")]
+        return [*acts, ("skip", "Skip", "Space p s", "danger")]
+    if st == "scheduled":
+        acts = [("byhand", "Post by hand", "Space p n", "primary"), ("posted", "Mark posted", "Space m p", "")] if by_hand(p) \
+            else [("now", "Post now", "Space p n", "primary")]
+        if p["scheduler"] in ("kirti", "", "hand"):
+            acts.append(("move", "Next slot", "Space p m", ""))
+        return [*acts, ("skip", "Skip", "Space p s", "danger")]
+    if st == "posted":
+        return [("open", f"Open on {SN[p['site']]}", "o", "primary"), ("copylink", "Copy link", "Space y l", "")]
+    if st == "skipped":
+        return [("restore", "Restore", "Space p r", "primary")]
+    return []
+
+
+BOTH = {"approve": "Approve both", "posted": "Mark both posted", "again": "Post both again", "byhand": "Post by hand",
+        "now": "Post both now", "move": "Next slot for both", "skip": "Skip both", "open": "Open both", "restore": "Restore both"}
+
+
+def story_actions(versions):
+    """The actions for the versions acted on: one version's own, or for several only what every one of
+    them offers (each key still on one button, doing what it says); [] when they need different things."""
+    lists = [version_actions(p) for p in versions]
+    if len(lists) == 1:
+        return lists[0]
+    common = set.intersection(*[{a[0] for a in acts} for acts in lists]) if lists else set()
+    return [(i, BOTH[i], key, kind) for i, _label, key, kind in lists[0] if i in common and i in BOTH]
 
 
 def checks(p):

@@ -50,7 +50,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti leader:normal | Space p m | Move it to the next free slot
 # keybind: Vyom/kirti leader:normal | Space p s | Skip it (asks first)
 # keybind: Vyom/kirti leader:normal | Space p e | Edit its text
-# keybind: Vyom/kirti leader:normal | Space p r | Restore it (skipped post, dropped idea)
+# keybind: Vyom/kirti leader:normal | Space p r | Restore the post or idea
 # keybind: Vyom/kirti leader:normal | Space p w | Write the idea's posts (Ideas)
 # keybind: Vyom/kirti leader:normal | Space p d | Drop the idea (Ideas)
 # keybind: Vyom/kirti leader:normal | Space p l | Move the idea down a week (Ideas)
@@ -109,7 +109,7 @@ LEADER = [
     B(" pm", "post:move", "Move it to the next free slot"),
     B(" ps", "post:skip", "Skip it (asks first)"),
     B(" pe", "post:edit", "Edit its text"),
-    B(" pr", "post:restore", "Restore it (skipped post, dropped idea)"),
+    B(" pr", "post:restore", "Restore the post or idea"),
     B(" pw", "write", "Write the idea's posts (Ideas)"),
     B(" pd", "idea:drop", "Drop the idea (Ideas)"),
     B(" pl", "idea:later", "Move the idea down a week (Ideas)"),

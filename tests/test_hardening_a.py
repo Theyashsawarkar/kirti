@@ -394,6 +394,8 @@ class Auto(Hard):
         def write_idea(con, iid, at=None, deadline=None):
             self.tried.append(iid)
             self.deadlines.append(deadline)
+            if iid in self.raises:
+                raise self.raises[iid]
             if iid in self.broken:
                 raise WriteError("no repo to read")
             con.execute("UPDATE ideas SET state='written' WHERE id=?", (iid,))
@@ -401,7 +403,7 @@ class Auto(Hard):
             con.commit()
             return []
         cli.write_idea = write_idea
-        self.broken = set()
+        self.broken, self.raises = set(), {}
 
     def tearDown(self):
         cli.write_idea, cli.harvest.harvest = self.real
@@ -684,12 +686,17 @@ class Round2(Hard):
         con = db.connect()
         db.add_post(con, topic="t", site="linkedin", text="A", state="draft")
         con.close()
-        os.environ["INVOCATION_ID"] = "made-up"
-        self.old.setdefault("INVOCATION_ID", None)
+        real = Path.read_text   # this run is inside an old timer's unit (its cgroup says so)
+
+        def read(path, *k, **kw):
+            if str(path) == "/proc/self/cgroup":
+                return "0::/user.slice/user@1000.service/app.slice/kirti-publish@1.service\n"
+            return real(path, *k, **kw)
+        Path.read_text = read
         try:
             out, _, _ = self.run2("publish", "1")          # what the old unit runs
         finally:
-            os.environ.pop("INVOCATION_ID")
+            Path.read_text = real
         self.assertEqual(self.post()["state"], "draft")
         self.assertIn("nothing to do", out)
         self.assertIn("publish --timer %i", (units / "kirti-publish@.service").read_text())
@@ -762,6 +769,144 @@ class Round2(Hard):
             _, err, code = self.run2(*argv)
             self.assertEqual(code, 1, argv)
             self.assertTrue(err.startswith("kirti: "), (argv, err))
+
+
+class Round3(Auto):
+    """The daily run puts an idea off only for trouble of its own."""
+
+    def put_off(self):
+        con = db.connect()
+        try:
+            return [r[0] for r in con.execute("SELECT id FROM ideas WHERE not_before!='' ORDER BY id")]
+        finally:
+            con.close()
+
+    def test_no_time_left_puts_nothing_off(self):
+        a, b = self.idea("a", tool="one"), self.idea("b", tool="two")
+        self.raises = {a: cli.NoTime("not enough time left in this run to write it")}
+        out, err, code = self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, code, self.put_off()), ([a], 0, []))
+        self.assertIn("wait for the next run", out)
+        self.assertEqual(err, "")
+        self.assertNotIn(b, self.tried)
+
+    def test_claude_down_stops_after_one_and_puts_nothing_off(self):
+        a, _b = self.idea("a", tool="one"), self.idea("b", tool="two")
+        self.raises = {a: cli.ClaudeDown("claude couldn't start")}
+        _, err, code = self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, code, self.put_off()), ([a], 1, []))
+        self.assertIn("nothing was put off", err)
+
+    def test_an_idea_another_run_is_writing_isnt_put_off(self):
+        a, b = self.idea("a", tool="one"), self.idea("b", tool="two")
+        con = db.connect()
+        con.execute("UPDATE ideas SET state='writing' WHERE id=?", (a,))
+        con.commit()
+        con.close()
+        self.raises = {a: WriteError(f"idea {a} is writing (another run is writing it)")}
+        self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, self.put_off()), ([b], []))
+
+    def test_the_ideas_own_trouble_still_puts_it_off(self):
+        a, b = self.idea("a", tool="one"), self.idea("b", tool="two")
+        self.broken = {a}
+        self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, self.put_off()), ([a, b], [a]))
+
+    def test_reach_reading_has_a_time_cap_inside_the_budget(self):
+        seen = {}
+        real = cli.tracker.track
+        cli.tracker.track = lambda con, deadline=None, **k: seen.setdefault("cap", deadline) and {}
+        try:
+            self.run2("auto")
+        finally:
+            cli.tracker.track = real
+        left = seen["cap"] - time.monotonic()
+        self.assertTrue(cli.TRACK_BUDGET - 60 < left <= cli.TRACK_BUDGET, left)   # the time left, capped
+        self.assertGreater(cli.AUTO_BUDGET, cli.writer.WORST_CASE + cli.TRACK_BUDGET)
+        self.assertLess(cli.AUTO_BUDGET, cli.slots.AUTO_TIMEOUT_MIN * 60)
+
+    def test_reach_is_read_after_writing_even_when_writing_fails(self):
+        order = []
+        real = cli.tracker.track
+        cli.tracker.track = lambda con, deadline=None, **k: order.append("track") or {}
+        a = self.idea("a", tool="one")
+        self.raises = {a: cli.ClaudeDown("claude couldn't start")}
+        try:
+            _, _, code = self.run2("auto")
+        finally:
+            cli.tracker.track = real
+        self.assertEqual((self.tried, order, code), ([a], ["track"], 1))
+
+    def test_an_old_daily_unit_gets_the_longer_limit(self):
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "kirti-auto.service").write_text("[Service]\nExecStart=kirti auto\nTimeoutStartSec=30min\n")
+        self.run2("status")
+        self.assertIn(f"TimeoutStartSec={cli.slots.AUTO_TIMEOUT_MIN}min", (units / "kirti-auto.service").read_text())
+
+    def test_a_browser_deadline_stops_calls(self):
+        with sutra.Browser(deadline=time.monotonic() - 1) as b, \
+                self.assertRaisesRegex(sutra.SutraError, "out of time"):
+            b.call("tabs")
+
+
+class Round3Units(Hard):
+    def old_unit(self):
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        units.mkdir(parents=True, exist_ok=True)
+        (units / "kirti-publish@.service").write_text("[Service]\nExecStart=kirti publish %i\n")
+        return units
+
+    def test_the_windows_publish_under_a_systemd_service_is_not_a_timer(self):
+        self.old_unit()
+        self.scheduled()
+        self.scheduled()
+        con = db.connect()
+        db.update_post(con, 2, state="unsure")
+        con.close()
+        os.environ["INVOCATION_ID"] = "made-up"   # the Vyom daemon is a systemd user service
+        self.old.setdefault("INVOCATION_ID", None)
+        try:
+            for argv, pid in ((("publish", "1", "--force"), 1), (("publish", "2", "--again"), 2)):
+                self.old_unit()
+                _, err, code = self.run2(*argv)
+                self.assertEqual((code, self.post(pid)["state"]), (0, "posted"), err)
+        finally:
+            os.environ.pop("INVOCATION_ID")
+
+    def test_only_a_bare_publish_in_a_publish_units_cgroup_is_a_legacy_timer(self):
+        a = cli.argparse.Namespace(cmd="publish", id="7", force=False, dry_run=False, again=False, timer=False)
+        real = Path.read_text
+
+        def cgroup(text):
+            def read(self, *k, **kw):
+                return text if str(self) == "/proc/self/cgroup" else real(self, *k, **kw)
+            return read
+        try:
+            Path.read_text = cgroup("0::/user.slice/user@1000.service/app.slice/kirti-publish@7.service\n")
+            self.assertTrue(cli._legacy_publish_unit(a))
+            Path.read_text = cgroup("0::/user.slice/user@1000.service/app.slice/vyom.service\n")
+            self.assertFalse(cli._legacy_publish_unit(a))
+            Path.read_text = cgroup("0::/user.slice/user@1000.service/app.slice/kirti-publish@7.service\n")
+            self.assertFalse(cli._legacy_publish_unit(cli.argparse.Namespace(**{**vars(a), "force": True})))
+        finally:
+            Path.read_text = real
+
+    def test_an_unwritable_units_folder_breaks_nothing_else(self):
+        units = self.old_unit()
+        units.chmod(0o500)
+        try:
+            _, err, code = self.run2("status")
+            self.assertEqual((code, err), (0, ""))
+            _, err, code = self.run2("add", "--site", "linkedin", "--topic", "t", "--text", "body")
+            self.assertEqual(code, 1)
+            self.assertIn("couldn't", err)
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(self.post(1)["state"], "draft")
+            self.assertIn("couldn't rewrite the timer units", self.run2("doctor")[0])
+        finally:
+            units.chmod(0o700)
 
 
 if __name__ == "__main__":

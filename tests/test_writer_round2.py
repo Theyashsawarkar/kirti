@@ -112,7 +112,7 @@ class Claims(WriterEnv):
 
     def test_a_reused_pid_isnt_the_claimer(self):
         iid = self.idea()
-        live = subprocess.Popen(["sleep", "30"])
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "kirti"])   # looks like a run
         try:
             self.claim(iid, live.pid, start="12345")          # same pid, another process
             self.run_cli("restore", str(iid))
@@ -123,6 +123,68 @@ class Claims(WriterEnv):
         finally:
             live.kill()
             live.wait()
+
+    def test_a_process_that_isnt_kirti_isnt_the_claimer(self):
+        iid = self.idea()
+        other = subprocess.Popen(["sleep", "30"])
+        try:
+            self.claim(iid, other.pid)                        # right pid and start time, but not a Kīrti run
+            self.run_cli("ideas")
+            self.assertEqual(self.state(iid), "waiting")
+        finally:
+            other.kill()
+            other.wait()
+
+    def start_writing(self, iid, sleep="3"):
+        env = {**os.environ, "FAKE_CLAUDE_SLEEP": sleep}
+        p = subprocess.Popen([*KIRTI, "write", str(iid)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True)
+        for _ in range(200):
+            if self.clog.exists():
+                break
+            time.sleep(0.05)
+        return p
+
+    def test_a_suspended_write_isnt_taken_for_dead(self):
+        iid = self.idea()
+        first = self.start_writing(iid)
+        con = db.connect()
+        c = json.loads(db.setting(con, f"writing.{iid}"))
+        c["at"] = "2026-01-01T00:00:00"                        # the clock jumped: a two-day suspend
+        db.set_setting(con, f"writing.{iid}", json.dumps(c))
+        self.assertIn("another run is writing it", str(self._write_error(iid)))
+        _, err = first.communicate(timeout=60)
+        self.assertEqual(first.returncode, 0, err)
+        con = db.connect()
+        self.assertEqual(con.execute("SELECT COUNT(*) FROM posts").fetchone()[0], 2)   # one story
+        self.assertEqual(self.state(iid), "written")
+        self.assertEqual(db.setting(con, f"writing.{iid}"), "")
+
+    def _write_error(self, iid):
+        try:
+            cli.write_idea(db.connect(), iid)
+        except writer.WriteError as e:
+            return e
+        return ""
+
+    def test_a_run_whose_claim_was_taken_over_holds_its_story(self):
+        iid = self.idea()
+        first = self.start_writing(iid)
+        other = json.dumps({"pid": 999999, "start": "1", "at": db.now()})
+        db.set_setting(db.connect(), f"writing.{iid}", other)   # as if a second run took it over meanwhile
+        _, err = first.communicate(timeout=60)
+        self.assertIn("another run took this idea over", err)
+        con = db.connect()
+        self.assertEqual({r[0] for r in con.execute("SELECT state FROM posts")}, {"held"})
+        self.assertEqual(self.state(iid), "writing")            # left to the run that holds it
+        self.assertEqual(db.setting(con, f"writing.{iid}"), other)   # its key isn't ours to delete
+        self.assertFalse(self.sysd.exists())
+
+    def test_leftover_claim_keys_are_cleared(self):
+        iid = self.idea()
+        db.set_setting(db.connect(), f"writing.{iid}", json.dumps({"pid": 1, "start": "1", "at": db.now()}))
+        self.run_cli("ideas")
+        self.assertEqual(db.setting(db.connect(), f"writing.{iid}"), "")
 
     def test_sigterm_while_writing_puts_the_idea_back(self):
         iid = self.idea()
@@ -142,10 +204,22 @@ class Claims(WriterEnv):
 
     def test_a_short_deadline_refuses_before_claiming(self):
         iid = self.idea()
-        with self.assertRaises(writer.WriteError):
+        with self.assertRaises(writer.NoTime):
             cli.write_idea(db.connect(), iid, deadline=time.monotonic() + 60)
         self.assertEqual(self.state(iid), "waiting")
         self.assertLess(writer.WORST_CASE, 1800 - 300)       # well inside the window's and auto's 30 minutes
+
+    def test_claude_failing_is_claude_down_and_junk_is_not(self):
+        iid = self.idea()
+        os.environ["FAKE_CLAUDE_EXIT"] = "1"
+        self.old.setdefault("FAKE_CLAUDE_EXIT", None)
+        with self.assertRaises(writer.ClaudeDown):
+            cli.write_idea(db.connect(), iid)
+        os.environ.pop("FAKE_CLAUDE_EXIT")
+        (self.t / "drafts.json").write_text(json.dumps(["no json here", "still none"]))
+        with self.assertRaises(writer.WriteError) as cm:
+            cli.write_idea(db.connect(), iid)
+        self.assertNotIsInstance(cm.exception, writer.ClaudeDown)
 
     def test_the_writer_skips_the_retry_when_time_is_short(self):
         bad = {"topic": "t", "linkedin": "x" * 4000, "x": "short", "card": {"title": "t", "points": []}}

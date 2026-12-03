@@ -32,7 +32,7 @@ from . import (
 from .publish import SITES, PublishError, x_enabled
 from .sutra import Browser, Stopped, SutraError
 from .sutra import _cmd as sutradhar_cmd
-from .writer import WriteError
+from .writer import ClaudeDown, NoTime, WriteError
 
 SORTS = {
     "newest": "COALESCE(NULLIF(posted_at,''), NULLIF(slot,''), created) DESC, id DESC",
@@ -45,7 +45,8 @@ SORTS = {
 
 _OPEN = []                              # the store's connections this run opened; main() closes them
 STALE_POSTING = timedelta(minutes=40)   # longer than any run may take (TimeoutStartSec=30min)
-AUTO_BUDGET = 25 * 60                   # what the daily run may use of its unit's 30 minutes
+AUTO_BUDGET = (slots.AUTO_TIMEOUT_MIN - 3) * 60   # the daily run's own deadline, 3 min before its unit's
+TRACK_BUDGET = 5 * 60                   # reading reach (after writing) may use at most this
 READY = ("scheduled", "draft", "failed")   # what `kirti publish` takes (unsure only with --again)
 
 
@@ -646,6 +647,18 @@ def _move_late(con, p):
     print(f"#{pid}: missed its slot, moved to {slots.fmt(slot)}")
 
 
+def _legacy_publish_unit(a):
+    """True when this run is an old timer's unit (it runs a bare `kirti publish ID`), not the window
+    or the user: only the bare form counts, and the process must be in a kirti-publish@ unit's cgroup
+    (when /proc/self/cgroup can't be read: the bare form inside some systemd unit)."""
+    if a.cmd != "publish" or a.force or a.dry_run or a.again or a.timer or not str(a.id).isdigit():
+        return False
+    try:
+        return "kirti-publish@" in Path("/proc/self/cgroup").read_text()
+    except OSError:
+        return bool(os.environ.get("INVOCATION_ID"))
+
+
 def cmd_publish(a):
     ref, _, stamp = str(a.id).partition("-")
     if not ref.isdigit() or (stamp and (not a.timer or not re.fullmatch(r"\d{12}", stamp))):
@@ -793,7 +806,10 @@ def _repo_for(con, idea):
     return None
 
 
-WRITE_STALE = timedelta(seconds=writer.WORST_CASE + 600)   # a 'writing' claim older than this is a dead run's
+WRITE_STALE = timedelta(seconds=writer.WORST_CASE + 600)   # only for a claim without a process start time
+# The claim key still names this run (its pid and process start), whatever else in it changed.
+OWNED = "json_extract(value,'$.pid')=? AND json_extract(value,'$.start')=?"
+MINE = f"EXISTS (SELECT 1 FROM settings WHERE key=? AND {OWNED})"
 
 
 def _pid_start(pid):
@@ -806,16 +822,23 @@ def _pid_start(pid):
 
 
 def _claim_live(con, iid):
-    """True while the run that claimed idea `iid` for writing is still going."""
+    """True while the run that claimed idea `iid` for writing is still going: told by its pid,
+    process start time and command line, never by the clock (a laptop suspend can stop a live
+    write for hours). Only a claim without a start time falls back to the pid and WRITE_STALE."""
     try:
         c = json.loads(db.setting(con, f"writing.{iid}") or "{}")
-        at = datetime.fromisoformat(c["at"])
         pid = int(c["pid"])
     except (ValueError, KeyError, TypeError):
         return False   # no claim record: a run from before claims, or a broken one
-    if datetime.now() - at > WRITE_STALE:
+    if pid == os.getpid():
+        return True
+    alive = _run_alive(pid, c.get("start", ""))
+    if alive is not None:
+        return alive
+    try:
+        return _alive(pid) and datetime.now() - datetime.fromisoformat(c["at"]) <= WRITE_STALE
+    except (ValueError, KeyError, TypeError):
         return False
-    return pid == os.getpid() or (_alive(pid) and _pid_start(pid) == c.get("start", ""))
 
 
 def recover_writing(con):
@@ -829,6 +852,10 @@ def recover_writing(con):
             back.append(iid)
         con.execute("DELETE FROM settings WHERE key=?", (f"writing.{iid}",))
         con.commit()
+    # claim keys left behind (their idea isn't being written any more)
+    con.execute("DELETE FROM settings WHERE key LIKE 'writing.%' AND CAST(substr(key, 9) AS INTEGER) NOT IN "
+                "(SELECT id FROM ideas WHERE state='writing')")
+    con.commit()
     return back
 
 
@@ -848,20 +875,21 @@ def write_idea(con, iid, at=None, deadline=None):
     if deadline is not None:
         budget = min(budget, deadline - time.monotonic() - (writer.WORST_CASE - writer.CLAUDE_BUDGET))
         if budget < writer.RETRY_MIN:
-            raise WriteError("not enough time left in this run to write it")
+            raise writer.NoTime("not enough time left in this run to write it")
     if con.execute("UPDATE ideas SET state='writing' WHERE id=? AND state='waiting'", (iid,)).rowcount != 1:
         con.commit()
         now = con.execute("SELECT state FROM ideas WHERE id=?", (iid,)).fetchone()
         raise WriteError(f"idea {iid} is {now['state'] if now else 'gone'}"
                          + (" (another run is writing it)" if now and now["state"] == "writing" else ""))
-    claim = {"pid": os.getpid(), "start": _pid_start(os.getpid()), "at": datetime.now().isoformat(timespec="seconds")}
+    key = f"writing.{iid}"
+    me = (os.getpid(), _pid_start(os.getpid()))
     con.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (f"writing.{iid}", json.dumps(claim)))
+                (key, json.dumps({"pid": me[0], "start": me[1], "at": datetime.now().isoformat(timespec="seconds")})))
     con.commit()
     done = False
     old_term = _catch_sigterm()   # SIGTERM (the window's or systemd's time limit) unwinds, so the claim is undone
     try:
-        made = _write_claimed(con, idea, at, budget)
+        made = _write_claimed(con, idea, at, budget, me=me)
         done = True
         return made
     except BaseException as e:
@@ -871,17 +899,18 @@ def write_idea(con, iid, at=None, deadline=None):
         raise
     finally:
         _restore_sigterm(old_term)
-        if not done:
-            con.execute("UPDATE ideas SET state='waiting' WHERE id=? AND state='writing'", (iid,))
-        con.execute("DELETE FROM settings WHERE key=?", (f"writing.{iid}",))
+        if not done:   # only while the claim is still this run's: another run may have taken it over
+            con.execute(f"UPDATE ideas SET state='waiting' WHERE id=? AND state='writing' AND {MINE}", (iid, key, *me))
+        con.execute(f"DELETE FROM settings WHERE key=? AND {OWNED}", (key, *me))
         con.commit()
 
 
-def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET):
+def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
     """Write an idea's story: both versions go in together (with the idea marked written) or not at
     all; slots are chosen for both before any timer starts, and if a timer won't start, the ones
     started are taken down and both versions are kept held (the writer's text is never lost, and
-    writing again can't schedule a second copy)."""
+    writing again can't schedule a second copy). If this run's claim was taken over meanwhile (it
+    looked dead), the idea isn't marked again and both versions are held: never two stories out."""
     iid = idea["id"]
     repo = _repo_for(con, idea)
     if not repo or not repo.exists():
@@ -916,7 +945,12 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET):
     source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
               "guesses": draft.get("guesses", [])}
     made = []
-    try:
+    try:   # the idea first: this takes the write lock, so the claim check and the posts are one step
+        mine = con.execute(f"UPDATE ideas SET state='written' WHERE id=? AND state='writing' AND {MINE}",
+                           (iid, f"writing.{iid}", *me)).rowcount == 1
+        if not mine:
+            state, why = "held", ("another run took this idea over while this one was stopped (a suspend?): "
+                                  "check its other story before approving this one")
         for site in sites:
             pid = db.add_post(con, topic=draft["topic"].strip() or idea["title"], site=site, text=draft[site].strip(),
                               kind=idea["kind"], tool=idea["tool"], image=image, state="draft", source=source,
@@ -924,12 +958,13 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET):
             made.append(pid)
             if state == "held":
                 db.update_post(con, pid, state="held", held_reason=why, commit=False)
-        con.execute("UPDATE ideas SET state='written' WHERE id=?", (iid,))
-        db.event(con, "idea", iid, "written", posts=made, state=state)
+        db.event(con, "idea", iid, "written" if mine else "written again (held)", posts=made, state=state)
         con.commit()
     except BaseException:
         con.rollback()
         raise
+    if not mine:
+        _warn(f"idea #{iid}: {why}")
     if state != "scheduled":
         for site, pid in zip(sites, made):
             print(f"#{pid} {site}: held: {why}" if state == "held"
@@ -1027,7 +1062,7 @@ def cmd_auto(a):
             return slots.auto_timer(install=a.install)
         except slots.ArmError as e:
             _die(str(e))
-    deadline = time.monotonic() + AUTO_BUDGET   # its unit stops it at 30 min (TimeoutStartSec)
+    deadline = time.monotonic() + AUTO_BUDGET   # its unit stops it at 40 min (TimeoutStartSec)
     old_term = _catch_sigterm()   # a SIGTERM unwinds (a claimed idea is let go), never kills mid-write
     try:
         _auto(a, deadline)
@@ -1041,11 +1076,26 @@ def _auto(a, deadline):
     level = db.setting(con, "auto_level")
     made = harvest.harvest(con)
     print(f"harvest: {len(made)} new idea(s)")
+    outcome = None
+    try:   # writing first: the writer keeps its worst case; reach is read with the time left after it
+        _write_best(con, level, deadline)
+    except SystemExit as e:
+        outcome = e
     if a.track:
-        try:
-            print(f"reach: read {len(tracker.track(con))} posted version(s)")
-        except (SutraError, Stopped) as e:
-            print(f"reach: not read ({e})")
+        cap = min(deadline, time.monotonic() + TRACK_BUDGET)
+        if cap - time.monotonic() < 30:
+            print("reach: not read (too little time left in this run)")
+        else:
+            try:
+                print(f"reach: read {len(tracker.track(con, deadline=cap))} posted version(s)")
+            except (SutraError, Stopped) as e:
+                print(f"reach: not read ({e})")
+    if outcome is not None:
+        raise outcome
+
+
+def _write_best(con, level, deadline):
+    """The best idea that may be written today, written (or why not)."""
     if level == "off":
         return print("auto_level is off: nothing written")
     now = datetime.now()
@@ -1077,11 +1127,21 @@ def _auto(a, deadline):
         try:
             write_idea(con, idea["id"], deadline=deadline)
             return
-        except (SystemExit, WriteError) as e:
+        except NoTime as e:      # the run's own budget: no idea is to blame
+            con.rollback()
+            return print(f"not written: {e}; the ideas wait for the next run")
+        except (ClaudeDown, ScheduleError) as e:   # claude or the timers, not the idea: stop, put nothing off
+            con.rollback()
+            _die(f"not written: {e}; nothing was put off, the next run tries again")
+        except (SystemExit, WriteError) as e:     # the idea's own trouble (no repo, private, unusable answer)
             msg = str(e.code if isinstance(e, SystemExit) else e)
             if isinstance(e, SystemExit) and e.code in (0, None):
                 return
             con.rollback()
+            st = con.execute("SELECT state FROM ideas WHERE id=?", (idea["id"],)).fetchone()
+            if not st or st["state"] != "waiting":   # another run has it (or it's gone): not its fault
+                _warn(f"idea #{idea['id']} not written ({msg.removeprefix('kirti: ')}); trying the next")
+                continue
             con.execute("UPDATE ideas SET not_before=? WHERE id=?",
                         ((now + timedelta(days=7)).isoformat(timespec="seconds"), idea["id"]))
             db.event(con, "idea", idea["id"], "put off", error=msg[:500])
@@ -1275,7 +1335,7 @@ def cmd_track(a):
 
 
 def cmd_idea_state(a):
-    """drop / later / restore an idea (the window's Drop, Later, Bring it back)."""
+    """drop / later / restore an idea (the window's Drop, Later, Restore)."""
     con = _con()
     recover_writing(con)   # a killed run's 'writing' idea is waiting again, so restore takes it
     bad = False
@@ -1346,7 +1406,7 @@ def cmd_ideas(a):
     rows = con.execute(sql, args).fetchall()
     for r in rows:
         tag = f"{r['state']:<8} " if a.state == "all" else ""
-        title = privacy.redact(r["title"], generic=r["kind"] == "work") if r["state"] == "held" else r["title"]
+        title = privacy.redact_idea(r)[0] if r["state"] == "held" else r["title"]
         print(f"{r['id']:>4}  {tag}{r['kind']:<8} {r['score']:>3}  {title}")
     if not rows:
         what = "" if a.state == "all" else f" {a.state}"
@@ -1422,6 +1482,9 @@ def cmd_doctor(a):
         ok = False
     if not db.setting(con, "x_handle"):
         print("✗ x_handle unset: `kirti set x_handle <handle>` (to find the X post's link)")
+        ok = False
+    if getattr(a, "template_problem", ""):
+        print(f"✗ {a.template_problem}")
         ok = False
     sys.exit(0 if ok else 1)
 
@@ -1626,9 +1689,10 @@ def main(argv=None):
     # A timer armed by an older Kīrti runs a unit that says plain `kirti publish ID`: rewrite the
     # unit templates (later runs say --timer), and treat this run, if it is that unit, as a timer.
     stale = slots.templates_stale()
-    if stale:
-        slots.refresh_templates()
-    a.legacy_unit = stale and a.cmd == "publish" and bool(os.environ.get("INVOCATION_ID"))
+    a.template_problem = (slots.refresh_templates() if stale else "") or slots.refresh_auto_unit()
+    if a.template_problem and a.cmd in ("publish", "add", "move", "approve"):   # where a timer matters
+        _warn(a.template_problem)
+    a.legacy_unit = stale and _legacy_publish_unit(a)
     try:
         a.fn(a)
     except KeyboardInterrupt:

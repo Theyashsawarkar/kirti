@@ -36,6 +36,12 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - Migrations run once in a write transaction; harvest never holds the store while git runs; `list --sort reach` works; LIKE wildcards match as themselves; ideas are ordered as the daily run picks them, everywhere.
 - Window: a post's actions sit in a full-width footer and no sheet overflows (the walk checks 48 sheets); long commands are never killed from the window; covers name each version when they differ; X by hand shown as such; footer keys and banners follow the Ideas filter; the status strip never covers the page; an editable X handle in Accounts; no edit mode where nothing is editable; empty searches name search and filter.
 
+**Round 3**
+- The daily run puts an idea off only for its own trouble (no repo, private repo, unusable answer); out of time leaves every idea for tomorrow; claude down (offline, signed out, timed out) stops after one try. It writes first, then reads reach with the time left (up to 5 min); its unit allows 40 minutes (older units updated on the next run).
+- A write paused by a suspend isn't taken for dead (judged by pid, start time and command line, not the clock); a run that finds its idea taken over holds its story instead of scheduling a copy; leftover claims are cleaned up, also from the window, and Restore works on a stuck "writing" idea.
+- The window's Post now / Post again under Vyom's systemd service aren't mistaken for an old timer; an unwritable units folder no longer breaks unrelated commands.
+- A post's keys do exactly what its buttons show; "Both versions" offers only what both can do (Tab picks one for the rest). Held work ideas hide generic words like the CLI. No empty status band. "Restore" everywhere. X's preview uses the graphite card.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

@@ -176,6 +176,7 @@ class Plugin(Base):
         self._ledger_seen = 0.0
         self._note = None          # (text, kind): Kīrti's own status line, beside the footer's keys
         self._note_w = None
+        self._strip = None
         self._note_timer = 0
         self._typing = None        # Settings: the text field being typed in (x_handle)
         self._field_entry = None
@@ -226,6 +227,16 @@ class Plugin(Base):
             log.warning("kirti: network ledger not read: %s", e)
         con = db.connect()
         try:
+            stuck = con.execute("SELECT COUNT(*) FROM ideas WHERE state='writing'").fetchone()[0]
+        finally:
+            con.close()
+        if stuck and not self.writing:   # a write that was killed: `kirti ideas` takes its claim back (a live one keeps it)
+            try:
+                subprocess.run(kirti("ideas", "--state", "writing"), capture_output=True, text=True, check=False, timeout=60)
+            except (OSError, subprocess.SubprocessError) as e:
+                log.warning("kirti: stuck writes not recovered: %s", e)
+        con = db.connect()
+        try:
             posts = [dict(r) for r in con.execute("SELECT * FROM posts ORDER BY id")]
             people = [dict(r) for r in con.execute("SELECT * FROM people")]
             ideas = [dict(r) for r in con.execute("SELECT * FROM ideas")]
@@ -240,7 +251,7 @@ class Plugin(Base):
             con.close()
         for i in ideas:   # a held idea is shown with its private words hidden (never the words themselves)
             if i["state"] == "held":
-                i["title"], i["detail"] = M.mask(i["title"]), M.mask(i["detail"] or "")
+                i["title"], i["detail"] = M.mask_idea(i)
         auto_on = (slots.paths.units_dir() / "kirti-auto.timer").exists()
         return {"posts": posts, "stories": M.stories(posts), "people": people, "ideas": ideas, "settings": settings,
                 "sent": sent, "sent_week": sent_week, "net": M.read_net(), "private": M.private_count(), "auto_on": auto_on}
@@ -297,6 +308,8 @@ class Plugin(Base):
         if kind in ("ok", "bad"):
             w.add_css_class(kind)
         w.set_visible(bool(text))
+        if self._strip is not None:
+            self._strip.set_visible(bool(text))
 
     def _note_widget(self):
         dot = L("●", "k-tdot")
@@ -319,8 +332,10 @@ class Plugin(Base):
         page = {"Home": self._home, "Posts": self._posts, "Network": self._network, "Ideas": self._ideas,
                 "Settings": self._settings}[self.tab]()
         grow(page, True, True)
-        strip = Gtk.Box()          # the status line's own room: it never covers what the page shows
+        strip = Gtk.Box()          # the status line's own room while it shows: it never covers the page
         strip.set_size_request(-1, self.NOTE_H)
+        strip.set_visible(bool(self._note))
+        self._strip = strip
         body = V(page, strip, spacing=4, cls="kirti")
         grow(body, True, True)
         body_h = int(self.height * self.scale) - 104
@@ -1007,38 +1022,64 @@ class Plugin(Base):
         return [s.v[x] for x in (SITES if self.scope == "both" else (self.site,)) if x in s.v]
 
     def _story_actions(self, s):
+        acts = M.story_actions(self._targets(s))
+        if not acts:
+            if self.scope == "both":
+                return W("The two versions need different things: Tab picks one, then act on it.", "k-tiny", chars=60)
+            return L("")
+        return self._actbar([(label, lambda i=i: self._act(s, i), kind, key) for i, label, key, kind in acts], per_row=4)
+
+    def _act_key(self, key):
+        """A key on a post does what its button says, or says why there's nothing to do."""
+        s = self._current()
+        if not isinstance(s, Story):
+            self._say("Open a post first (Posts, Enter)", "", 3)
+            return
+        if not self.sheet:
+            self.site, self.scope = ("linkedin" if "linkedin" in s.v else "x"), "this"
+        act = next((a for a in M.story_actions(self._targets(s)) if a[2] == key), None)
+        if act:
+            self._act(s, act[0])
+        elif self.scope == "both":
+            self._say("Not for both versions: Tab picks one", "", 4)
+        else:
+            self._say(f"Nothing for {key} on this version", "", 3)
+
+    def _act(self, s, what):
+        """Run one of a post's actions on the versions acted on (this one or both)."""
         tg = self._targets(s)
-        who = "both" if self.scope == "both" else SN[self.site]
-        st = {p["state"] for p in tg}
-        acts = []
-        if "unsure" in st:
-            acts.append(("It went out", lambda: self.v_mark(1, "posted"), "primary", "Space m p"))
-            acts.append(("Post again", lambda: self.v_post(1, "again"), "", "Space p n"))
-        if st & {"draft", "held"}:
-            acts.append(("Approve both" if self.scope == "both" else "Approve", lambda: self.v_post(1, "approve"), "" if acts else "primary", "Space p a"))
-        if "failed" in st:
-            acts.append(("Try again", lambda: self.v_post(1, "approve"), "" if acts else "primary", "Space p a"))
-        if st & {"draft", "held", "failed"}:
-            acts.append(("Edit", lambda: self.v_post(1, "edit"), "", "Space p e"))
-        by_hand = any(M.by_hand(p) or (not X_POSTS and p["site"] == "x" and p["state"] == "failed") for p in tg)
-        auto_now = any(p["state"] == "scheduled" and not M.by_hand(p) for p in tg)
-        if auto_now:
-            sites = " and ".join(SN[p["site"]] for p in tg if p["state"] == "scheduled" and not M.by_hand(p))
-            acts.append(("Post now" if len(tg) == 1 else f"Post {sites} now", lambda: self.v_post(1, "now"), "" if acts else "primary", "Space p n"))
-        if by_hand:
-            acts.append(("Post by hand", lambda: self.v_post(1, "byhand"), "" if acts else "primary",
-                         "" if auto_now else "Space p n"))
-            acts.append(("Mark posted", lambda: self.v_mark(1, "posted"), "", "Space m p"))
-        if "scheduled" in st:
-            acts.append(("Next slot", lambda: self.v_post(1, "move"), "", "Space p m"))
-        if st & {"draft", "held", "scheduled", "failed"}:
-            acts.append(("Skip" if self.scope == "this" else "Skip both", lambda: self.v_post(1, "skip"), "danger", "Space p s"))
-        if not acts and "posted" in st:
-            acts.append((f"Open {who if self.scope == 'both' else 'on ' + who}", lambda: self.v_open(1, ""), "primary", "o"))
-            acts.append(("Copy link", lambda: self.v_copy(1, "link"), "", "Space y l"))
-        if not acts and "skipped" in st:
-            acts.append(("Restore as draft", lambda: self.v_post(1, "restore"), "primary", "Space p r"))
-        return self._actbar(acts, per_row=4) if acts else L("")
+        ids = [p["id"] for p in tg]
+        names = " and ".join(SN[p["site"]] for p in tg)
+        if what == "approve":
+            self._do("approve", *ids)
+        elif what == "move":
+            for i in ids:
+                self._do("move", i, "--at", "next")
+        elif what == "now":
+            self.confirm(f"Post {names} now?", lambda: [self._do("publish", i, "--force") for i in ids])
+        elif what == "again":
+            self.confirm(f"Post {names} again? Look on the site first: if it went out, this posts it twice.",
+                         lambda: [self._do("publish", i, "--again") for i in ids])
+        elif what == "byhand":
+            p = next((p for p in tg if p["site"] == "x"), None)
+            if p:
+                Gdk.Display.get_default().get_clipboard().set(p["text"])
+                self._open("https://x.com/compose/post")
+                self._say("X's text is copied: paste it in X and post, then Mark posted (Space m p)", "ok", 8)
+        elif what == "posted":
+            self._do("mark-posted", *ids)
+        elif what == "skip":
+            self.confirm(f"Skip {names}? {'Neither will' if len(ids) > 1 else 'It won’t'} go out.", lambda: self._do("skip", *ids))
+        elif what == "restore":
+            for i in ids:
+                self._do("move", i, "--at", "draft")
+        elif what == "edit":
+            self._say(f"Edit it in a terminal: kirti show {ids[0]} (an editor view is next)", "", 6)
+        elif what == "open":
+            for p in tg:
+                self._open_link(p["url"])
+        elif what == "copylink":
+            self.v_copy(1, "link")
 
     def _set_site(self, x):
         self.site = x
@@ -1400,8 +1441,8 @@ class Plugin(Base):
                                                  "Restore puts it back in Waiting once you've taken them out; Drop removes it.",
                                                  "k-notet", chars=44), spacing=10, cls="k-note-yellow"))
         elif work:
-            becomes.append(H(icon("work", 16), W("A work lesson: Kīrti doesn't write about work. Write it yourself (kirti add); "
-                                                 "it's checked for private names before it goes out.", "k-notet", chars=44),
+            becomes.append(H(icon("work", 16), W("A work lesson: Kīrti doesn't write about work, so this one is yours to write. "
+                                                 "Whatever you post is checked for private names first.", "k-notet", chars=44),
                              spacing=10, cls="k-note-gray"))
         else:
             for sm, cls_, t, sub in (("in", "k-li", "LinkedIn post", "the full story; its opening fits before “see more”"),
@@ -1417,8 +1458,10 @@ class Plugin(Base):
         body = H(grow(facts), grow(becomes), spacing=22, cls="k-ibody")
         body.set_homogeneous(True)
         acts = []
-        if self._writing(i):
+        if self.writing == i["id"]:
             pass
+        elif self._writing(i):   # written elsewhere, or a write that was killed: Restore takes it back
+            acts = [("Restore", lambda: self._idea_do("restore", i["id"]), "", "Space p r")]
         elif held:
             acts = [("Restore", lambda: self._idea_do("restore", i["id"]), "primary", "Space p r"),
                     ("Drop", lambda: self._idea_do("drop", i["id"]), "danger", "Space p d")]
@@ -1431,7 +1474,7 @@ class Plugin(Base):
         elif i["state"] == "written":
             acts = [("Open the story in Posts", lambda: self._story_for_idea(i["id"]), "primary", "o")]
         else:
-            acts = [("Bring it back", lambda: self._idea_do("restore", i["id"]), "primary", "Space p r")]
+            acts = [("Restore", lambda: self._idea_do("restore", i["id"]), "primary", "Space p r")]
         foot = self._actbar(acts)
         foot.add_css_class("k-ifoot")
         box = V(banner, grow(body, True, True), foot, spacing=0, cls="k-sheet")
@@ -2253,78 +2296,17 @@ class Plugin(Base):
             else:
                 self._say("Pick someone in Say hello first (Network)", "", 3)
         elif what == "posted":
-            if not isinstance(it, Story):
-                self._say("Open a post first (Posts, Enter)", "", 3)
-                return
-            ids = [p["id"] for p in self._targets(it) if p["state"] in ("scheduled", "failed", "draft", "held", "unsure")]
-            if ids:
-                self._do("mark-posted", *ids)
-            else:
-                self._say("Nothing to mark: it's already out or skipped", "", 3)
+            self._act_key("Space m p")
+
+    POST_KEYS = {"approve": "Space p a", "now": "Space p n", "move": "Space p m", "skip": "Space p s",  # noqa: RUF012
+                 "edit": "Space p e", "restore": "Space p r"}
 
     def v_post(self, _n, what):
         it = self._current()
         if what == "restore" and isinstance(it, dict) and "title" in it:
-            if it["state"] in ("dropped", "held"):
-                self._idea_do("restore", it["id"])
+            self.v_idea(1, "restore")
             return
-        s = it
-        if not isinstance(s, Story):
-            self._say("Open a post first (Posts, Enter)", "", 3)
-            return
-        if not self.sheet:
-            self.site, self.scope = ("linkedin" if "linkedin" in s.v else "x"), "this"
-        tg = self._targets(s)
-        ids = [p["id"] for p in tg]
-        names = " and ".join(SN[p["site"]] for p in tg)
-        if what == "approve":
-            ok = [p["id"] for p in tg if p["state"] in ("draft", "held", "failed")]
-            if ok:
-                self._do("approve", *ok)
-            else:
-                self._say("Nothing waits for your OK here", "", 3)
-        elif what == "move":
-            ok = [p for p in tg if p["state"] == "scheduled" and p["scheduler"] in ("kirti", "", "hand")]
-            for p in ok:
-                self._do("move", p["id"], "--at", "next")
-            if not ok:
-                self._say("Only a scheduled post moves", "", 3)
-        elif what == "now":
-            unsure = [p for p in tg if p["state"] == "unsure"]
-            ok = [p for p in tg if p["state"] == "scheduled" and not M.by_hand(p)]
-            if unsure:
-                self.v_post(1, "again")
-            elif ok:
-                self.confirm(f"Post {' and '.join(SN[p['site']] for p in ok)} now?",
-                             lambda: [self._do("publish", p["id"], "--force") for p in ok])
-            elif any(p["site"] == "x" and p["state"] in ("scheduled", "failed") for p in tg):
-                self.v_post(1, "byhand")
-            else:
-                self._say("Nothing here is scheduled to post", "", 3)
-        elif what == "again":
-            ok = [p for p in tg if p["state"] == "unsure"]
-            if ok:
-                self.confirm(f"Post {' and '.join(SN[p['site']] for p in ok)} again? Look on the site first: "
-                             "if it went out, this posts it twice.",
-                             lambda: [self._do("publish", p["id"], "--again") for p in ok])
-        elif what == "byhand":
-            p = next((p for p in tg if p["site"] == "x"), None)
-            if p:
-                Gdk.Display.get_default().get_clipboard().set(p["text"])
-                self._open("https://x.com/compose/post")
-                self._say("X's text is copied: paste it in X and post, then Mark posted (Space m p)", "ok", 8)
-        elif what == "posted":
-            self.v_mark(1, "posted")
-        elif what == "skip":
-            self.confirm(f"Skip {names}? {'Neither will' if len(ids) > 1 else 'It won’t'} go out.", lambda: self._do("skip", *ids))
-        elif what == "restore":
-            ok = [p for p in tg if p["state"] == "skipped"]
-            for p in ok:
-                self._do("move", p["id"], "--at", "draft")
-            if not ok:
-                self._say("Only a skipped post comes back as a draft", "", 3)
-        elif what == "edit":
-            self._say(f"Edit it in a terminal: kirti show {ids[0]} (an editor view is next)", "", 6)
+        self._act_key(self.POST_KEYS[what])
 
     def v_scope(self, _n, _a):
         if self.sheet and self.sheet[0] == "story":
@@ -2358,8 +2340,11 @@ class Plugin(Base):
     def v_idea(self, _n, what):
         it = self._current() if self.tab == "Ideas" else None
         if isinstance(it, dict) and "title" in it:
-            if self._writing(it):
-                self._say("It's being written", "", 3)
+            if what == "restore" and it["state"] not in ("dropped", "held", "writing"):
+                self._say("Only a dropped, held or stuck idea is restored", "", 3)
+                return
+            if self.writing == it["id"] or (self._writing(it) and what != "restore"):
+                self._say("It's being written (Restore takes back a write that stopped)", "", 4)
                 return
             self._idea_do(what, it["id"])
 

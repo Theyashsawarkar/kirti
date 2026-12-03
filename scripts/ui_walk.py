@@ -273,6 +273,10 @@ def main():
                 if tall > room:
                     ERRORS.append(f"story sheet LinkedIn {a} / X {b} on {site} ({scope}) needs {tall} px of height, more than {room}")
                 btns = [text_of(w) for w in walk(sheet) if isinstance(w, Gtk.Button)] if sheet else []
+                caps = [c.get_label() for w in (walk(sheet) if sheet else ()) if isinstance(w, Gtk.Button)
+                        for c in walk(w) if isinstance(c, Gtk.Label) and "keycap" in c.get_css_classes()]
+                if len(caps) != len(set(caps)):
+                    ERRORS.append(f"story sheet LinkedIn {a} / X {b} on {site} ({scope}): one key on two buttons {caps}")
                 st = next(x for x in p.data["stories"] if x.id == sid)
                 note(f"  LinkedIn {a} · X {b} · {site} · {scope}: {nat} x {tall} px · card: {st.needs_line()} · {btns}")
                 if nat > limit:

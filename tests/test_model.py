@@ -123,7 +123,23 @@ class Round2(unittest.TestCase):
         self.assertEqual([i["id"] for i in M.idea_list(ideas)], [3, 2, 1])
 
     def test_mask_hides_secrets_too(self):
-        self.assertNotIn("ghp_", M.mask("token ghp_" + "a" * 30))
+        self.assertNotIn("ghp_", M.mask_idea(idea(9, "token ghp_" + "a" * 30, state="held"))[0])
+        self.assertNotIn("client", M.mask_idea(idea(9, "a lesson", state="held", kind="work", detail="for a client"))[1])
+
+
+class Round3(unittest.TestCase):
+    def test_both_versions_offer_only_what_both_can_do_and_each_key_once(self):
+        li = {**post(1, state="unsure"), "scheduler": "kirti"}
+        x = {**post(2, "x", "failed", story=1), "scheduler": "kirti"}
+        # only what both can do: mark them posted (Post again and Post by hand differ: Tab picks one)
+        self.assertEqual([a[:3] for a in M.story_actions([li, x])], [("posted", "Mark both posted", "Space m p")])
+        self.assertEqual(M.story_actions([li, post(5, "x", "draft", story=1)]), [])
+        for acts in (M.version_actions(li), M.version_actions(x), M.story_actions([li, x])):
+            keys = [a[2] for a in acts]
+            self.assertEqual(len(keys), len(set(keys)))
+        d1, d2 = post(3, state="draft"), post(4, "x", "draft", story=3)
+        self.assertEqual([a[1] for a in M.story_actions([d1, d2])], ["Approve both", "Skip both"])
+        self.assertEqual(M.story_actions([li])[0][:3], ("posted", "It went out", "Space m p"))
 
 
 class Home(unittest.TestCase):
@@ -193,7 +209,7 @@ class Ideas(unittest.TestCase):
             try:
                 (Path(t) / "kirti").mkdir()
                 (Path(t) / "kirti" / "private.txt").write_text("Fooblecorp\n")
-                masked = M.mask("A lesson from fooblecorp's export")
+                masked = M.mask_idea(idea(9, "A lesson from fooblecorp's export", state="held", kind="work"))[0]
                 self.assertNotIn("fooblecorp", masked.lower())
                 self.assertIn("•••", masked)
                 self.assertGreaterEqual(M.private_count(), 1)

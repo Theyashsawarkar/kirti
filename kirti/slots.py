@@ -176,9 +176,14 @@ def templates_stale():
 
 
 def refresh_templates():
-    """Rewrite the unit templates (a timer from an older Kīrti then runs `publish --timer`)."""
-    _templates()
-    _systemctl("daemon-reload")
+    """Rewrite the unit templates (a timer from an older Kīrti then runs `publish --timer`).
+    Returns '' or what went wrong (an unwritable units folder): never raises."""
+    try:
+        _templates()
+    except OSError as e:
+        return f"couldn't rewrite the timer units in {paths.units_dir()}: {e.strerror or e}"
+    r = _systemctl("daemon-reload")
+    return "" if r.returncode == 0 else f"systemctl daemon-reload failed: {(r.stderr or '').strip()}"
 
 
 def stamp(when: datetime):
@@ -210,15 +215,18 @@ def arm(con, pid, when: datetime, notice=True):
     stored as scheduled, so a post is never 'scheduled' without its timer: on
     failure the timers are taken down and ArmError raised. notice=False: no Veto
     notice (an X version posted by hand: its timer only reminds the user)."""
-    _templates()
-    _timer("publish", pid, when)
     names = [f"kirti-publish-{pid}.timer"]
-    before = when - timedelta(hours=float(_get(con, "notice_hours")))
-    if notice and _get(con, "auto_level") == "veto" and before > datetime.now():
-        _timer("notice", pid, before, persistent=False)
-        names.append(f"kirti-notice-{pid}.timer")
-    else:
-        (paths.units_dir() / f"kirti-notice-{pid}.timer").unlink(missing_ok=True)
+    try:
+        _templates()
+        _timer("publish", pid, when)
+        before = when - timedelta(hours=float(_get(con, "notice_hours")))
+        if notice and _get(con, "auto_level") == "veto" and before > datetime.now():
+            _timer("notice", pid, before, persistent=False)
+            names.append(f"kirti-notice-{pid}.timer")
+        else:
+            (paths.units_dir() / f"kirti-notice-{pid}.timer").unlink(missing_ok=True)
+    except OSError as e:
+        raise ArmError(f"couldn't write the timer units in {paths.units_dir()}: {e.strerror or e}") from None
     r = _systemctl("daemon-reload")
     if r.returncode == 0:
         r = _systemctl("enable", "--now", *names)
@@ -231,12 +239,33 @@ def arm(con, pid, when: datetime, notice=True):
     return True
 
 
+AUTO_TIMEOUT_MIN = 40   # the daily run's unit stops it here (cli.AUTO_BUDGET keeps a margin before it)
+
+
+def _auto_service():
+    return ("[Unit]\nDescription=Kīrti: harvest ideas, write the best one, read reach\n\n"
+            f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} auto\nTimeoutStartSec={AUTO_TIMEOUT_MIN}min\n")
+
+
+def refresh_auto_unit():
+    """An installed daily-run unit from an older Kīrti (a shorter TimeoutStartSec) is rewritten.
+    Returns '' or what went wrong; never raises."""
+    f = paths.units_dir() / "kirti-auto.service"
+    try:
+        if not f.exists() or f"TimeoutStartSec={AUTO_TIMEOUT_MIN}min" in f.read_text():
+            return ""
+        _write(f, _auto_service())
+    except OSError as e:
+        return f"couldn't rewrite {f}: {e.strerror or e}"
+    r = _systemctl("daemon-reload")
+    return "" if r.returncode == 0 else f"systemctl daemon-reload failed: {(r.stderr or '').strip()}"
+
+
 def auto_timer(install=True):
     """kirti-auto.timer: the daily harvest-and-write run, at 10:30 (or when the laptop wakes after it)."""
     u = paths.units_dir()
     if install:
-        _write(u / "kirti-auto.service", "[Unit]\nDescription=Kīrti: harvest ideas and write the best one\n\n"
-               f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} auto\nTimeoutStartSec=30min\n")
+        _write(u / "kirti-auto.service", _auto_service())
         _write(u / "kirti-auto.timer", "[Unit]\nDescription=Kīrti: the daily run\n\n[Timer]\n"
                "OnCalendar=*-*-* 10:30:00\nPersistent=true\nRandomizedDelaySec=10min\n\n"
                "[Install]\nWantedBy=timers.target\n")

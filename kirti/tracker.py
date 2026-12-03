@@ -82,9 +82,10 @@ def _save(con, readings, done):
     con.commit()
 
 
-def track(con, days=30, handle=None, log=None):
+def track(con, days=30, handle=None, log=None, deadline=None):
     """Read reach for every version posted in the last `days` days. Returns {post id: views}.
-    Each site's readings are stored as soon as that site is read, so a later failure keeps them."""
+    Each site's readings are stored as soon as that site is read, so a later failure keeps them.
+    deadline (time.monotonic()): the browser session stops there (SutraError), what was read is kept."""
     since = datetime.now().timestamp() - days * 86400
     posted = [p for p in con.execute("SELECT * FROM posts WHERE state='posted' AND posted_at!='' "
                                      "ORDER BY posted_at DESC, id DESC").fetchall()
@@ -96,7 +97,7 @@ def track(con, days=30, handle=None, log=None):
         return done
     con.commit()   # no transaction is open while the browser is driven
     try:
-        with Browser(log=log) as b:
+        with Browser(log=log, deadline=deadline) as b:
             if want["linkedin"]:
                 b.open("https://www.linkedin.com/in/me/recent-activity/all/")
                 b.wait(4000)

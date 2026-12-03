@@ -34,10 +34,12 @@ def _cmd():
 
 
 class Browser:
-    def __init__(self, why=WHY, log=None):
+    def __init__(self, why=WHY, log=None, deadline=None):
+        """deadline (time.monotonic()): no call waits past it; one that would fails as a timeout."""
         self.tab = None
         self.why = why
         self.log = log or (lambda s: None)
+        self.deadline = deadline
         self._id = 0
         self._p = None
         self._answers = {}            # id -> message, filled by the reader thread
@@ -162,6 +164,11 @@ class Browser:
         if tool in ("act", "eval_js", "handoff"):
             args.setdefault("why", self.why)
         self.log(f"→ {tool} {json.dumps(args, ensure_ascii=False)[:240]}")
+        if self.deadline is not None:
+            left = self.deadline - time.monotonic()
+            if left <= 0:
+                raise SutraError(f"out of time before {tool}")
+            timeout = min(timeout, left)
         res = self._rpc("tools/call", {"name": tool, "arguments": args}, timeout=timeout)
         raw = "".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
         out = _strip(raw)

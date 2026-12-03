@@ -183,7 +183,7 @@ the palette).
 | `R` | Read reach now from your own pages (asks first) |
 | `Space r` | Run today's outreach (asks first) |
 | `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve (a failed one: try again), post now, next slot, skip, edit (this version or both) |
-| `Space p r` | Restore: a skipped post as a draft, a dropped or held idea |
+| `Space p r` | Restore: a skipped post (as a draft), a dropped or held idea, or one whose write stopped |
 | `Space p w`, `p d`, `p l` | Ideas: write both versions, drop, later |
 | `Space m p` | Mark the post as posted (you posted it by hand, or it went out) |
 | `Space m h` | Mark that you said hello to the picked person |
