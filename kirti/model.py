@@ -274,6 +274,9 @@ def version_actions(p):
         if p["site"] == "x" and x_by_hand():
             acts += [("byhand", "Post by hand", "Space p n", ""), ("posted", "Mark posted", "Space m p", "")]
         return [*acts, ("skip", "Skip", "Space p s", "danger")]
+    if st == "scheduled" and p["scheduler"] in ("linkedin", "external"):
+        # scheduled outside Kīrti (LinkedIn's own scheduler, or by you): Kīrti never posts or moves it
+        return [("posted", "Mark posted", "Space m p", "primary")]
     if st == "scheduled":
         acts = [("byhand", "Post by hand", "Space p n", "primary"), ("posted", "Mark posted", "Space m p", "")] if by_hand(p) \
             else [("now", "Post now", "Space p n", "primary")]

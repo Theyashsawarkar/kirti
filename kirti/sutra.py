@@ -27,6 +27,7 @@ class Stopped(SutraError):
 
 WHY = "Kīrti: post about the user's work at the time with the most reach"
 EXITED = "sutradhar exited"
+CLOSE_MARGIN = 20   # seconds kept before a deadline to close Kīrti's tab and end the session
 
 
 def _cmd():
@@ -35,7 +36,8 @@ def _cmd():
 
 class Browser:
     def __init__(self, why=WHY, log=None, deadline=None):
-        """deadline (time.monotonic()): no call waits past it; one that would fails as a timeout."""
+        """deadline (time.monotonic()): calls stop CLOSE_MARGIN s before it (SutraError, the session
+        still whole), so the tab is closed and the session ended by the deadline."""
         self.tab = None
         self.why = why
         self.log = log or (lambda s: None)
@@ -164,9 +166,9 @@ class Browser:
         if tool in ("act", "eval_js", "handoff"):
             args.setdefault("why", self.why)
         self.log(f"→ {tool} {json.dumps(args, ensure_ascii=False)[:240]}")
-        if self.deadline is not None:
-            left = self.deadline - time.monotonic()
-            if left <= 0:
+        if self.deadline is not None and tool != "tab_close":   # closing Kīrti's tab is never cut short
+            left = self.deadline - time.monotonic() - CLOSE_MARGIN
+            if left <= 0:   # stop before the deadline, with the session whole, so the tab still closes
                 raise SutraError(f"out of time before {tool}")
             timeout = min(timeout, left)
         res = self._rpc("tools/call", {"name": tool, "arguments": args}, timeout=timeout)

@@ -42,6 +42,12 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - The window's Post now / Post again under Vyom's systemd service aren't mistaken for an old timer; an unwritable units folder no longer breaks unrelated commands.
 - A post's keys do exactly what its buttons show; "Both versions" offers only what both can do (Tab picks one for the rest). Held work ideas hide generic words like the CLI. No empty status band. "Restore" everywhere. X's preview uses the graphite card.
 
+**Round 4**
+- Kīrti never posts or moves a post scheduled outside it (LinkedIn's own scheduler): `publish`/`move` refuse and say to change it there or `mark-posted` it once out; `--take-over` hands it to Kīrti after you cancel it there; `skip` says it only stops tracking; the window offers only Mark posted.
+- An idea on which claude times out twice is put off a week instead of stalling the daily run; after 3 quiet daily runs a gentle notice says so.
+- A reach reading cut short still closes Kīrti's tab; an unwritable units folder makes skip/move say so instead of a traceback.
+- "Mark both posted" asks first when a version failed or may not be out; a dropped idea's sheet says what Restore does.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

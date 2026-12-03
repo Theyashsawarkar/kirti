@@ -290,8 +290,11 @@ def disarm(pid):
     if not names:
         return
     r = _systemctl("disable", "--now", *names)
-    for n in names:
-        (u / n).unlink(missing_ok=True)
+    try:
+        for n in names:
+            (u / n).unlink(missing_ok=True)
+    except OSError as e:
+        raise DisarmError(f"couldn't remove the timer from {u}: {e.strerror or e}") from None
     r2 = _systemctl("daemon-reload")
     bad = r if r.returncode != 0 else r2
     if bad.returncode != 0:

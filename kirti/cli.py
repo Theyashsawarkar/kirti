@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -32,7 +33,7 @@ from . import (
 from .publish import SITES, PublishError, x_enabled
 from .sutra import Browser, Stopped, SutraError
 from .sutra import _cmd as sutradhar_cmd
-from .writer import ClaudeDown, NoTime, WriteError
+from .writer import ClaudeDown, ClaudeTimeout, NoTime, WriteError
 
 SORTS = {
     "newest": "COALESCE(NULLIF(posted_at,''), NULLIF(slot,''), created) DESC, id DESC",
@@ -306,9 +307,32 @@ def cmd_skip(a):
             continue
         db.update_post(con, pid, state="skipped")
         bad |= not _disarm(pid)
-        print(f"#{pid}: skipped")
+        if _outside(p):
+            print(f"#{pid}: skipped: Kīrti stops tracking it, but it's still scheduled {_where(p)}: cancel it there")
+        else:
+            print(f"#{pid}: skipped")
     if bad:
         sys.exit(1)
+
+
+def _outside(p):
+    """Scheduled outside Kīrti: in LinkedIn's own scheduler ('linkedin'), or to be posted by you ('external')."""
+    return p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "external")
+
+
+def _where(p):
+    return "in LinkedIn's own scheduler" if p["scheduler"] == "linkedin" else "to be posted by you, outside Kīrti"
+
+
+def _outside_hint(p):
+    pid = p["id"]
+    return (f"#{pid} is scheduled {_where(p)}: change it there, or `kirti mark-posted {pid}` once it's out. "
+            f"To have Kīrti post it instead, first cancel it there (or it goes out twice), then add --take-over")
+
+
+def _taking_over(p):
+    _warn(f"taking #{p['id']} over: it was scheduled {_where(p)}. Make sure it's cancelled there, "
+          "or it goes out twice")
 
 
 def _unsure_hint(pid):
@@ -327,10 +351,16 @@ def cmd_move(a):
     if p["state"] == "unsure" and not a.again:
         _die(_unsure_hint(a.id))
     when = _when(a.at)
+    if _outside(p):
+        if not a.take_over:
+            _die(_outside_hint(p))
+        if when != "now":
+            _taking_over(p)
     if when == "now":
-        return publish(con, a.id, force=True, again=a.again)
+        return publish(con, a.id, force=True, again=a.again, take_over=a.take_over)
     if when == "draft":
-        db.update_post(con, a.id, state="draft", slot="", held_reason="")
+        db.update_post(con, a.id, state="draft", slot="", held_reason="",
+                       **({"scheduler": ""} if _outside(p) else {}))
         ok = _disarm(a.id)
         print(f"#{a.id}: back to a draft (no slot" + (", no timer)" if ok else ")"))
         if not ok:
@@ -475,7 +505,7 @@ def _privacy_hits(p):
     return writer.privacy_problems({p["site"]: p["text"], "topic": p["topic"]})
 
 
-def publish(con, pid, force=False, dry_run=False, again=False, timer=None):
+def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_over=False):
     """Put one post out now.
 
     timer: its timer runs `kirti publish --timer ID-SLOT`; then only a post still scheduled
@@ -499,6 +529,10 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None):
             return
         if p["site"] == "x" and not x_enabled():
             return _remind_by_hand(con, p)
+    if _outside(p) and not dry_run:   # never posted twice: LinkedIn's scheduler (or the user) posts it
+        if not take_over:
+            _die(_outside_hint(p))
+        _taking_over(p)
     if p["site"] == "x" and not x_enabled() and not dry_run:
         _die(f"X publishing is off: post #{pid} on X by hand, then `kirti mark-posted {pid}`")
     if p["state"] == "unsure" and not again and not dry_run:
@@ -651,7 +685,7 @@ def _legacy_publish_unit(a):
     """True when this run is an old timer's unit (it runs a bare `kirti publish ID`), not the window
     or the user: only the bare form counts, and the process must be in a kirti-publish@ unit's cgroup
     (when /proc/self/cgroup can't be read: the bare form inside some systemd unit)."""
-    if a.cmd != "publish" or a.force or a.dry_run or a.again or a.timer or not str(a.id).isdigit():
+    if a.cmd != "publish" or a.force or a.dry_run or a.again or a.timer or getattr(a, "take_over", False) or not str(a.id).isdigit():
         return False
     try:
         return "kirti-publish@" in Path("/proc/self/cgroup").read_text()
@@ -668,7 +702,9 @@ def cmd_publish(a):
         timer = ""
     if timer is not None and (a.dry_run or a.again or a.force):
         _die("--timer is what a post's timer runs; it takes no other option")
-    publish(_con(), int(ref), force=a.force, dry_run=a.dry_run, again=a.again, timer=timer)
+    if timer is not None and a.take_over:
+        _die("--timer is what a post's timer runs; it takes no other option")
+    publish(_con(), int(ref), force=a.force, dry_run=a.dry_run, again=a.again, timer=timer, take_over=a.take_over)
 
 
 def _notify(title, body, urgent=False, actions=()):
@@ -1083,7 +1119,7 @@ def _auto(a, deadline):
         outcome = e
     if a.track:
         cap = min(deadline, time.monotonic() + TRACK_BUDGET)
-        if cap - time.monotonic() < 30:
+        if cap - time.monotonic() < 60:   # a reading needs more than the session's closing margin
             print("reach: not read (too little time left in this run)")
         else:
             try:
@@ -1123,31 +1159,76 @@ def _write_best(con, level, deadline):
     best = con.execute(sql + " ORDER BY score DESC, created ASC, id ASC LIMIT 5", args).fetchall()
     if not best:
         return print("no idea scores high enough to write")
-    for idea in best:
-        try:
-            write_idea(con, idea["id"], deadline=deadline)
-            return
-        except NoTime as e:      # the run's own budget: no idea is to blame
-            con.rollback()
-            return print(f"not written: {e}; the ideas wait for the next run")
-        except (ClaudeDown, ScheduleError) as e:   # claude or the timers, not the idea: stop, put nothing off
-            con.rollback()
-            _die(f"not written: {e}; nothing was put off, the next run tries again")
-        except (SystemExit, WriteError) as e:     # the idea's own trouble (no repo, private, unusable answer)
-            msg = str(e.code if isinstance(e, SystemExit) else e)
-            if isinstance(e, SystemExit) and e.code in (0, None):
+    wrote = []
+    try:
+        for idea in best:
+            try:
+                write_idea(con, idea["id"], deadline=deadline)
+                wrote.append(idea["id"])
                 return
-            con.rollback()
-            st = con.execute("SELECT state FROM ideas WHERE id=?", (idea["id"],)).fetchone()
-            if not st or st["state"] != "waiting":   # another run has it (or it's gone): not its fault
-                _warn(f"idea #{idea['id']} not written ({msg.removeprefix('kirti: ')}); trying the next")
-                continue
-            con.execute("UPDATE ideas SET not_before=? WHERE id=?",
-                        ((now + timedelta(days=7)).isoformat(timespec="seconds"), idea["id"]))
-            db.event(con, "idea", idea["id"], "put off", error=msg[:500])
-            con.commit()
-            _warn(f"idea #{idea['id']} not written ({msg.removeprefix('kirti: ')}): it waits a week; trying the next")
-    _die("no idea could be written today")
+            except NoTime as e:      # the run's own budget: no idea is to blame
+                con.rollback()
+                return print(f"not written: {e}; the ideas wait for the next run")
+            except ClaudeTimeout as e:   # once is bad luck; twice on the same idea is the idea's own trouble
+                con.rollback()
+                db.event(con, "idea", idea["id"], "claude timed out", error=str(e)[:300])
+                con.commit()
+                if _timeouts(con, idea["id"]) < 2:
+                    _die(f"not written: {e}; nothing was put off, the next run tries again")
+                _put_off(con, idea["id"], f"claude timed out on it twice ({e})", now)
+            except (ClaudeDown, ScheduleError) as e:   # claude or the timers, not the idea: stop, put nothing off
+                con.rollback()
+                _die(f"not written: {e}; nothing was put off, the next run tries again")
+            except (SystemExit, WriteError) as e:     # the idea's own trouble (no repo, private, unusable answer)
+                msg = str(e.code if isinstance(e, SystemExit) else e)
+                if isinstance(e, SystemExit) and e.code in (0, None):
+                    return
+                con.rollback()
+                st = con.execute("SELECT state FROM ideas WHERE id=?", (idea["id"],)).fetchone()
+                if not st or st["state"] != "waiting":   # another run has it (or it's gone): not its fault
+                    _warn(f"idea #{idea['id']} not written ({msg.removeprefix('kirti: ')}); trying the next")
+                    continue
+                _put_off(con, idea["id"], msg.removeprefix("kirti: "), now)
+        _die("no idea could be written today")
+    finally:
+        _note_run(con, bool(wrote))
+
+
+def _put_off(con, iid, why, now):
+    con.execute("UPDATE ideas SET not_before=? WHERE id=?", ((now + timedelta(days=7)).isoformat(timespec="seconds"), iid))
+    db.event(con, "idea", iid, "put off", error=why[:500])
+    con.commit()
+    _warn(f"idea #{iid} not written ({why}): it waits a week; trying the next")
+
+
+def _timeouts(con, iid):
+    """claude's timeouts on this idea since it was last put off."""
+    last = con.execute("SELECT MAX(ts) FROM events WHERE kind='idea' AND ref=? AND what='put off'",
+                       (str(iid),)).fetchone()[0] or ""
+    return con.execute("SELECT COUNT(*) FROM events WHERE kind='idea' AND ref=? AND what='claude timed out' AND ts>=?",
+                       (str(iid), last)).fetchone()[0]
+
+
+QUIET_RUNS = 3   # daily runs in a row that wrote nothing while ideas waited, before the user hears of it
+
+
+def _note_run(con, wrote):
+    """Count the daily runs that had ideas to write; tell the user when QUIET_RUNS in a row wrote nothing."""
+    try:
+        con.rollback()
+        db.event(con, "run", "auto", "auto wrote" if wrote else "auto wrote nothing")
+        con.commit()
+        if wrote:
+            return
+        last = [r[0] for r in con.execute("SELECT what FROM events WHERE kind='run' AND ref='auto' "
+                                          "AND what IN ('auto wrote','auto wrote nothing') ORDER BY id DESC LIMIT 30")]
+        quiet = next((n for n, w in enumerate(last) if w == "auto wrote"), len(last))
+        if quiet and quiet % QUIET_RUNS == 0:
+            _notify(f"Kīrti hasn't written a post in {quiet} daily runs",
+                    "Ideas are waiting but none could be written: run `kirti auto` in a terminal to see why "
+                    "(claude signed out or offline?).")
+    except sqlite3.Error:
+        pass
 
 
 OUTREACH_PROMPT = (
@@ -1560,6 +1641,11 @@ def main(argv=None):
     s.add_argument("--again", action="store_true",
                    help="Move it even though it may already be posted (unsure): only once you checked it isn't")
 
+    
+    s.add_argument("--take-over", action="store_true",
+                   help="Take over a post scheduled outside Kīrti (LinkedIn's own scheduler): cancel it there first, "
+                        "or it goes out twice")
+
     s = cmd("Posts", "approve", "Approve drafts, held or failed posts: each gets the next free slot", cmd_approve,
             ["kirti approve 12", "kirti approve 12 13"])
     s.add_argument("ids", type=int, nargs="+", metavar="ID", help="The posts' ids")
@@ -1578,6 +1664,11 @@ def main(argv=None):
     s.add_argument("--timer", action="store_true",
                    help="Run as the post's timer (ID-YYYYMMDDHHMM): post it only if it's still scheduled for "
                         "that slot")
+
+    
+    s.add_argument("--take-over", action="store_true",
+                   help="Post one scheduled outside Kīrti (LinkedIn's own scheduler): cancel it there first, "
+                        "or it goes out twice")
 
     s = cmd("Posts", "mark-posted", "Mark posts you posted yourself (X by hand) as posted", cmd_mark_posted,
             ["kirti mark-posted 13", "kirti mark-posted 13 --url https://x.com/me/status/1 --at '2026-12-02 20:05'"])

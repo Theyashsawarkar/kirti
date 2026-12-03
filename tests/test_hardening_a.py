@@ -909,6 +909,137 @@ class Round3Units(Hard):
             units.chmod(0o700)
 
 
+# ── round 4
+
+class Round4Outside(Hard):
+    """A post scheduled outside Kīrti (LinkedIn's own scheduler) is never posted or moved by Kīrti."""
+
+    def outside(self, scheduler="linkedin"):
+        con = db.connect()
+        slot = (datetime.now() + timedelta(days=3)).isoformat(timespec="minutes")
+        pid = db.add_post(con, topic="ekatva-like", site="linkedin", text="One\nTwo", state="scheduled", slot=slot,
+                          scheduler=scheduler)
+        con.close()
+        return pid
+
+    def test_publish_and_move_refuse_it(self):
+        self.outside()
+        for argv in (("publish", "1", "--force"), ("publish", "1"), ("move", "1", "--at", "next"),
+                     ("move", "1", "--at", "now"), ("move", "1", "--at", "draft")):
+            _, err, code = self.run2(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("LinkedIn's own scheduler", err)
+            self.assertIn("--take-over", err)
+        p = self.post()
+        self.assertEqual((p["state"], p["scheduler"]), ("scheduled", "linkedin"))
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.sysd.exists())
+
+    def test_take_over_says_to_cancel_it_there_first(self):
+        self.outside()
+        _, err, code = self.run2("move", "1", "--at", "next", "--take-over")
+        self.assertEqual(code, 0, err)
+        self.assertIn("cancelled there", err)
+        self.assertEqual(self.post()["scheduler"], "kirti")
+        self.outside()
+        _, err, code = self.run2("publish", "2", "--take-over", "--force")
+        self.assertEqual((code, self.post(2)["state"]), (0, "posted"), err)
+        self.assertIn("goes out twice", err)
+
+    def test_skip_says_it_only_stops_tracking(self):
+        self.outside()
+        out, _, code = self.run2("skip", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("still scheduled in LinkedIn's own scheduler: cancel it there", out)
+
+    def test_mark_posted_takes_it(self):
+        self.outside()
+        self.assertEqual(self.run2("mark-posted", "1")[2], 0)
+        self.assertEqual(self.post()["state"], "posted")
+
+    def test_nothing_on_upgrade_or_a_timer_touches_it(self):
+        self.outside()
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        units.mkdir(parents=True)
+        (units / "kirti-publish@.service").write_text("[Service]\nExecStart=kirti publish %i\n")
+        for argv in (("status",), ("auto", "--no-track"), ("publish", "--timer", "1"), ("list",)):
+            self.run2(*argv)
+        p = self.post()
+        self.assertEqual((p["state"], p["scheduler"]), ("scheduled", "linkedin"))
+        self.assertEqual(self.calls(), [])
+
+    def test_the_window_offers_only_mark_posted(self):
+        from kirti import model
+        for sched in ("linkedin", "external"):
+            v = {"state": "scheduled", "scheduler": sched, "site": "linkedin", "id": 1}
+            self.assertEqual(model.version_actions(v), [("posted", "Mark posted", "Space m p", "primary")])
+        x = {"state": "scheduled", "scheduler": "external", "site": "x", "id": 2}
+        self.assertEqual([a[0] for a in model.story_actions([v, x])], ["posted"])
+
+
+class Round4Auto(Auto):
+    def test_an_idea_that_times_out_twice_is_put_off(self):
+        a, b = self.idea("a", tool="one"), self.idea("b", tool="two")
+        self.raises = {a: cli.writer.ClaudeTimeout("claude took longer than 15 min")}
+        _, _, code = self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, code), ([a], 1))      # once: the run's bad luck, nothing put off
+        con = db.connect()
+        self.assertEqual(con.execute("SELECT not_before FROM ideas WHERE id=?", (a,)).fetchone()[0], "")
+        con.close()
+        self.tried.clear()
+        _, err, code = self.run2("auto", "--no-track")
+        self.assertEqual((self.tried, code), ([a, b], 0))   # twice: its own trouble, put off, the next written
+        self.assertIn("timed out on it twice", err)
+
+    def test_claude_can_t_start_is_still_the_runs_fault(self):
+        self.assertFalse(issubclass(cli.writer.ClaudeDown, cli.writer.ClaudeTimeout))
+        a = self.idea("a", tool="one")
+        self.raises = {a: cli.writer.ClaudeDown("claude couldn't start")}
+        for _ in range(3):
+            self.run2("auto", "--no-track")
+        con = db.connect()
+        self.assertEqual(con.execute("SELECT not_before FROM ideas WHERE id=?", (a,)).fetchone()[0], "")
+        con.close()
+
+    def test_three_quiet_runs_in_a_row_are_told(self):
+        a = self.idea("a", tool="one")
+        self.raises = {a: cli.writer.ClaudeDown("not signed in")}
+        for n in range(3):
+            self.run2("auto", "--no-track")
+            told = self.notes.exists() and "hasn't written a post in 3 daily runs" in self.notes.read_text()
+            self.assertEqual(told, n == 2, n)
+        line = self.notes.read_text().splitlines()[-1]
+        self.assertIn("-u normal", line)
+
+
+class Round4Misc(Hard):
+    def test_a_reading_cut_short_still_closes_its_tab(self):
+        with sutra.Browser(deadline=time.monotonic() + 600) as b:
+            b.open("https://example.org/")
+            b.deadline = time.monotonic() + sutra.CLOSE_MARGIN - 1   # the cap is near
+            with self.assertRaisesRegex(sutra.SutraError, "out of time"):
+                b.call("tabs")
+            b.deadline = time.monotonic() - 5                        # and passed
+        self.assertEqual(self.calls()[-1]["tool"], "tab_close")
+
+    def test_an_unwritable_units_folder_fails_skip_cleanly(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")
+        self.run_cli("add", "--site", "x", "--topic", "u", "--text", "body", "--at", "next")
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        units.chmod(0o500)
+        try:
+            _, err, code = self.run2("skip", "1")
+            self.assertEqual(code, 1)
+            self.assertIn("couldn't remove the timer", err)
+            self.assertNotIn("Traceback", err)
+            self.assertEqual(self.post()["state"], "skipped")
+            _, err, code = self.run2("move", "2", "--at", "draft")
+            self.assertEqual(code, 1)
+            self.assertNotIn("Traceback", err)
+        finally:
+            units.chmod(0o700)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

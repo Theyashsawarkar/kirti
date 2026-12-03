@@ -49,6 +49,11 @@ class ClaudeDown(WriteError):
     """claude couldn't be used at all (not installed, not signed in, offline, timed out): not the idea's fault."""
 
 
+class ClaudeTimeout(ClaudeDown):
+    """claude ran past its time on this idea: once is the run's bad luck; the daily run counts them
+    per idea, and a second time it's the idea's own trouble (it's put off a week)."""
+
+
 class BadAnswer(WriteError):
     """claude answered, but not with the JSON the contract asks for: worth one more try."""
 
@@ -262,7 +267,7 @@ def ask_claude(text, cwd, timeout=CLAUDE_FIRST):
     try:
         r = subprocess.run(claude_cmd(text, cwd), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
-        raise ClaudeDown(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
+        raise ClaudeTimeout(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
     except OSError as e:
         raise ClaudeDown(f"claude couldn't start: {e}") from e
     if r.returncode != 0:   # signed out, offline, rate-limited, crashed: claude's trouble, not the idea's

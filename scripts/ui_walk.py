@@ -282,6 +282,57 @@ def main():
                 if nat > limit:
                     ERRORS.append(f"story sheet LinkedIn {a} / X {b} on {site} ({scope}) is {nat} px, more than {limit}")
 
+    # Scheduled outside Kīrti (LinkedIn's own scheduler): only Mark posted, never Post now / Next slot.
+    note("\n## Scheduled outside Kīrti")
+    for sched_li, state_x in (("linkedin", "posted"), ("linkedin", "scheduled")):
+        con = db.connect()
+        con.execute("UPDATE posts SET state='scheduled', slot=?, error='', scheduler=? WHERE id=?", (soon, sched_li, li))
+        con.execute("UPDATE posts SET state=?, slot=?, error='', scheduler='kirti' WHERE id=?", (state_x, soon, xx))
+        con.commit()
+        con.close()
+        root = fresh("Posts", lambda: (setattr(p, "sheet", ("story", sid)), setattr(p, "site", "linkedin"),
+                                       setattr(p, "scope", "this")))
+        sheet = next((w for w in walk(root) if "k-sheet" in w.get_css_classes()), None)
+        btns = [text_of(w) for w in walk(sheet) if isinstance(w, Gtk.Button)] if sheet else []
+        tall = sheet.measure(Gtk.Orientation.VERTICAL, -1)[0] if sheet else 0
+        note(f"  LinkedIn in LinkedIn's scheduler · X {state_x}: {tall} px tall · {btns}")
+        if any(b and ("Post now" in b or "Next slot" in b or "Skip" in b) for b in btns):
+            ERRORS.append(f"a post in LinkedIn's own scheduler offers {btns}")
+        if not any(b and "Mark posted" in b for b in btns):
+            ERRORS.append(f"a post in LinkedIn's own scheduler has no Mark posted: {btns}")
+        if tall > int(520 * 1.25) - 104 - p.NOTE_H - 14:
+            ERRORS.append(f"the sheet of a post in LinkedIn's own scheduler needs {tall} px of height")
+        before = snapshot_store()
+        p.v_post(1, "now")    # Space p n: nothing to do here
+        note("  Space p n:", p._note, "; ".join(diff(before, snapshot_store())) or "store unchanged")
+        if diff(before, snapshot_store()):
+            ERRORS.append("Space p n changed a post in LinkedIn's own scheduler")
+
+    # Mark both posted when one may not be out: it asks first, naming each version's state.
+    con = db.connect()
+    con.execute("UPDATE posts SET state='unsure', scheduler='kirti', error='made-up' WHERE id=?", (li,))
+    con.execute("UPDATE posts SET state='failed', scheduler='kirti', error='made-up' WHERE id=?", (xx,))
+    con.commit()
+    con.close()
+    fresh("Posts", lambda: (setattr(p, "sheet", ("story", sid)), setattr(p, "site", "linkedin"), setattr(p, "scope", "both")))
+    n = len(LOG)
+    p.v_mark(1, "posted")
+    asked = [line for line in LOG[n:] if "confirm:" in line]
+    note("  Mark both posted (unsure + failed):", asked)
+    if not asked or "failed" not in asked[0] or "may be posted" not in asked[0]:
+        ERRORS.append(f"Mark both posted on a failed and an unsure version didn't ask first: {asked}")
+
+    # A dropped idea's sheet says what Restore does, not "you'll write it".
+    con = db.connect()
+    did = con.execute("SELECT id FROM ideas WHERE state='dropped' ORDER BY id LIMIT 1").fetchone()
+    con.close()
+    if did:
+        root = fresh("Ideas", lambda: setattr(p, "sheet", ("idea", did[0])))
+        labels = [w.get_label() for w in walk(root) if isinstance(w, Gtk.Label)]
+        note("  dropped idea sheet:", [x for x in labels if x and x.isupper()])
+        if "IF YOU RESTORE IT" not in labels:
+            ERRORS.append(f"a dropped idea's sheet doesn't say what Restore does: {labels[:12]}")
+
     note("\n## Keys with no button here")
     fresh("Home")
     p._note = None

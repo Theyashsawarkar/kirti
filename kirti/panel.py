@@ -970,8 +970,10 @@ class Plugin(Base):
                 scope.set_valign(Gtk.Align.START)
                 foot.append(scope)
             foot.append(grow(self._story_actions(s)))
-        else:
-            foot.append(W("Scheduled outside Kīrti (LinkedIn's own scheduler): change it there.", "k-tiny", chars=80))
+        else:   # scheduled in LinkedIn's own scheduler (or posted by you): Kīrti only records it
+            where = "LinkedIn's own scheduler" if v["scheduler"] == "linkedin" else "outside Kīrti (you post it)"
+            foot.append(W(f"Scheduled in {where}: change it there; Mark posted once it's out.", "k-tiny", chars=60))
+            foot.append(grow(self._story_actions(s)))
         info.set_size_request(iw, -1)
         info.set_hexpand(False)
         side = scroll(info)            # a long note or many checks scroll: the sheet keeps its size
@@ -1067,7 +1069,14 @@ class Plugin(Base):
                 self._open("https://x.com/compose/post")
                 self._say("X's text is copied: paste it in X and post, then Mark posted (Space m p)", "ok", 8)
         elif what == "posted":
-            self._do("mark-posted", *ids)
+            odd = [p for p in tg if p["state"] in ("failed", "unsure")]
+            if odd:   # it may not be out: say each version's state before marking it
+                states = " and ".join(f"{SN[p['site']]} ({'may be posted' if p['state'] == 'unsure' else p['state']})"
+                                      for p in tg)
+                self.confirm(f"Mark {states} as posted? Only if {'they are' if len(tg) > 1 else 'it is'} on your "
+                             "profile.", lambda: self._do("mark-posted", *ids))
+            else:
+                self._do("mark-posted", *ids)
         elif what == "skip":
             self.confirm(f"Skip {names}? {'Neither will' if len(ids) > 1 else 'It won’t'} go out.", lambda: self._do("skip", *ids))
         elif what == "restore":
@@ -1435,8 +1444,15 @@ class Plugin(Base):
             if s:
                 chips.append(H(icon("source", 12), L(s, "k-tiny"), spacing=4, cls="k-srcchip"))
         facts.append(chips)
-        becomes = V(L("WHY IT'S HELD" if held else "YOU'LL WRITE IT" if work else "IT BECOMES", "k-sech"), spacing=8)
-        if held:
+        dropped = i["state"] == "dropped"
+        becomes = V(L("WHY IT'S HELD" if held else "IF YOU RESTORE IT" if dropped else "YOU'LL WRITE IT" if work
+                      else "IT BECOMES", "k-sech"), spacing=8)
+        if dropped:
+            becomes.append(H(icon("restore", 16),
+                             W("Restore puts it back in Waiting: " + ("it's yours to write, as before." if work else
+                               "the daily run may write it again (both versions and a card), then it waits for your OK."),
+                               "k-notet", chars=44), spacing=10, cls="k-note-gray"))
+        elif held:
             becomes.append(H(icon("held", 16), W("Held: it names something on your private list (the words stay hidden here). "
                                                  "Restore puts it back in Waiting once you've taken them out; Drop removes it.",
                                                  "k-notet", chars=44), spacing=10, cls="k-note-yellow"))
