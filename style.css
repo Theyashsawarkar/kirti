@@ -279,6 +279,7 @@ entry.k-search > image:hover { opacity: 1; }
 .plugin-kirti progressbar.zero progress { background: transparent; min-width: 0; }
 progressbar.k-bar progress { background: @subtext1; }
 progressbar.k-bar.high progress, progressbar.k-mbar.high progress { background: @peach; }
+progressbar.k-mbar.over progress { background: @yellow; }
 
 /* Kīrti's own status line: a passing note above the footer, never in place of its keys */
 .k-toast { padding: 6px 14px 6px 11px; border-radius: 99px; background: alpha(#141418, 0.96); border: 1px solid alpha(white, 0.1); }

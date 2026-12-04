@@ -149,9 +149,15 @@ def matches(text, generic=False, secrets=True):
     return list(dict.fromkeys(hits))
 
 
+HIDDEN = "Names something private: your private list can't be read"
+
+
 def redact(text, generic=False):
-    """`text` with every private match and secret shape replaced by •••, for showing a held item."""
+    """`text` with every private match and secret shape replaced by •••, for showing a held item.
+    While a private list can't be read, nothing of it can be shown safely: the whole text is HIDDEN."""
     text = text or ""
+    if unreadable():
+        return HIDDEN if text else ""
     rxs = [rx for _, rx in _entries()] + [rx for _, rx in SECRETS]
     if generic:
         rxs += [literal(w) for w in GENERIC]
@@ -164,4 +170,6 @@ def redact_idea(idea):
     """An idea's (title, detail) with what's private or secret hidden; a work idea's generic
     words ("client", "customer") too. For showing a held idea, in the CLI and the window alike."""
     generic = idea["kind"] == "work"
+    if unreadable():
+        return HIDDEN, ""
     return redact(idea["title"], generic=generic), redact(idea["detail"] or "", generic=generic)

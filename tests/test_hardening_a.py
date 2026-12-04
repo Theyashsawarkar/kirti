@@ -1195,6 +1195,107 @@ class TesterRound(Hard):
         self.assertIn("LinkedIn's own scheduler", err)
 
 
+# ── round 6
+
+class Round6(Hard):
+    def add(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "made-up", "--text", "Old made-up text.", "--at", "next")
+
+    def units(self):
+        return Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+
+    def test_a_failing_notice_rearm_never_takes_the_publish_timer(self):
+        self.add()
+        (self.t / "systemctl").write_text(f"#!/bin/sh\necho \"$@\" >> {self.sysd}\n"
+                                          "case \"$*\" in *enable*) echo nope >&2; exit 1;; esac\n")
+        before = self.sysd.read_text()
+        _, err, code = self.run2("set", "notice_hours", "6")
+        self.assertEqual(code, 1)
+        self.assertIn("still goes out at its slot", err)
+        self.assertEqual(self.post()["state"], "scheduled")
+        self.assertTrue((self.units() / "kirti-publish-1.timer").exists())
+        self.assertNotIn("kirti-publish-1.timer", self.sysd.read_text()[len(before):])
+
+    def test_a_post_whose_timer_is_gone_is_held_on_rearm(self):
+        self.add()
+        (self.units() / "kirti-publish-1.timer").unlink()
+        _, err, code = self.run2("set", "auto_level", "full")
+        self.assertEqual((code, self.post()["state"]), (1, "held"))
+        self.assertIn("publish timer is gone", err)
+
+    def test_an_edit_during_a_slow_publish_posts_the_new_text(self):
+        self.add()
+        env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parent.parent)}
+        real, edited = cli._privacy_hits, []
+
+        def slow(p):   # another process edits the post after this run read it, before it claims it
+            if not edited:
+                edited.append(subprocess.run([sys.executable, str(Path(cli.__file__).parent.parent / "bin" / "kirti"),
+                                              "edit", "1", "--text", "New made-up text."], env=env,
+                                             capture_output=True, text=True, check=False))
+            return real(p)
+        cli._privacy_hits = slow
+        try:
+            out, err, code = self.run2("publish", "1", "--force")
+        finally:
+            cli._privacy_hits = real
+        self.assertEqual(edited[0].returncode, 0, edited[0].stderr)
+        self.assertEqual(code, 0, err)
+        self.assertIn("reading it again", out)
+        typed = [s["value"] for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"] if s["do"] == "type"]
+        self.assertEqual(typed, ["New made-up text."])
+        p = self.post()
+        self.assertEqual((p["state"], p["text"]), ("posted", "New made-up text."))
+
+    def test_an_edit_never_lands_under_a_claimed_post(self):
+        self.add()
+        real = cli.writer.privacy_problems
+
+        def claimed_meanwhile(draft, generic=False):   # a publish run claims it while the edit is checked
+            other = sqlite3.connect(db.paths.db_path())
+            other.execute("UPDATE posts SET state='posting' WHERE id=1")
+            other.commit()
+            other.close()
+            return []
+        cli.writer.privacy_problems = claimed_meanwhile
+        try:
+            _, err, code = self.run2("edit", "1", "--text", "New made-up text.")
+        finally:
+            cli.writer.privacy_problems = real
+        self.assertEqual(code, 1)
+        self.assertIn("became posting meanwhile", err)
+        self.assertEqual(self.post()["text"], "Old made-up text.")
+
+    def test_edit_from_a_closed_or_bad_stdin_is_said(self):
+        self.add()
+        real = sys.stdin
+        try:
+            for stdin, says in ((None, "couldn't read the text from stdin"),
+                                (io.TextIOWrapper(io.BytesIO(b"\xff\xfe made up"), encoding="utf-8"), "isn't UTF-8")):
+                sys.stdin = stdin
+                _, err, code = self.run2("edit", "1", "--text", "-")
+                self.assertEqual(code, 1)
+                self.assertIn(says, err)
+                self.assertNotIn("Traceback", err)
+        finally:
+            sys.stdin = real
+
+    def test_an_unreadable_private_list_says_so(self):
+        con = db.connect()
+        db.add_post(con, topic="made-up", site="linkedin", text="A made-up post.", state="scheduled",
+                    slot=(datetime.now() + timedelta(days=2)).isoformat(timespec="minutes"), scheduler="kirti")
+        con.close()
+        priv = self.t / "config" / "kirti" / "private.txt"
+        priv.chmod(0)
+        try:
+            _, _, code = self.run2("publish", "1", "--force")
+        finally:
+            priv.chmod(0o600)
+        self.assertEqual((code, self.post()["state"]), (1, "held"))
+        self.assertIn("Kīrti can't read your private list: #1 held", self.notes.read_text())
+        self.assertNotIn("names something private", self.notes.read_text())
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

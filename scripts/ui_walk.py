@@ -501,8 +501,11 @@ def main():
         fresh(tab)   # loads the store (not timed: it runs in a thread in the window)
         p._memos = {}   # the first build after a load works its lists out: time that one
         timed("build", f"{tab}: build the page", fp.rebuild_card)
-        for arg in ("+1", "+r", "+1", "-1", "-r"):
-            timed("move", f"{tab}: cursor {arg}", lambda arg=arg: p.v_pick(1, arg))
+        for arg in ("+1", "+r", "+1", "-1", "-r", "last", "-1", "first", "+5", "+5", "-5", "last", "-5", "first"):
+            timed("move", f"{tab}: cursor {arg} ({ {'last': 'G', 'first': 'gg', '+5': 'Ctrl+d', '-5': 'Ctrl+u'}.get(arg, arg)})",
+                  lambda arg=arg: p.v_pick(1, arg))
+            if p._cursor_key() not in p._cards:   # the card the cursor is on must be built (and highlighted)
+                ERRORS.append(f"big store: {tab}: after {arg} the cursor's card {p._cursor_key()} isn't on the page")
         if tab in p.query:
             def search(tab=tab):
                 p.query[tab] = "made 1"

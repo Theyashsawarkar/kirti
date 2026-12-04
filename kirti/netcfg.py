@@ -5,6 +5,7 @@ never guessed around: falling back to the default data folder would point outrea
 the user didn't choose, so `load()` raises NetConfigError and `problem()` says why.
 """
 import os
+import sys
 import tomllib
 from pathlib import Path
 
@@ -35,15 +36,35 @@ def load():
     return cfg
 
 
-def data_dir():
-    """The network data folder (the ledger, profile, reports). Raises NetConfigError."""
-    return Path(str(load().get("data_dir", DEFAULT_DATA))).expanduser()
+def data_dir(say=True):
+    """The network data folder (the ledger, profile, reports): $KIRTI_NETWORK_DIR, else network.toml's
+    data_dir, else the network skill's own default (~/Documents/network), said on stderr when `say`.
+    With KIRTI_NO_REAL_LEDGER=1 (tests, the UI walk, demo worlds) that default is refused, so a
+    throwaway world can never read or write the user's real ledger. Raises NetConfigError."""
+    if os.environ.get("KIRTI_NETWORK_DIR"):
+        return Path(os.environ["KIRTI_NETWORK_DIR"]).expanduser()
+    cfg = load()
+    if "data_dir" in cfg:
+        return Path(str(cfg["data_dir"])).expanduser()
+    why = f"{toml_path()} {'has no data_dir' if toml_path().exists() else 'is missing'}"
+    if os.environ.get("KIRTI_NO_REAL_LEDGER") == "1":
+        raise NetConfigError(f"{why}, and KIRTI_NO_REAL_LEDGER=1 refuses the network skill's default ledger "
+                             f"({DEFAULT_DATA}): set KIRTI_NETWORK_DIR or data_dir")
+    if say:
+        print(f"kirti: using the network skill's default ledger at {DEFAULT_DATA} ({why})", file=sys.stderr)
+    return Path(DEFAULT_DATA).expanduser()
+
+
+def from_toml():
+    """True when network.toml itself names the data folder net.py will use (no override, no default)."""
+    return not os.environ.get("KIRTI_NETWORK_DIR") and "data_dir" in load()
 
 
 def problem():
-    """'' when network.toml is fine (or absent), else what's wrong with it, for doctor and the window."""
+    """'' when network.toml is fine (or absent with the default allowed), else what's wrong, for
+    doctor and the window."""
     try:
-        load()
+        data_dir(say=False)
     except NetConfigError as e:
         return str(e)
     return ""

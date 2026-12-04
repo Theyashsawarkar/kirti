@@ -13,6 +13,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
@@ -218,7 +219,14 @@ def cmd_show(a):
 def _read(path_or_text):
     """A post's text: '-' reads stdin, a file's path its text, anything else is the text itself."""
     if path_or_text == "-":
-        return sys.stdin.read().strip()
+        try:
+            if sys.stdin is None:
+                raise ValueError("there is no stdin")
+            return sys.stdin.read().strip()
+        except UnicodeDecodeError:
+            _die("the text on stdin isn't UTF-8")
+        except (OSError, ValueError, AttributeError) as e:
+            _die(f"couldn't read the text from stdin ({getattr(e, 'strerror', None) or e or 'it is closed'})")
     if not path_or_text.strip():
         return ""
     p = Path(path_or_text).expanduser()
@@ -469,7 +477,7 @@ def cmd_edit(a):
             _die(f"#{v['id']}: the X text weighs {writer.x_weight(new)}; the limit is {writer.X_LIMIT}")
         if v["site"] == "linkedin" and len(new) > writer.LI_LIMIT:
             _die(f"#{v['id']}: the LinkedIn text is {len(new)} characters; the limit is {writer.LI_LIMIT}")
-    held = False
+    held = lost = False
     for v in versions:
         fields = {}
         if text is not None:
@@ -480,7 +488,19 @@ def cmd_edit(a):
                                                             "topic": fields.get("topic", v["topic"])})
         if hits:
             fields.update(state="held", held_reason="it names something private or secret: " + "; ".join(hits))
-        db.update_post(con, v["id"], commit=False, **fields)
+        fields["updated"] = db.now()
+        # Only while it is still as it was read: never under a run that has claimed it to post.
+        n = con.execute(f"UPDATE posts SET {', '.join(k + '=?' for k in fields)} WHERE id=? AND state=? "
+                        "AND state NOT IN ('posting','posted','unsure')",
+                        (*fields.values(), v["id"], v["state"])).rowcount
+        if n != 1:
+            con.rollback()
+            now = db.post(con, v["id"])
+            _warn(f"#{v['id']} wasn't changed: it became {now['state'] if now else 'gone'} meanwhile")
+            lost = True
+            continue
+        if hits:
+            db.event(con, "post", v["id"], "held", error=fields["held_reason"])
         db.event(con, "post", v["id"], "edited", changed=sorted(k for k in ("text", "topic") if k in fields))
         if a.force:
             _privacy_ok(con, v["id"], commit=False)
@@ -493,7 +513,7 @@ def cmd_edit(a):
         else:
             where = f", still {v['state']}" + (f" for {slots.fmt(v['slot'])}" if v["state"] == "scheduled" else "")
             print(f"#{v['id']} {v['site']}: changed{where}")
-    if held:
+    if held or lost:
         sys.exit(1)
 
 
@@ -601,7 +621,7 @@ def _privacy_hits(p):
     return writer.privacy_problems({p["site"]: p["text"], "topic": p["topic"]})
 
 
-def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_over=False):
+def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_over=False, _reread=0):
     """Put one post out now.
 
     timer: its timer runs `kirti publish --timer ID-SLOT`; then only a post still scheduled
@@ -649,26 +669,40 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
         return
     hits = _privacy_hits(p)
     if hits:   # the lists may have grown since it was written: checked again before the browser opens
-        why = "it names something private or secret: " + "; ".join(hits)
+        unread = privacy.unreadable()
+        if unread:   # not the post's words: the list itself can't be read, so every text is held
+            why = "Kīrti can't read your private list: " + "; ".join(unread)
+            title = f"Kīrti can't read your private list: #{pid} held"
+        else:
+            why = "it names something private or secret: " + "; ".join(hits)
+            title = "Kīrti held a post"
         if not dry_run:
             try:
                 slots.disarm(pid)
             except slots.DisarmError:
                 pass   # held below: publish refuses a held post even if its timer fires
             db.update_post(con, pid, state="held", held_reason=why)
-            _notify("Kīrti held a post", f"{p['topic'][:80]}: {why}", urgent=True)
-        _die(f"#{pid} held: {why} (check it, then `kirti approve {pid}`)")
+            _notify(title, f"{p['topic'][:80]}: {why}", urgent=True)
+        _die(f"#{pid} held: {why} (" + ("fix that" if unread else "check it") + f", then `kirti approve {pid}`)")
     if p["slot"] and not force and not dry_run:
         late = datetime.now() - datetime.fromisoformat(p["slot"])
         if late > timedelta(hours=float(slots._get(con, "late_grace_hours"))):
             return _move_late(con, p)
     me = (os.getpid(), _pid_start(os.getpid()))
     if not dry_run:
+        # Claimed only as it was read (its text, topic and image): a post edited after it was read
+        # is read and checked again, so the text that goes out is the text stored as posted.
         n = con.execute(f"UPDATE posts SET state='posting', run_pid=?, run_start=?, clicked_at='', error='', "
-                        f"updated=? WHERE id=? AND state IN ({','.join('?' * len(ready))})",
-                        (*me, db.now(), pid, *ready)).rowcount
+                        f"updated=? WHERE id=? AND state IN ({','.join('?' * len(ready))}) "
+                        f"AND text=? AND topic=? AND image=?",
+                        (*me, db.now(), pid, *ready, p["text"], p["topic"], p["image"])).rowcount
         if n != 1:
             con.rollback()
+            now = db.post(con, pid)
+            if now and now["state"] in ready and _reread < 3:   # edited meanwhile: start over with the new text
+                print(f"#{pid}: changed while Kīrti read it; reading it again")
+                return publish(con, pid, force=force, dry_run=dry_run, again=again, timer=timer,
+                               take_over=take_over, _reread=_reread + 1)
             print(f"#{pid}: another run took it")
             return
         db.event(con, "post", pid, "posting")
@@ -1450,7 +1484,19 @@ def cmd_net_run(a):
     if not net.is_file():
         _die(f"net-run: no net.py at {net}")
     data.mkdir(parents=True, exist_ok=True)
-    r = subprocess.run([sys.executable, str(net), "--config", str(_network_toml()), *out], cwd=data, check=False)
+    config, tmp = str(_network_toml()), None
+    if not netcfg.from_toml():   # net.py must use the same folder: a copy of the config naming it
+        body = _network_toml().read_text() if _network_toml().exists() else ""
+        body = "\n".join(line for line in body.splitlines() if not re.match(r"\s*data_dir\s*=", line))
+        fd, tmp = tempfile.mkstemp(suffix=".toml")
+        with os.fdopen(fd, "w") as f:
+            f.write(f"data_dir = {json.dumps(str(data))}\n{body}\n")
+        config = tmp
+    try:
+        r = subprocess.run([sys.executable, str(net), "--config", config, *out], cwd=data, check=False)
+    finally:
+        if tmp:
+            Path(tmp).unlink(missing_ok=True)
     sys.exit(r.returncode)
 
 
@@ -1478,37 +1524,51 @@ def _outreach_lock():
 
 def _run_outreach_claude(cmd, data):
     """claude -p in its own process group, so that when this run ends any way (done, 3 h, SIGTERM,
-    Ctrl-C) claude and whatever it started go with it: nothing keeps driving the browser.
+    Ctrl-C) claude and whatever it started go with it: nothing keeps driving the browser. Its output
+    goes to files, not pipes, so a leftover child holding them can't keep this run waiting; once
+    claude is gone, whatever is left of its group is killed too.
     Returns (stdout, None) when it finished well, else (stdout, why)."""
     old_term = _catch_sigterm()
     p = None
-    try:
-        p = subprocess.Popen(cmd, cwd=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             start_new_session=True)
+    with tempfile.TemporaryFile("w+") as fo, tempfile.TemporaryFile("w+") as fe:
         try:
-            out, err = p.communicate(timeout=3 * 3600)
-        except subprocess.TimeoutExpired:
-            return "", "it ran for 3 hours and was stopped"
-        return out, (None if p.returncode == 0 else (err or f"claude exited {p.returncode}"))
-    except OSError as e:
-        return "", f"claude couldn't start: {e}"
-    finally:
-        _restore_sigterm(old_term)
-        if p is not None and p.poll() is None:
-            _kill_group(p)
+            try:
+                p = subprocess.Popen(cmd, cwd=data, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, text=True,
+                                     start_new_session=True)
+            except OSError as e:
+                return "", f"claude couldn't start: {e}"
+            try:
+                p.wait(timeout=3 * 3600)
+            except subprocess.TimeoutExpired:
+                return "", "it ran for 3 hours and was stopped"
+            fo.seek(0)
+            fe.seek(0)
+            out, err = fo.read(), fe.read()
+            return out, (None if p.returncode == 0 else (err or f"claude exited {p.returncode}"))
+        finally:
+            _restore_sigterm(old_term)
+            if p is not None:
+                _kill_group(p)
 
 
 def _kill_group(p):
-    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+    """SIGTERM, then SIGKILL, to claude's whole process group: claude itself if it still runs, and
+    anything it left behind (the group id stays valid while any member lives)."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(p.pid, sig)
         except (ProcessLookupError, PermissionError):
             return
-        try:
-            p.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            if p.poll() is None:
+                time.sleep(0.05)
+                continue
+            try:
+                os.killpg(p.pid, 0)   # members left?
+            except (ProcessLookupError, PermissionError):
+                return
+            time.sleep(0.05)
 
 
 def cmd_outreach(a):
@@ -1728,14 +1788,21 @@ def cmd_set(a):
 
 
 def _rearm_notices(con):
-    """The Veto notices follow the level and notice_hours: re-arm every scheduled post's timers."""
+    """The Veto notices follow the level and notice_hours: only each scheduled post's notice timer is
+    re-armed or taken down; its publish timer is never touched. A post whose publish timer is gone
+    anyway is held (like a failed schedule), and said."""
     bad = False
     for p in con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler IN ('kirti','hand') "
                          "AND slot>?", (db.now(),)).fetchall():
+        if not slots.has_timer(p["id"]):
+            db.update_post(con, p["id"], state="held", held_reason="its timer is gone: `kirti approve` gives it a slot")
+            _warn(f"#{p['id']} is held now: its publish timer is gone (`kirti approve {p['id']}` gives it a new one)")
+            bad = True
+            continue
         try:
-            slots.arm(con, p["id"], datetime.fromisoformat(p["slot"]), notice=p["scheduler"] != "hand")
-        except slots.ArmError as e:
-            _warn(f"#{p['id']}: its notice couldn't be updated: {e}")
+            slots.arm_notice(con, p["id"], datetime.fromisoformat(p["slot"]), notice=p["scheduler"] != "hand")
+        except (slots.ArmError, slots.DisarmError) as e:
+            _warn(f"#{p['id']}: its notice couldn't be updated ({e}); it still goes out at its slot")
             bad = True
     if bad:
         sys.exit(1)

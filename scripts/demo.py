@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A made-up store for screenshots and headless tests: stories (LinkedIn + X
 versions), reach readings, people and ideas that belong to no one. Writes to
-$XDG_DATA_HOME/kirti (point it at a throwaway folder; it refuses the real one)."""
+$XDG_DATA_HOME/kirti (point it at a throwaway folder; it refuses the real one).
+A world for it also needs KIRTI_NETWORK_TOML (a made-up network.toml with its own data_dir) and
+KIRTI_NO_REAL_LEDGER=1, so outreach, import and net-run there can never reach the real ledger."""
 import json
 import os
 import sys
@@ -13,7 +15,7 @@ from kirti import db, paths
 
 real = Path.home() / ".local/share/kirti"
 if paths.data_dir().resolve() == real.resolve():
-    sys.exit("demo.py: set XDG_DATA_HOME to a throwaway folder first")
+    sys.exit("demo.py: set XDG_DATA_HOME to a throwaway folder first (and KIRTI_NO_REAL_LEDGER=1)")
 
 con = db.connect()
 img = os.environ.get("DEMO_IMAGE", "")
@@ -78,10 +80,9 @@ story("Panels that behave like windows", "vyom", "release",
       "come back: each is as you left it.\n\n🧭 A panel belongs to its workspace\n🧩 Several at once, never covering each other",
       "🪟 Vyom 0.13.1: a panel you open keeps the keyboard, however slow its first frame.", "draft", "draft",
       source={"repo": "vyom", "tag": "v0.13.1", "idea": 1})
-story("A server bill from $96 to ~$22", "", "work",
-      "💸 We cut a production server bill by about 77%, and the cheaper chip wasn't the biggest win.",
-      "💸 Cut a production server bill from $96 to ~$22/month.", "held", "held",
-      note="Waits for the server move: put in the real numbers, then approve.")
+story("A made-up lesson: naming test fixtures", "", "work",
+      "🧪 A made-up lesson: name a test fixture after what it shows, not after the bug that made you write it.",
+      "🧪 A made-up lesson: name test fixtures after what they show.", "held", "held")
 
 for i, (name, head, cat, status, score, why) in enumerate([
         ("Mira Placeholder", "Recruiter · a made-up startup", "recruiter", "accepted", 92, "Hiring for your stack (made up)"),
@@ -121,7 +122,7 @@ for title, detail, kind, tool, score, src in (
          {"commit": "4e1c2a9"}),
         ("What's new in sangam", "- Review comments inline\n- Counts per account in the tmux bar", "feature", "sangam", 65, {}),
         ("kosha v0.5.4", "- kosha update moves every tool to its latest release", "release", "kosha", 70, {"tag": "v0.5.4"}),
-        ("Lesson: measure memory before you resize a server", "A server sized for its build, not its app.", "work", "", 60, {})):
+        ("Lesson: a made-up note on keeping commits small", "A made-up lesson, for the demo.", "work", "", 60, {})):
     con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
                 (title, detail, kind, tool, score, "waiting", db.now(), json.dumps(src)))
 # A held idea (it named a made-up word on a private list) and a dropped one, for the Held and Dropped filters.

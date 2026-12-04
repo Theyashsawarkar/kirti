@@ -144,7 +144,7 @@ class Plugin(Base):
     IDEA_FILTERS = M.IDEA_FILTERS
     COLS = M.COLS
     # Cards a list builds at once (a few screens' worth); Show more, or the cursor going past them, builds the next.
-    PAGES = {"Posts": 24, "Ideas": 32, "Network": 15}  # noqa: RUF012   (per column on the board)
+    PAGES = {"Posts": 12, "Ideas": 16, "Network": 6}  # noqa: RUF012   (per column on the board)
     NOTE_H = 30               # the status line's strip under every page
     SECTIONS = (("Automation", "auto"), ("Schedule", "calendar"), ("Writer", "write"), ("Network", "network"),
                 ("Privacy", "lock"), ("Accounts", "key"), ("About", "info"))
@@ -181,11 +181,12 @@ class Plugin(Base):
         self._note_w = None
         self._strip = None
         self._over, self._sheet_ws, self._body_h = None, [], 0
-        self._cards, self._cur_key = {}, None
+        self._cards, self._cur_key, self._relist = {}, None, None
         self._busy = False
         self._memos = {}
         self.build_ms = 0.0
-        self.shown = dict(self.PAGES)   # cards built per list (Show more builds the next ones)
+        # The window of cards a list builds: from first, shown of them. Never the whole list (G builds the last page).
+        self.shown, self.first = dict(self.PAGES), dict.fromkeys(self.PAGES, 0)
         self._note_timer = 0
         self._editors, self._edit_orig, self._edit_ids = {}, {}, []   # the editor sheet: post id → its text box
         self._typing = None        # Settings: the text field being typed in (x_handle)
@@ -206,7 +207,7 @@ class Plugin(Base):
 
     def tab_changed(self, key):
         self._set_sheet(None, rebuild=False)
-        self.shown = dict(self.PAGES)
+        self.shown, self.first = dict(self.PAGES), dict.fromkeys(self.PAGES, 0)
         if not self._drilling:   # a tab chosen by hand opens without Home's filters
             self._clear_home_filters(key)
         self._drilling = False
@@ -344,7 +345,7 @@ class Plugin(Base):
         GLib.idle_add(self._unbusy, priority=GLib.PRIORITY_LOW)
         self._entry = self._idea_box = self._add_box = self._cursor_w = self._field_entry = None
         self._doors = []
-        self._cards, self._cur_key = {}, None
+        self._cards, self._cur_key, self._relist = {}, None, None
         if self.data is None:
             return V(L("Reading posts…", "dim"), cls="kirti")
         page = {"Home": self._home, "Posts": self._posts, "Network": self._network, "Ideas": self._ideas,
@@ -433,12 +434,18 @@ class Plugin(Base):
         return w
 
     def _reveal(self, w):
+        """Scroll the cursor's card into view; tried again (briefly) until new cards are laid out."""
         sc = w.get_ancestor(Gtk.ScrolledWindow)
         if sc is None or w.get_root() is None:
             return False
         ok, b = w.compute_bounds(sc.get_child())
+        adj = sc.get_vadjustment()
+        tries = getattr(w, "_k_tries", 0)
+        if (not ok or b.get_height() <= 0 or adj.get_upper() < b.get_y() + b.get_height()) and tries < 12:
+            w._k_tries = tries + 1
+            GLib.timeout_add(25, self._reveal, w)
+            return False
         if ok:
-            adj = sc.get_vadjustment()
             y, hgt, page = b.get_y(), b.get_height(), adj.get_page_size()
             if y < adj.get_value():
                 adj.set_value(max(0, y - 8))
@@ -492,7 +499,7 @@ class Plugin(Base):
     def _typed(self, tab, text):
         self.query[tab] = text
         self.cur[tab] = 0
-        self.shown[tab] = self.PAGES[tab]
+        self._page_reset(tab)
         GLib.timeout_add(150, self._typed_settled, tab, text)
 
     def _typed_settled(self, tab, text):
@@ -890,7 +897,7 @@ class Plugin(Base):
             keys = [key for key, _ in M.SORTS[self.tab]]
             cur = self.sorts[self.tab] if self.sorts[self.tab] in keys else keys[0]
             self.sorts[self.tab] = keys[(keys.index(cur) + 1) % len(keys)]
-            self.shown[self.tab] = self.PAGES[self.tab]
+            self._page_reset(self.tab)
             self.cur[self.tab] = 0
             self._rebuild()
 
@@ -924,12 +931,15 @@ class Plugin(Base):
                  for key, v in self.pext.items()]
         bar_ = H(segs, self._pills(pills, self._clear_pext), self._search("Posts", "Search posts: any words, any order  (/)"),
                  self._sortbtn("Posts"), spacing=8)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-        for i, s in enumerate(lst[:self.shown["Posts"]]):
-            grid.attach(self._story_card(s, i), i % 3, i // 3, 1, 1)
-        fill(grid, len(lst), 3)
+        def cards():
+            grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+            a = self.first["Posts"]
+            for m, s in enumerate(lst[a:a + self.shown["Posts"]]):
+                grid.attach(self._story_card(s, a + m), m % 3, m // 3, 1, 1)
+            fill(grid, len(lst) - a, 3)
+            return self._more(grid, "Posts", len(lst))
         if lst:
-            content = self._more(grid, "Posts", len(lst))
+            content = self._listing(cards)
         else:
             f = self.filt["Posts"]
             if self.query["Posts"] or pills:
@@ -1233,11 +1243,16 @@ class Plugin(Base):
         st = self._stats()
         cap, s = st["cap"], self.data["sent"]
 
-        def meter(name, v, top):
-            b = bar(min(1, v / top) if top else 0, "k-mbar", "high" if top and v >= top else "")
+        def meter(name, v, top, what):
+            over = bool(top) and v > top      # past the limit: a warning (yellow), not just "full"
+            b = bar(min(1, v / top) if top else 0, "k-mbar", "over" if over else "high" if top and v == top else "")
             b.set_size_request(48, -1)
-            return H(L(name, "k-tiny"), L(f"{v}", "k-chipn"), L(f"/{top}", "k-tiny"), b, spacing=4)
-        meters = H(meter("Today", s["linkedin"], cap["linkedin_per_day"]), meter("Week", self.data["sent_week"], cap["linkedin_per_week"]),
+            m = H(L(name, "k-tiny"), L(f"{v}", "k-chipn", "k-warnt" if over else ""), L(f"/{top}", "k-tiny"), b, spacing=4)
+            m.set_tooltip_text(f"Over {what}'s limit: outreach sends nothing more until it resets" if over else
+                               f"{v} of {what}'s {top}")
+            return m
+        meters = H(meter("Today", s["linkedin"], cap["linkedin_per_day"], "today"),
+                   meter("Week", self.data["sent_week"], cap["linkedin_per_week"], "this week"),
                    H(L("Notes", "k-tiny"), L(st["notes_left"], "k-chipn"), L(f"/{cap['notes_per_month']} left", "k-tiny"), spacing=4),
                    spacing=14, cls="k-meter")
         run = self._btn("Run today's outreach", self._outreach, "primary", "Space r")
@@ -1262,18 +1277,37 @@ class Plugin(Base):
         cols = self._columns()
         self.ncol = max(0, min(self.ncol, len(cols) - 1))
         self.cur["Network"] = max(0, min(self.cur["Network"], len(cols[self.ncol]) - 1))
+        heads = [("followed", "Following on X")] if self.nsite == "x" else M.COLS
+        board = self._board(cols, heads)
+        grow(board, True, True)
+        out = V(top, second, board, spacing=8)
+        if self.data.get("net_problem"):
+            out.prepend(self._problem(f"network.toml can't be used: {self.data['net_problem']}. Outreach and the ledger wait "
+                                      "until it's fixed (Settings → Network opens it)."))
+        return out
+
+    def _column(self, c, people):
+        col = V(spacing=7)
+        a = self.first["Network"] if c == self.ncol else 0   # the window moves in the column you're in
+        if a:
+            col.append(self._earlier_btn("Network", min(a, len(people))))
+        for m, p in enumerate(people[a:a + self.shown["Network"]]):
+            col.append(self._bcard(p, c, a + m))
+        if len(people) > a + self.shown["Network"]:
+            col.append(self._more_btn("Network", len(people), a))
+        return col
+
+    def _board(self, cols, heads):
         board = Gtk.Grid(column_spacing=10, column_homogeneous=True)
         grow(board, True, True)
-        heads = [("followed", "Following on X")] if self.nsite == "x" else M.COLS
         for c, (key, name) in enumerate(heads):
             people = cols[c]
-            col = V(spacing=7)
-            for i, p in enumerate(people[:self.shown["Network"]]):
-                col.append(self._bcard(p, c, i))
-            if len(people) > self.shown["Network"]:
-                col.append(self._more_btn("Network", len(people)))
-            if not people:
-                col.append(W(self._empty_net(key, name), "k-tiny", chars=24, xalign=0.5, justify=Gtk.Justification.CENTER))
+            if people and c == self.ncol:   # the column you're in: its cards alone are built again (G, gg)
+                col = self._listing(lambda c=c, people=people: self._column(c, people))
+            elif people:
+                col = self._column(c, people)
+            else:
+                col = W(self._empty_net(key, name), "k-tiny", chars=24, xalign=0.5, justify=Gtk.Justification.CENTER)
             ico = {"sent": "sent", "accepted": "accepted", "hello": "hello", "said": "hello", "followed": "followed"}[key]
             head = H(icon(ico, 15, "peach" if key == "hello" else None), L(name, "k-colt"), spacer(), L(len(people), "k-tiny"),
                      spacing=7, cls="k-colh")
@@ -1282,11 +1316,7 @@ class Plugin(Base):
                 box.add_css_class("focus")
             click(head, lambda c=c: self._pick_col(c))
             board.attach(box, c, 0, 1 if self.nsite == "linkedin" else 4, 1)
-        out = V(top, second, board, spacing=8)
-        if self.data.get("net_problem"):
-            out.prepend(self._problem(f"network.toml can't be used: {self.data['net_problem']}. Outreach and the ledger wait "
-                                      "until it's fixed (Settings → Network opens it)."))
-        return out
+        return board
 
     def _problem(self, text):
         """Something Kīrti can't use, said in red where it matters."""
@@ -1316,6 +1346,7 @@ class Plugin(Base):
 
     def _pick_col(self, c):
         self.ncol, self.cur["Network"] = c, 0
+        self._page_reset("Network")
         self._rebuild()
 
     def _set_nsite(self, site):
@@ -1455,12 +1486,15 @@ class Plugin(Base):
                                          "stay hidden here. Restore (Space p r) puts one back; Drop (Space p d) removes it.",
                                          "k-tiny", chars=110), spacer(), spacing=8, cls="k-autoline")
             auto.add_css_class("held")
-        grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-        for n, i in enumerate(lst[:self.shown["Ideas"]]):
-            grid.attach(self._idea_card(i, n), n % 4, n // 4, 1, 1)
-        fill(grid, len(lst), 4)
+        def cards():
+            grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
+            a = self.first["Ideas"]
+            for m, i in enumerate(lst[a:a + self.shown["Ideas"]]):
+                grid.attach(self._idea_card(i, a + m), m % 4, m // 4, 1, 1)
+            fill(grid, len(lst) - a, 4)
+            return self._more(grid, "Ideas", len(lst))
         if lst:
-            content = self._more(grid, "Ideas", len(lst))
+            content = self._listing(cards)
         elif self.query["Ideas"]:
             kind = M.IDEA_KIND_LABEL.get(self.kindf["Ideas"], "").lower()
             content = W(M.no_match(f"{kind} ideas".strip(), self.query["Ideas"], dict(M.IDEA_FILTERS)[filt]), "k-empty",
@@ -2242,30 +2276,73 @@ class Plugin(Base):
         self.set_vim_mode("normal")
         self._set_sheet(None)
 
-    def _more(self, grid, tab, total):
-        """A list's built cards, and Show more under them when there are more."""
-        if total <= self.shown[tab]:
-            return grid
-        return V(grid, self._more_btn(tab, total), spacing=12)
+    def _listing(self, cards):
+        """A list's cards in a holder that can be built again alone (G, gg: only the cards, not the page)."""
+        holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        grow(holder, True, True)
+        holder.append(cards())
+        self._relist = (holder, cards)
+        return holder
 
-    def _more_btn(self, tab, total):
-        left = total - self.shown[tab]
+    def _swap_list(self):
+        """Build a list's cards again (a new window of them) without the page around them."""
+        if not self._relist or self._relist[0].get_root() is None:
+            self._rebuild()
+            return
+        holder, cards = self._relist
+        self._cards, self._cur_key, self._cursor_w = {}, None, None
+        holder.remove(holder.get_first_child())
+        holder.append(cards())
+        if self._cursor_w is not None:   # once it's laid out
+            GLib.timeout_add(40, self._reveal, self._cursor_w)
+
+    def _page_reset(self, tab):
+        self.shown[tab], self.first[tab] = self.PAGES[tab], 0
+
+    def _window(self, tab, i, total):
+        """Build the page of cards around position i (G: the last page alone), never the whole list."""
+        cols = self._cols()
+        start = max(0, min(i - i % cols - cols, total - self.PAGES[tab]))
+        self.first[tab] = start - start % cols          # rows stay rows: a window starts at a row's start
+        self.shown[tab] = max(self.PAGES[tab], i - self.first[tab] + 1)
+
+    def _more(self, grid, tab, total):
+        """A list's built cards, with Show earlier above and Show more under them when there are more."""
+        a = self.first[tab]
+        parts = ([self._earlier_btn(tab, a)] if a else []) + [grid] + \
+            ([self._more_btn(tab, total)] if total > a + self.shown[tab] else [])
+        return grid if len(parts) == 1 else V(*parts, spacing=12)
+
+    def _more_btn(self, tab, total, start=None):
+        left = total - (self.first[tab] if start is None else start) - self.shown[tab]
         b = self._btn(f"Show {min(left, self.PAGES[tab])} more ({left} left)", lambda: self._show_more(tab))
+        b.set_halign(Gtk.Align.CENTER)
+        return b
+
+    def _earlier_btn(self, tab, before):
+        b = self._btn(f"Show earlier ({before} before)", lambda: self._show_earlier(tab))
+        b.set_tooltip_text("gg goes to the first")
         b.set_halign(Gtk.Align.CENTER)
         return b
 
     def _show_more(self, tab):
         self.shown[tab] += self.PAGES[tab]
-        self._rebuild()
+        self._swap_list()
+
+    def _show_earlier(self, tab):
+        a = self.first[tab]
+        self.first[tab] = max(0, a - self.PAGES[tab])
+        self.shown[tab] += a - self.first[tab]
+        self._swap_list()
 
     def _filter(self, tab, key):
-        self.shown[tab] = self.PAGES[tab]
+        self._page_reset(tab)
         self.filt[tab], self.cur[tab] = key, 0
         self._rebuild()
         self._hints_changed()   # Ideas' keys follow the filter (Held: restore, drop)
 
     def _kind(self, tab, key):
-        self.shown[tab] = self.PAGES[tab]
+        self._page_reset(tab)
         self.kindf[tab], self.cur[tab] = key, 0
         self._rebuild()
 
@@ -2359,6 +2436,7 @@ class Plugin(Base):
         if self.data is None:
             return False
         if self._busy and self.vim_mode() == "normal":   # typed while a page was building: dropped, not run late
+            self._say("Busy building the page: that key was dropped", "", 2)
             return True
         if self.sheet and self.sheet[0] == "edit":
             if name == "s" and "ctrl" in mods:
@@ -2421,7 +2499,10 @@ class Plugin(Base):
         if self.tab == "Network" and arg in ("+r", "-r") and not self.sheet:
             cols = len(self._columns())
             self.ncol, self.cur["Network"] = max(0, min(cols - 1, self.ncol + (n if arg == "+r" else -n))), 0
-            if not self._mark((self.ncol, 0)):
+            if self.first["Network"]:   # the window was in the column you left: start the new one at its top
+                self._page_reset("Network")
+                self._rebuild()
+            elif not self._mark((self.ncol, 0)):
                 self._rebuild()
             return
         if self.tab == "Settings":
@@ -2454,8 +2535,8 @@ class Plugin(Base):
         if self.sheet:
             self._open_item(self.tab, i)
         elif not self._mark(self._cursor_key()):   # past what's built: build the next page
-            self.shown[self.tab] = max(self.shown[self.tab], i + self.PAGES[self.tab])
-            self._rebuild()
+            self._window(self.tab, i, len(items))   # outside what's built: build the cards around it
+            self._swap_list()
 
     def v_enter(self, _n, _a):
         if self.tab == "Home":

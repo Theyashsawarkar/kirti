@@ -6,6 +6,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export XDG_DATA_HOME=$t/data XDG_CONFIG_HOME=$t/config XDG_CACHE_HOME=$t/cache
 export KIRTI_SYSTEMCTL=/bin/true KIRTI_NOTIFY=/bin/true KIRTI_UNITS=$t/units KIRTI_NO_WAIT=1
+export KIRTI_NO_REAL_LEDGER=1   # never the network skill's default ledger (the user's real one)
 export KIRTI_SUTRADHAR="python3 $here/tests/fake_sutradhar.py" FAKE_LOG=$t/sutra.log
 export KIRTI_CLAUDE="python3 $here/tests/fake_claude.py" KIRTI_CHROMIUM="python3 $here/tests/fake_chromium.py"
 export KIRTI_IMAGES=$t/images KIRTI_GH=/bin/false PATH="$t/bin:$PATH"

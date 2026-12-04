@@ -245,6 +245,32 @@ def arm(con, pid, when: datetime, notice=True):
     return True
 
 
+def has_timer(pid):
+    """True when this post's publish timer unit is on disk."""
+    return (paths.units_dir() / f"kirti-publish-{pid}.timer").exists()
+
+
+def arm_notice(con, pid, when: datetime, notice=True):
+    """Bring only this post's Veto notice in line with the level and notice_hours (after
+    `kirti set`): written and started, or taken down. The publish timer is never touched, so a
+    failure here can't leave a scheduled post without it. Raises ArmError / DisarmError."""
+    before = when - timedelta(hours=float(_get(con, "notice_hours")))
+    if not (notice and _get(con, "auto_level") == "veto" and before > datetime.now()):
+        disarm(pid, kinds=("notice",))
+        return False
+    try:
+        _templates()
+        _timer("notice", pid, before, persistent=False)
+    except OSError as e:
+        raise ArmError(f"couldn't write the notice's unit in {paths.units_dir()}: {e.strerror or e}") from None
+    r = _systemctl("daemon-reload")
+    if r.returncode == 0:
+        r = _systemctl("enable", "--now", f"kirti-notice-{pid}.timer")
+    if r.returncode != 0:
+        raise ArmError(f"systemctl couldn't start the notice: {(r.stderr or '').strip() or 'exit ' + str(r.returncode)}")
+    return True
+
+
 AUTO_TIMEOUT_MIN = 40   # the daily run's unit stops it here (cli.AUTO_BUDGET keeps a margin before it)
 
 

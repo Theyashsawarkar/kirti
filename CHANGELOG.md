@@ -57,6 +57,14 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - `list`/`ideas` take several words; `set` alone lists settings; the Veto notice lists versions in time order; `track`, failed `move` and empty `import --folder` say what really happened; posts in LinkedIn's scheduler are marked in the list and on covers.
 - Home's middle row is walked left to right; the idea sheet says what happens next at your level; demo data uses obviously made-up names, README screenshots re-taken.
 
+**Round 6**
+- G, gg, Ctrl+d and Ctrl+u are instant on a year of data: lists build a window of cards around the cursor (Show earlier / Show more); the walk times them (50 ms).
+- Changing notice_hours or the level re-arms only the notices, never a working publish timer; a post whose timer is gone is held and said.
+- An edit landing while a post is being published is read and checked again, so what goes out is what's stored; edits never land on a post being posted.
+- While the private list can't be read, held ideas are hidden whole; such holds say "Kīrti can't read your private list".
+- Outreach doesn't wait on what claude left running, and stops it. Kīrti says when it uses the network skill's default ledger folder; `KIRTI_NETWORK_DIR` picks one; `KIRTI_NO_REAL_LEDGER=1` (tests, the walk) refuses the default; `net-run` gives net.py the same folder.
+- The demo data no longer carries a real work story (README screenshots re-taken); Network's meters turn yellow over their limits; a key dropped during a slow build says so; `kirti edit --text -` without stdin or with non-UTF-8 says so.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

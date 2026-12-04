@@ -417,3 +417,83 @@ class TesterRound(Env):
         out = self.run_cli("import", "--network", str(ledger), "--folder", str(empty), "--x", "posted@2026-12-01T09:00")
         self.assertIn("posts: 0 imported", out)
         self.assertIn("no linkedin.txt / x.txt", out)
+
+
+class Round6(Env):
+    """Fixer B, round 6: held ideas while the list can't be read, outreach's leftovers, the real ledger."""
+
+    def test_held_ideas_are_hidden_whole_while_the_list_cant_be_read(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        priv = Path(self.env["XDG_CONFIG_HOME"]) / "kirti" / "private.txt"
+        priv.write_text("Nowhere Widgets Ltd\n")
+        self.run_cli("idea", "Lesson: caching at Nowhere Widgets Ltd\nmore about Nowhere Widgets Ltd")
+        priv.chmod(0)
+        try:
+            out = self.run_cli("ideas", "--state", "held")
+            self.assertIn(privacy.HIDDEN, out)
+            self.assertNotIn("Nowhere", out)
+            row = db.connect().execute("SELECT * FROM ideas").fetchone()
+            self.assertEqual(privacy.redact_idea(row), (privacy.HIDDEN, ""))
+            self.assertEqual(privacy.redact("at Nowhere Widgets Ltd"), privacy.HIDDEN)
+        finally:
+            priv.chmod(0o600)
+        self.assertIn("Lesson: caching at •••", self.run_cli("ideas", "--state", "held"))
+
+    def test_outreach_doesnt_wait_on_what_claude_left_behind(self):
+        net = self.t / "net"
+        net.mkdir()
+        toml = self.t / "network.toml"
+        toml.write_text(f'data_dir = "{net}"\n')
+        mark = self.t / "leftover.pid"
+        fake = self.t / "claude"
+        fake.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {mark}\necho '{{\"result\": \"Sent 0 requests.\"}}'\n")
+        fake.chmod(0o755)
+        more = {"KIRTI_NETWORK_TOML": str(toml), "KIRTI_CLAUDE": str(fake), "KIRTI_NETWORK_SKILL": str(self.t)}
+        self.old.update({k: os.environ.get(k) for k in more})
+        os.environ.update(more)
+        start = time.monotonic()
+        self.assertIn("Sent 0 requests", self.run_cli("outreach"))
+        self.assertLess(time.monotonic() - start, 10)
+        left = int(mark.read_text())
+        for _ in range(50):
+            if not Path(f"/proc/{left}").exists() or "Z" in Path(f"/proc/{left}/stat").read_text().split()[2]:
+                break
+            time.sleep(0.1)
+        alive = Path(f"/proc/{left}").exists() and "Z" not in Path(f"/proc/{left}/stat").read_text().split()[2]
+        if alive:
+            os.kill(left, signal.SIGKILL)
+        self.assertFalse(alive, "claude's leftover kept running")
+
+    def test_no_silent_fallback_to_the_real_ledger(self):
+        missing = self.t / "no-network.toml"
+        self.old.setdefault("KIRTI_NETWORK_TOML", os.environ.get("KIRTI_NETWORK_TOML"))
+        os.environ["KIRTI_NETWORK_TOML"] = str(missing)
+        for argv in (("import",), ("net-run", "status"), ("outreach",)):
+            with self.subTest(argv=argv):
+                out = self.run_cli(*argv)
+                self.assertIn("KIRTI_NO_REAL_LEDGER", out)
+                self.assertIn("EXIT 1", out)
+        self.assertIn("KIRTI_NO_REAL_LEDGER", netcfg.problem())
+        os.environ.pop("KIRTI_NO_REAL_LEDGER")
+        try:
+            with mock.patch("sys.stderr", new_callable=lambda: __import__("io").StringIO()) as err:
+                self.assertEqual(netcfg.data_dir(), Path(netcfg.DEFAULT_DATA).expanduser())
+            self.assertIn("using the network skill's default ledger", err.getvalue())
+        finally:
+            os.environ["KIRTI_NO_REAL_LEDGER"] = "1"
+
+    def test_kirti_network_dir_wins_and_net_py_uses_it(self):
+        here = self.t / "elsewhere"
+        skill = self.t / "skill"
+        (skill / "scripts").mkdir(parents=True)
+        got = self.t / "cfg.txt"
+        (skill / "scripts" / "net.py").write_text(
+            f"import sys\nopen({str(got)!r}, 'w').write(open(sys.argv[2]).read())\n")
+        more = {"KIRTI_NETWORK_DIR": str(here), "KIRTI_NETWORK_SKILL": str(skill),
+                "KIRTI_NETWORK_TOML": str(self.t / "none.toml")}
+        self.old.update({k: os.environ.get(k) for k in more})
+        os.environ.update(more)
+        self.assertEqual(netcfg.data_dir(), here)
+        self.run_cli("net-run", "status")
+        self.assertIn(json.dumps(str(here.resolve())), got.read_text())   # net.py was told the same folder

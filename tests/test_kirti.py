@@ -34,7 +34,7 @@ class Env(unittest.TestCase):
         self.env = {
             "HOME": str(t / "home"), "XDG_DATA_HOME": str(t / "data"), "XDG_CONFIG_HOME": str(t / "config"),
             "KIRTI_SUTRADHAR": f"{sys.executable} {HERE / 'fake_sutradhar.py'}", "FAKE_LOG": str(self.log),
-            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_NO_WAIT": "1", "KIRTI_NOTIFY": str(t / "notify"),
+            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_NO_WAIT": "1", "KIRTI_NO_REAL_LEDGER": "1", "KIRTI_NOTIFY": str(t / "notify"),
         }
         self.old = {k: os.environ.get(k) for k in [*self.env, "FAKE_GARBLE", "FAKE_FAIL", "FAKE_CHOICE"]}
         os.environ.update(self.env)
