@@ -17,6 +17,7 @@ import json
 import logging
 import shlex
 import subprocess
+import time
 import tomllib
 from datetime import date, timedelta
 from pathlib import Path
@@ -25,7 +26,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 from vyom import Hint, ui
 from vyom import Plugin as Base
 
-from . import art, db, paths, slots, vim
+from . import art, db, netcfg, paths, privacy, slots, vim
 from . import model as M
 from .chart import LineChart
 from .icons import WORD, C, icon, logo
@@ -142,6 +143,8 @@ class Plugin(Base):
     POST_FILTERS = M.POST_FILTERS
     IDEA_FILTERS = M.IDEA_FILTERS
     COLS = M.COLS
+    # Cards a list builds at once (a few screens' worth); Show more, or the cursor going past them, builds the next.
+    PAGES = {"Posts": 24, "Ideas": 32, "Network": 15}  # noqa: RUF012   (per column on the board)
     NOTE_H = 30               # the status line's strip under every page
     SECTIONS = (("Automation", "auto"), ("Schedule", "calendar"), ("Writer", "write"), ("Network", "network"),
                 ("Privacy", "lock"), ("Accounts", "key"), ("About", "info"))
@@ -177,7 +180,14 @@ class Plugin(Base):
         self._note = None          # (text, kind): Kīrti's own status line, beside the footer's keys
         self._note_w = None
         self._strip = None
+        self._over, self._sheet_ws, self._body_h = None, [], 0
+        self._cards, self._cur_key = {}, None
+        self._busy = False
+        self._memos = {}
+        self.build_ms = 0.0
+        self.shown = dict(self.PAGES)   # cards built per list (Show more builds the next ones)
         self._note_timer = 0
+        self._editors, self._edit_orig, self._edit_ids = {}, {}, []   # the editor sheet: post id → its text box
         self._typing = None        # Settings: the text field being typed in (x_handle)
         self._field_entry = None
         self._doctor = None        # `kirti doctor`'s lines, read once in the background (Settings → Accounts)
@@ -196,6 +206,7 @@ class Plugin(Base):
 
     def tab_changed(self, key):
         self._set_sheet(None, rebuild=False)
+        self.shown = dict(self.PAGES)
         if not self._drilling:   # a tab chosen by hand opens without Home's filters
             self._clear_home_filters(key)
         self._drilling = False
@@ -212,8 +223,10 @@ class Plugin(Base):
 
     def _import_ledger(self):
         """The network skill writes its own ledger (contacted.csv); Kīrti reads it in when it changed."""
-        net = M.read_net()
-        csv_path = Path(str(net.get("data_dir", "~/Documents/network"))).expanduser() / "contacted.csv"
+        try:
+            csv_path = netcfg.data_dir() / "contacted.csv"
+        except netcfg.NetConfigError:   # a broken network.toml: never guess another ledger (the page says why)
+            return
         if not csv_path.exists() or csv_path.stat().st_mtime <= self._ledger_seen:
             return
         r = subprocess.run(kirti("import", "--network", str(csv_path)), capture_output=True, text=True, check=False, timeout=60)
@@ -254,7 +267,8 @@ class Plugin(Base):
                 i["title"], i["detail"] = M.mask_idea(i)
         auto_on = (slots.paths.units_dir() / "kirti-auto.timer").exists()
         return {"posts": posts, "stories": M.stories(posts), "people": people, "ideas": ideas, "settings": settings,
-                "sent": sent, "sent_week": sent_week, "net": M.read_net(), "private": M.private_count(), "auto_on": auto_on}
+                "sent": sent, "sent_week": sent_week, "net": M.read_net(), "private": M.private_count(), "auto_on": auto_on,
+                "net_problem": netcfg.problem(), "private_unreadable": privacy.unreadable()}
 
     def _loaded(self, data):
         if isinstance(data, Exception):
@@ -325,8 +339,12 @@ class Plugin(Base):
 
     # ───────── the card
     def build_card(self):
+        t0 = time.monotonic()
+        self._busy = True          # keys typed while a page builds are dropped, never run as commands
+        GLib.idle_add(self._unbusy, priority=GLib.PRIORITY_LOW)
         self._entry = self._idea_box = self._add_box = self._cursor_w = self._field_entry = None
         self._doors = []
+        self._cards, self._cur_key = {}, None
         if self.data is None:
             return V(L("Reading posts…", "dim"), cls="kirti")
         page = {"Home": self._home, "Posts": self._posts, "Network": self._network, "Ideas": self._ideas,
@@ -342,24 +360,77 @@ class Plugin(Base):
         body.set_size_request(-1, body_h)
         over = Gtk.Overlay()
         over.set_child(body)
+        self._over, self._body_h, self._sheet_ws = over, body_h, []
+        self._attach_sheet()
+        if self._cursor_w is not None:
+            GLib.idle_add(self._reveal, self._cursor_w)
+        GLib.idle_add(self._calm_focus)
+        self.build_ms = (time.monotonic() - t0) * 1000
+        if self.build_ms < 100:   # a quick build: nothing piled up behind it
+            self._busy = False
+        return over
+
+    def _unbusy(self):
+        self._busy = False
+        return False
+
+    def _attach_sheet(self):
+        """The sheet (and its scrim) over the page, then the status line on top."""
+        over = self._over
+        for w in self._sheet_ws:
+            over.remove_overlay(w)
+        if self._note_w is not None and self._note_w.get_parent() is over:
+            over.remove_overlay(self._note_w)
+        self._sheet_ws = []
         sheet = self._sheet()
         if sheet is not None:
             scrim = Gtk.Box()
             scrim.add_css_class("k-scrim")
             click(scrim, self._close_sheet)
-            over.add_overlay(scrim)
             sheet.set_halign(Gtk.Align.CENTER)
             sheet.set_valign(Gtk.Align.START)
             sheet.set_margin_top(6)
             w, h = sheet.get_size_request()
             # margin and all, it ends 14 px above the status line: never over it
-            sheet.set_size_request(w, min(h, body_h - self.NOTE_H - 14 - 6))
-            over.add_overlay(sheet)
+            sheet.set_size_request(w, min(h, self._body_h - self.NOTE_H - 14 - 6))
+            for x in (scrim, sheet):
+                over.add_overlay(x)
+                self._sheet_ws.append(x)
         over.add_overlay(self._note_widget())
-        if self._cursor_w is not None:
-            GLib.idle_add(self._reveal, self._cursor_w)
+
+    def _show_sheet(self):
+        """Open, change or close a sheet without building the page under it again."""
+        if self._over is None or self._over.get_root() is None or self.data is None:
+            self._rebuild()
+            return
+        self._attach_sheet()
+        if not self.sheet:
+            self._mark(self._cursor_key())
         GLib.idle_add(self._calm_focus)
-        return over
+
+    def _cursor_key(self):
+        return {"Home": self.hcur, "Network": (self.ncol, self.cur["Network"])}.get(self.tab, self.cur.get(self.tab, 0))
+
+    def _mark(self, key):
+        """Move the cursor's highlight to the card `key` without building anything. False: not on the page."""
+        w = self._cards.get(key)
+        if w is None:
+            return False
+        old = self._cards.get(self._cur_key)
+        if old is not None:
+            old.remove_css_class("cur")
+        w.add_css_class("cur")
+        self._cur_key, self._cursor_w = key, w
+        GLib.idle_add(self._reveal, w)
+        return True
+
+    def _card(self, key, w):
+        """Register a card for the cursor; it carries the highlight if the cursor is on it."""
+        self._cards[key] = w
+        if key == self._cursor_key():
+            w.add_css_class("cur")
+            self._cur_key, self._cursor_w = key, w
+        return w
 
     def _reveal(self, w):
         sc = w.get_ancestor(Gtk.ScrolledWindow)
@@ -421,7 +492,8 @@ class Plugin(Base):
     def _typed(self, tab, text):
         self.query[tab] = text
         self.cur[tab] = 0
-        GLib.timeout_add(220, self._typed_settled, tab, text)
+        self.shown[tab] = self.PAGES[tab]
+        GLib.timeout_add(150, self._typed_settled, tab, text)
 
     def _typed_settled(self, tab, text):
         if self.query[tab] == text and self.tab == tab:
@@ -526,15 +598,18 @@ class Plugin(Base):
         if sheet is None:
             self.scope = "this"
         if rebuild:
-            self._rebuild()
+            self._show_sheet()
         self._hints_changed()
 
     def _close_sheet(self):
+        if self.sheet and self.sheet[0] == "edit":
+            self._edit_discard()      # asks first when the text changed
+            return
         if self.sheet and self.sheet[0] == "add":
             self.set_vim_mode("normal")
         self._set_sheet(None)
 
-    def _do(self, *args, then=None, quiet=False):
+    def _do(self, *args, then=None, quiet=False, stdin=None):
         """Run `kirti …` in the background; say what happened (a failure in red); reload."""
         if not quiet:
             self._say("Working…", "", 0)
@@ -543,7 +618,8 @@ class Plugin(Base):
             # No timeout here: each command keeps its own limit (outreach 3 h, the writer's claude
             # runs), and a kill from here would orphan claude and leave the run half done. Its own
             # session, so it isn't taken down with the window either.
-            return subprocess.run(kirti(*args), capture_output=True, text=True, check=False, start_new_session=True)
+            return subprocess.run(kirti(*args), capture_output=True, text=True, check=False, start_new_session=True,
+                                  input=stdin)
 
         def done(r):
             if isinstance(r, Exception):
@@ -573,9 +649,19 @@ class Plugin(Base):
             self._say("Not a LinkedIn or X link: not opened", "bad", 5)
 
     # ═════════ HOME: every number at a glance; each one opens its screen with that filter on
+    def _memo(self, name, key, fn):
+        """A list or count worked out once per store load and settings (a big store has thousands of rows:
+        a cursor move must not sort them all again)."""
+        key = (id(self.data), key)
+        hit = self._memos.get(name)
+        if hit is None or hit[0] != key:
+            hit = (key, fn())
+            self._memos[name] = hit
+        return hit[1]
+
     def _stats(self):
         d = self.data
-        return M.stats(d["posts"], d["people"], d["stories"], d["net"], d["sent_week"])
+        return self._memo("stats", (), lambda: M.stats(d["posts"], d["people"], d["stories"], d["net"], d["sent_week"]))
 
     def _door(self, w, fn, row, tip=""):
         """Something on Home that opens a screen: clickable, and on the keyboard's path (h j k l, Enter)."""
@@ -584,9 +670,7 @@ class Plugin(Base):
         w.add_css_class("k-door")
         if tip:
             w.set_tooltip_text(tip)
-        if (row, col) == self.hcur and not self.sheet:
-            w.add_css_class("cur")
-            self._cursor_w = w
+        self._card((row, col), w)
         click(w, fn)
         return w
 
@@ -618,10 +702,11 @@ class Plugin(Base):
                      lambda: self._drill("Network", col=2), vtone="peach" if st["hello"] else ""),
                  spacing=10)
         kpis.set_homogeneous(True)
+        reach = grow(self._reach_card(st["out"]))   # left first: doors are walked in the order they're made
         cal = self._calendar()
         cal.set_size_request(int(self.width * self.scale * 0.36), -1)
         cal.set_hexpand(False)
-        mid = H(grow(self._reach_card(st["out"])), cal, spacing=10)
+        mid = H(reach, cal, spacing=10)
         grow(mid, True, True)
         low = H(self._funnel_card(st), self._yes_card(st), self._best_card(), spacing=10)
         low.set_homogeneous(True)
@@ -805,6 +890,7 @@ class Plugin(Base):
             keys = [key for key, _ in M.SORTS[self.tab]]
             cur = self.sorts[self.tab] if self.sorts[self.tab] in keys else keys[0]
             self.sorts[self.tab] = keys[(keys.index(cur) + 1) % len(keys)]
+            self.shown[self.tab] = self.PAGES[self.tab]
             self.cur[self.tab] = 0
             self._rebuild()
 
@@ -823,13 +909,15 @@ class Plugin(Base):
         return M.post_ok(s, f)
 
     def _post_list(self):
-        return M.post_list(self.data["stories"], self.filt["Posts"], self.query["Posts"], self.sorts["Posts"],
-                           self.pext.get("site"), self.pext.get("day"))
+        args = (self.filt["Posts"], self.query["Posts"], self.sorts["Posts"], self.pext.get("site"), self.pext.get("day"))
+        return self._memo("posts", args, lambda: M.post_list(self.data["stories"], *args))
 
     def _posts(self):
         lst = self._post_list()
         self.cur["Posts"] = max(0, min(self.cur["Posts"], len(lst) - 1))
-        segs = self._seg([(key, H(L(n), L(sum(1 for s in self.data["stories"] if M.post_ok(s, key)), "k-cnt"), spacing=4))
+        counts = self._memo("pcounts", (), lambda: {key: sum(1 for s in self.data["stories"] if M.post_ok(s, key))
+                                                     for key, _n in M.POST_FILTERS})
+        segs = self._seg([(key, H(L(n), L(counts[key], "k-cnt"), spacing=4))
                           for key, n in M.POST_FILTERS], self.filt["Posts"], lambda key: self._filter("Posts", key),
                          "Filter (f: the next one)")
         pills = [(key, {"site": lambda v: f"on {SN[v]}", "day": lambda v: v.strftime("%a %-d %b")}[key](v))
@@ -837,11 +925,11 @@ class Plugin(Base):
         bar_ = H(segs, self._pills(pills, self._clear_pext), self._search("Posts", "Search posts: any words, any order  (/)"),
                  self._sortbtn("Posts"), spacing=8)
         grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-        for i, s in enumerate(lst):
+        for i, s in enumerate(lst[:self.shown["Posts"]]):
             grid.attach(self._story_card(s, i), i % 3, i // 3, 1, 1)
         fill(grid, len(lst), 3)
         if lst:
-            content = grid
+            content = self._more(grid, "Posts", len(lst))
         else:
             f = self.filt["Posts"]
             if self.query["Posts"] or pills:
@@ -869,7 +957,7 @@ class Plugin(Base):
         sub = s.needs_line()
         line = H(icon(sub[0], 12), L(sub[1], "k-coversub", ellipsize=Pango.EllipsizeMode.END), spacing=5) if sub else \
             H(icon("eye", 12, "text"), L(f"{k(reach)} reach", "k-coversub"), spacing=5) if reach else \
-            L(f"next {in_h(s.next_at())}" if s.next_at() else "", "k-coversub")
+            L(s.outside_line() or (f"next {in_h(s.next_at())}" if s.next_at() else ""), "k-coversub")
         bottom = V(L(s.topic, "k-covertitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30),
                    line, spacing=4)
         bottom.set_valign(Gtk.Align.END)
@@ -882,9 +970,7 @@ class Plugin(Base):
             card.add_css_class("needs")
         if st == "skipped":
             card.add_css_class("dim")
-        if i == self.cur["Posts"] and not self.sheet:
-            card.add_css_class("cur")
-            self._cursor_w = card
+        self._card(i, card)
         click(card, lambda i=i: self._open_item("Posts", i))
         return card
 
@@ -972,8 +1058,8 @@ class Plugin(Base):
             foot.append(grow(self._story_actions(s)))
         else:   # scheduled in LinkedIn's own scheduler (or posted by you): Kīrti only records it
             where = "LinkedIn's own scheduler" if v["scheduler"] == "linkedin" else "outside Kīrti (you post it)"
-            foot.append(W(f"Scheduled in {where}: change it there; Mark posted once it's out.", "k-tiny", chars=60))
-            foot.append(grow(self._story_actions(s)))
+            foot.append(grow(W(f"Scheduled in {where}: change it there; Mark posted once it's out.", "k-tiny", chars=140)))
+            foot.append(self._story_actions(s))
         info.set_size_request(iw, -1)
         info.set_hexpand(False)
         side = scroll(info)            # a long note or many checks scroll: the sheet keeps its size
@@ -1083,7 +1169,8 @@ class Plugin(Base):
             for i in ids:
                 self._do("move", i, "--at", "draft")
         elif what == "edit":
-            self._say(f"Edit it in a terminal: kirti show {ids[0]} (an editor view is next)", "", 6)
+            self._edit_ids = ids
+            self._set_sheet(("edit", s.id))
         elif what == "open":
             for p in tg:
                 self._open_link(p["url"])
@@ -1092,11 +1179,11 @@ class Plugin(Base):
 
     def _set_site(self, x):
         self.site = x
-        self._rebuild()
+        self._show_sheet()
 
     def _set_scope(self, s):
         self.scope = s
-        self._rebuild()
+        self._show_sheet()
 
     def _clear_pext(self, key):
         self.pext.pop(key, None)
@@ -1107,11 +1194,12 @@ class Plugin(Base):
         return M.hello_worthy(p)
 
     def _net_people(self):
-        return M.net_people(self.data["people"], self.nsite, self.query["Network"], self.kindf["Network"],
-                            bool(self.next_.get("week")), self.sorts["Network"])
+        args = (self.nsite, self.query["Network"], self.kindf["Network"], bool(self.next_.get("week")), self.sorts["Network"])
+        return self._memo("people", args, lambda: M.net_people(self.data["people"], *args))
 
     def _columns(self):
-        return M.columns(self._net_people(), self.nsite)
+        args = (self.nsite, self.query["Network"], self.kindf["Network"], bool(self.next_.get("week")), self.sorts["Network"])
+        return self._memo("columns", args, lambda: M.columns(self._net_people(), self.nsite))
 
     def _net_list(self):
         cols = self._columns()
@@ -1180,8 +1268,10 @@ class Plugin(Base):
         for c, (key, name) in enumerate(heads):
             people = cols[c]
             col = V(spacing=7)
-            for i, p in enumerate(people):
+            for i, p in enumerate(people[:self.shown["Network"]]):
                 col.append(self._bcard(p, c, i))
+            if len(people) > self.shown["Network"]:
+                col.append(self._more_btn("Network", len(people)))
             if not people:
                 col.append(W(self._empty_net(key, name), "k-tiny", chars=24, xalign=0.5, justify=Gtk.Justification.CENTER))
             ico = {"sent": "sent", "accepted": "accepted", "hello": "hello", "said": "hello", "followed": "followed"}[key]
@@ -1192,7 +1282,15 @@ class Plugin(Base):
                 box.add_css_class("focus")
             click(head, lambda c=c: self._pick_col(c))
             board.attach(box, c, 0, 1 if self.nsite == "linkedin" else 4, 1)
-        return V(top, second, board, spacing=8)
+        out = V(top, second, board, spacing=8)
+        if self.data.get("net_problem"):
+            out.prepend(self._problem(f"network.toml can't be used: {self.data['net_problem']}. Outreach and the ledger wait "
+                                      "until it's fixed (Settings → Network opens it)."))
+        return out
+
+    def _problem(self, text):
+        """Something Kīrti can't use, said in red where it matters."""
+        return H(icon("failed", 14), grow(W(text, "k-notet", chars=90)), spacing=8, cls="k-note-red")
 
     def _empty_net(self, key, col):
         bits = [f"“{self.query['Network']}”"] if self.query["Network"] else []
@@ -1212,9 +1310,7 @@ class Plugin(Base):
                                                                                          ellipsize=Pango.EllipsizeMode.END),
                                               spacing=4), spacing=0)), spacing=9, cls="k-bcard")
         card.set_tooltip_text(p["why"] or "")
-        if c == self.ncol and i == self.cur["Network"] and not self.sheet:
-            card.add_css_class("cur")
-            self._cursor_w = card
+        self._card((c, i), card)
         click(card, lambda c=c, i=i: (setattr(self, "ncol", c), self._open_item("Network", i)))
         return card
 
@@ -1261,7 +1357,10 @@ class Plugin(Base):
         self._outreach()
 
     def _engage(self):
-        d = Path(self.data["net"].get("data_dir", "~/Documents/network")).expanduser()
+        try:
+            d = netcfg.data_dir()
+        except netcfg.NetConfigError:
+            return []
         for f in (d / "engage.json", *sorted(d.glob("reports/*engage*.json"), reverse=True)):
             try:
                 v = json.loads(f.read_text())
@@ -1317,7 +1416,8 @@ class Plugin(Base):
 
     # ═════════ IDEAS
     def _idea_list(self):
-        return M.idea_list(self.data["ideas"], self.filt["Ideas"], self.kindf["Ideas"], self.query["Ideas"], self.sorts["Ideas"])
+        args = (self.filt["Ideas"], self.kindf["Ideas"], self.query["Ideas"], self.sorts["Ideas"])
+        return self._memo("ideas", args, lambda: M.idea_list(self.data["ideas"], *args))
 
     def _writing(self, i):
         return self.writing == i["id"] or i["state"] == "writing"
@@ -1326,7 +1426,9 @@ class Plugin(Base):
         ideas = self.data["ideas"]
         lst = self._idea_list()
         self.cur["Ideas"] = max(0, min(self.cur["Ideas"], len(lst) - 1))
-        segs = self._seg([(key, H(L(n), L(sum(1 for i in ideas if M.idea_ok(i, key, self.kindf["Ideas"])), "k-cnt"), spacing=4))
+        counts = self._memo("icounts", self.kindf["Ideas"], lambda: {key: sum(1 for i in ideas if M.idea_ok(i, key, self.kindf["Ideas"]))
+                                                                    for key, _n in M.IDEA_FILTERS})
+        segs = self._seg([(key, H(L(n), L(counts[key], "k-cnt"), spacing=4))
                           for key, n in M.IDEA_FILTERS], self.filt["Ideas"], lambda key: self._filter("Ideas", key),
                          "Filter (f: the next one)")
         kinds = self._seg([("all", "All")] + [(c, M.IDEA_KIND_LABEL[c]) for c in M.IDEA_KINDS],
@@ -1354,11 +1456,11 @@ class Plugin(Base):
                                          "k-tiny", chars=110), spacer(), spacing=8, cls="k-autoline")
             auto.add_css_class("held")
         grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-        for n, i in enumerate(lst):
+        for n, i in enumerate(lst[:self.shown["Ideas"]]):
             grid.attach(self._idea_card(i, n), n % 4, n // 4, 1, 1)
         fill(grid, len(lst), 4)
         if lst:
-            content = grid
+            content = self._more(grid, "Ideas", len(lst))
         elif self.query["Ideas"]:
             kind = M.IDEA_KIND_LABEL.get(self.kindf["Ideas"], "").lower()
             content = W(M.no_match(f"{kind} ideas".strip(), self.query["Ideas"], dict(M.IDEA_FILTERS)[filt]), "k-empty",
@@ -1397,9 +1499,7 @@ class Plugin(Base):
             card.append(L("Writing…", "k-writing"))
         elif i["state"] == "held":
             card.append(H(icon("held", 12), L("names something private", "k-heldt"), spacing=5))
-        if n == self.cur["Ideas"] and not self.sheet:
-            card.add_css_class("cur")
-            self._cursor_w = card
+        self._card(n, card)
         click(card, lambda n=n: self._open_item("Ideas", n))
         return card
 
@@ -1468,7 +1568,11 @@ class Plugin(Base):
             _, lg = art.look(tool)
             becomes.append(H(logo(lg, 30) if lg else L("▣"), V(L("Card image", "k-rowt"), L(f"in {tool}'s colours", "k-tiny"),
                                                                spacing=0), spacing=12, cls="k-bv"))
-            becomes.append(W("Every claim cites the sources. The story then waits in Posts for your OK.", "k-tiny", chars=44))
+            then = {"off": "waits in Posts as a draft", "ask": "waits in Posts for your OK",
+                    "veto": f"is scheduled at the next free slot, with a notice {self.data['settings'].get('notice_hours', 12)} h before",
+                    "full": "is scheduled at the next free slot and goes out on its own"}.get(
+                self.data["settings"].get("auto_level", "veto"), "waits in Posts")
+            becomes.append(W(f"Every claim cites the sources. The story then {then}.", "k-tiny", chars=44))
         if self._writing(i):
             becomes.append(H(L("●", "k-pulse"), L("Writing both versions… (claude, read-only in the repo)", "k-writing"), spacing=8))
         body = H(grow(facts), grow(becomes), spacing=22, cls="k-ibody")
@@ -1815,14 +1919,16 @@ class Plugin(Base):
         for x in (self.data["net"].get("interests") or [])[:8]:
             tags.append(L(x, "k-ichip"))
         open_cfg = self._btn("Open network.toml", lambda: self._open(M.network_toml().as_uri()))
-        return [self._glass(*rows), who,
+        bad = [self._problem(f"network.toml can't be used: {self.data['net_problem']}")] if self.data.get("net_problem") else []
+        return [*bad, self._glass(*rows), who,
                 V(L("YOUR DIRECTION", "k-sech"), tags,
                   H(W("Shared with the network skill: it reads these limits on its next run.", "k-tiny", chars=50), spacer(), open_cfg),
                   spacing=8, cls="k-scard")]
 
     def _s_privacy(self):
         n = self.data["private"]
-        return [V(H(icon("lock", 22, "peach"), V(L("Private words", "k-rowt"), W(
+        bad = [self._problem(f"{x}: a post can't be checked against it until it reads") for x in self.data["private_unreadable"]]
+        return [*bad, V(H(icon("lock", 22, "peach"), V(L("Private words", "k-rowt"), W(
             "A post or idea that names any of them is held for you, whatever the automation level. They're never shown "
             "on screen and never put in a repo.", "k-tiny", chars=70), spacing=2), spacing=14),
             self._row("private", "Your list and git's private patterns",
@@ -2041,14 +2147,125 @@ class Plugin(Base):
             return self._idea_sheet(i) if i else None
         if kind == "add":
             return self._add_sheet()
+        if kind == "edit":
+            s = next((s for s in self.data["stories"] if s.id == ref), None)
+            return self._edit_sheet(s) if s else None
         return None
 
+    # ───────── the editor: a version's text (or both), checked as you type; Ctrl+S saves, Esc discards
+    def _edit_sheet(self, s):
+        sw, sh = int(self.width * self.scale * 0.92), int(self.height * self.scale * 0.82)
+        vs = [p for p in s.v.values() if p["id"] in self._edit_ids] or [s.v.get(self.site) or next(iter(s.v.values()))]
+        old = self._editors
+        self._editors = {}
+        cols = H(spacing=14)
+        cols.set_homogeneous(True)
+        for p in vs:
+            tv = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False)
+            tv.add_css_class("k-addtext")
+            for side in ("top", "bottom", "left", "right"):
+                getattr(tv, f"set_{side}_margin")(12)
+            text = old[p["id"]].get_buffer().get_property("text") if p["id"] in old else p["text"]
+            tv.get_buffer().set_text(text)
+            self._edit_orig.setdefault(p["id"], p["text"])
+            field = Gtk.Box()
+            field.add_css_class("k-addfield")
+            field.append(grow(scroll(tv), True, True))
+            grow(field, True, True)
+            count, advice = L("", "k-tiny"), L("", "k-warnt", wrap=True, xalign=0, max_width_chars=50)
+            tv.get_buffer().connect("changed", lambda b, p=p, c=count, a=advice: self._edit_check(p, b, c, a))
+            self._edit_check(p, tv.get_buffer(), count, advice)
+            self._editors[p["id"]] = tv
+            mark = L(SG[p["site"]], "k-sm", f"k-{'li' if p['site'] == 'linkedin' else 'x'}", xalign=0.5)
+            cols.append(V(H(mark, L(SN[p["site"]], "k-rowt"), spacer(), count, spacing=8), field, advice, spacing=8))
+        head = H(L(f"Edit · {s.topic}", "k-stitle", ellipsize=Pango.EllipsizeMode.END, max_width_chars=60), spacer(),
+                 L("typing: Esc stops · NORMAL: Esc discards", "k-tiny"), self._closebtn(), spacing=12, cls="k-shead")
+        foot = self._actbar([("Save", self._edit_save, "primary", "Ctrl+S"), ("Discard", self._edit_discard, "", "Esc")])
+        foot.add_css_class("k-sfoot")
+        body = V(cols, spacing=0, cls="k-sbody")
+        grow(body, True, True)
+        box = V(head, body, foot, spacing=0, cls="k-sheet")
+        box.set_size_request(sw, sh)
+        first = next(iter(self._editors.values()))
+        GLib.idle_add(lambda: (first.get_root() is not None and (first.grab_focus(), self.set_vim_mode("insert")), False)[-1])
+        return box
+
+    def _edit_check(self, p, buf, count, advice):
+        """The live checks: length against the site's limit, and private words as advice (never the words)."""
+        text = buf.get_property("text")
+        if p["site"] == "x":
+            n, lim, what = M.writer.x_weight(text), M.writer.X_LIMIT, "weighted"
+        else:
+            n, lim, what = len(text), M.writer.LI_LIMIT, "characters"
+        count.set_label(f"{n:,} / {lim:,} {what}")
+        for c in ("k-ok", "k-badt"):
+            count.remove_css_class(c)
+        count.add_css_class("k-ok" if n <= lim else "k-badt")
+        hits = privacy.matches(text, generic=p["kind"] == "work")
+        fold = p["site"] == "linkedin" and len(text) > M.writer.LI_FOLD and "\n" not in text[:M.writer.LI_FOLD]
+        notes = ([f"Names {', '.join(hits)}: it will be held for you to look at"] if hits else []) + \
+            (["The opening runs past “see more”: a line break in the first 210 characters helps"] if fold else [])
+        advice.set_label("\n".join(notes))
+        advice.set_visible(bool(notes))
+
+    def _edit_changed(self):
+        return {pid: tv.get_buffer().get_property("text") for pid, tv in self._editors.items()
+                if tv.get_buffer().get_property("text") != self._edit_orig.get(pid)}
+
+    def _edit_save(self):
+        changed = self._edit_changed()
+        if not changed:
+            self._say("Nothing changed", "", 3)
+            return
+        if any(not t.strip() for t in changed.values()):
+            self._say("A post can't be empty", "bad", 4)
+            return
+        self.set_vim_mode("normal")
+        self._edit_close()
+        for pid, text in changed.items():
+            self._do("edit", pid, "--text", "-", stdin=text, then=lambda res, pid=pid, text=text: self._edit_held(res, pid, text))
+
+    def _edit_held(self, res, pid, text):
+        """Saved but held (the check found something private or secret): you may say it's fine."""
+        if not isinstance(res, Exception) and res.returncode == 1 and "and held" in (res.stdout or ""):
+            self.confirm(f"#{pid} was saved but held: the check found something private or secret. Save it anyway "
+                         "(you looked: it's fine)?", lambda: self._do("edit", pid, "--text", "-", "--force", stdin=text))
+
+    def _edit_discard(self):
+        if self._edit_changed():
+            self.confirm("Discard your changes to the text?", self._edit_close)
+        else:
+            self._edit_close()
+
+    def _edit_close(self):
+        self._editors, self._edit_orig, self._edit_ids = {}, {}, []
+        self.set_vim_mode("normal")
+        self._set_sheet(None)
+
+    def _more(self, grid, tab, total):
+        """A list's built cards, and Show more under them when there are more."""
+        if total <= self.shown[tab]:
+            return grid
+        return V(grid, self._more_btn(tab, total), spacing=12)
+
+    def _more_btn(self, tab, total):
+        left = total - self.shown[tab]
+        b = self._btn(f"Show {min(left, self.PAGES[tab])} more ({left} left)", lambda: self._show_more(tab))
+        b.set_halign(Gtk.Align.CENTER)
+        return b
+
+    def _show_more(self, tab):
+        self.shown[tab] += self.PAGES[tab]
+        self._rebuild()
+
     def _filter(self, tab, key):
+        self.shown[tab] = self.PAGES[tab]
         self.filt[tab], self.cur[tab] = key, 0
         self._rebuild()
         self._hints_changed()   # Ideas' keys follow the filter (Held: restore, drop)
 
     def _kind(self, tab, key):
+        self.shown[tab] = self.PAGES[tab]
         self.kindf[tab], self.cur[tab] = key, 0
         self._rebuild()
 
@@ -2084,10 +2301,11 @@ class Plugin(Base):
         return vim.keys(tab)
 
     def editables(self):
-        return [w for w in (self._entry, self._add_box, self._field_entry) if w is not None]
+        return [w for w in (self._entry, self._add_box, self._field_entry, *self._editors.values()) if w is not None]
 
     def insert_target(self):
-        return self._add_box or self._field_entry or self._entry
+        ed = next((w for w in self._editors.values() if w.has_focus()), next(iter(self._editors.values()), None))
+        return ed or self._add_box or self._field_entry or self._entry
 
     def tab_hints(self):
         # Esc is the footer's own (Vyom's "Esc back"): Kīrti doesn't repeat it.
@@ -2096,6 +2314,8 @@ class Plugin(Base):
             two = s is not None and len(s.v) > 1
             return ([Hint("Tab", "LinkedIn / X"), Hint("b", "this / both")] if two else []) + \
                 [Hint("Space p", "act"), Hint("o", "open"), Hint("j k", "next post")]
+        if self.sheet and self.sheet[0] == "edit":
+            return [Hint("i", "type"), Hint("Ctrl+S", "save"), Hint("Esc", "discard")]
         if self.sheet and self.sheet[0] == "person":
             p = self._current()
             return [Hint("o", "profile")] + ([Hint("Space m h", "said hello")] if p and M.hello_worthy(p) else []) + \
@@ -2125,6 +2345,8 @@ class Plugin(Base):
     def mode_hints(self, mode):
         if mode == "insert" and self.sheet and self.sheet[0] == "add":
             return [Hint("Enter", "add"), Hint("Shift+Enter", "new line"), Hint("Esc", "cancel")]
+        if mode == "insert" and self.sheet and self.sheet[0] == "edit":
+            return [Hint("Ctrl+S", "save"), Hint("Esc", "stop typing")]
         if mode == "insert" and self._typing:
             return [Hint("Enter", "keep"), Hint("Esc", "drop")]
         if mode == "insert":
@@ -2136,6 +2358,16 @@ class Plugin(Base):
         the add box's Enter and Esc, a story's Tab, Settings' Esc, and [ ] on Home and Settings."""
         if self.data is None:
             return False
+        if self._busy and self.vim_mode() == "normal":   # typed while a page was building: dropped, not run late
+            return True
+        if self.sheet and self.sheet[0] == "edit":
+            if name == "s" and "ctrl" in mods:
+                self._edit_save()
+                return True
+            if name == "Escape" and self.vim_mode() == "normal":
+                self._edit_discard()
+                return True
+            return False      # Esc while typing: back to NORMAL (Vyom's); the text stays
         if self.sheet and self.sheet[0] == "add":
             if name == "Escape":
                 self._close_sheet()
@@ -2176,7 +2408,8 @@ class Plugin(Base):
     def _home_move(self, arg, n):
         if self._doors:
             self.hcur = M.home_move([(r, c) for r, c, _fn in self._doors], self.hcur, arg, n)
-            self._rebuild()
+            if not self._mark(self.hcur):
+                self._rebuild()
 
     def v_pick(self, n, arg):
         if self.data is None:
@@ -2188,7 +2421,8 @@ class Plugin(Base):
         if self.tab == "Network" and arg in ("+r", "-r") and not self.sheet:
             cols = len(self._columns())
             self.ncol, self.cur["Network"] = max(0, min(cols - 1, self.ncol + (n if arg == "+r" else -n))), 0
-            self._rebuild()
+            if not self._mark((self.ncol, 0)):
+                self._rebuild()
             return
         if self.tab == "Settings":
             if self.editing:
@@ -2219,7 +2453,8 @@ class Plugin(Base):
         self.cur[self.tab] = i
         if self.sheet:
             self._open_item(self.tab, i)
-        else:
+        elif not self._mark(self._cursor_key()):   # past what's built: build the next page
+            self.shown[self.tab] = max(self.shown[self.tab], i + self.PAGES[self.tab])
             self._rebuild()
 
     def v_enter(self, _n, _a):
@@ -2288,7 +2523,7 @@ class Plugin(Base):
             s = self._current()
             if s and len(s.v) > 1:
                 self.site = "x" if self.site == "linkedin" else "linkedin"
-                self._rebuild()
+                self._show_sheet()
             elif s:
                 self._say(f"This post has only its {SN[next(iter(s.v))]} version", "", 3)
         elif self.tab == "Network" and not self.sheet:
@@ -2327,7 +2562,7 @@ class Plugin(Base):
     def v_scope(self, _n, _a):
         if self.sheet and self.sheet[0] == "story":
             self.scope = "both" if self.scope == "this" else "this"
-            self._rebuild()
+            self._show_sheet()
 
     def v_write(self, _n, _a):
         if self.writing:

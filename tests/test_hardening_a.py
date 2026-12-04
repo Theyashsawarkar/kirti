@@ -980,11 +980,15 @@ class Round4Outside(Hard):
 class Round4Auto(Auto):
     def test_an_idea_that_times_out_twice_is_put_off(self):
         a, b = self.idea("a", tool="one"), self.idea("b", tool="two")
-        self.raises = {a: cli.writer.ClaudeTimeout("claude took longer than 15 min")}
+        e = cli.writer.ClaudeTimeout("claude took longer than 15 min")
+        e.full = True                                       # it had its whole time: it counts
+        self.raises = {a: e}
         _, _, code = self.run2("auto", "--no-track")
         self.assertEqual((self.tried, code), ([a], 1))      # once: the run's bad luck, nothing put off
         con = db.connect()
         self.assertEqual(con.execute("SELECT not_before FROM ideas WHERE id=?", (a,)).fetchone()[0], "")
+        con.execute("UPDATE events SET ts='2026-01-01T10:00:00' WHERE what='claude timed out'")   # yesterday's run
+        con.commit()
         con.close()
         self.tried.clear()
         _, err, code = self.run2("auto", "--no-track")
@@ -1011,6 +1015,39 @@ class Round4Auto(Auto):
         line = self.notes.read_text().splitlines()[-1]
         self.assertIn("-u normal", line)
 
+    # fixer B, tester round: timeouts count only with claude's whole time, once a day, reset by restore
+    def test_a_timeout_with_leftover_time_or_twice_a_day_doesnt_count(self):
+        a = self.idea("a", tool="one")
+        short = cli.writer.ClaudeTimeout("claude took longer than 3 min")   # full stays False: the run's leftovers
+        self.raises = {a: short}
+        self.run2("auto", "--no-track")
+        con = db.connect()
+        self.assertEqual(cli._timeouts(con, a), 0)
+        full = cli.writer.ClaudeTimeout("claude took longer than 12 min")
+        full.full = True
+        self.assertEqual(cli._count_timeout(con, a, full), 1)
+        self.assertEqual(cli._count_timeout(con, a, full), 1)            # the same day: once
+        con.execute("UPDATE events SET ts='2026-01-01T10:00:00' WHERE what='claude timed out'")
+        con.commit()
+        db.event(con, "idea", a, "restore")
+        con.commit()
+        self.assertEqual(cli._count_timeout(con, a, full), 1)            # restore started the count again
+        db.event(con, "idea", a, "put off")
+        con.commit()
+        self.assertEqual(cli._timeouts(con, a), 0)                       # by id: the put-off's own second too
+        con.close()
+
+    def test_a_long_quiet_streak_is_counted_in_full(self):
+        con = db.connect()
+        for _ in range(31):
+            db.event(con, "run", "auto", "auto wrote nothing")
+        con.commit()
+        cli._note_run(con, False)            # the 32nd: not a multiple of 3, so nothing is said
+        self.assertFalse(self.notes.exists() and "hasn't written" in self.notes.read_text())
+        cli._note_run(con, False)            # the 33rd
+        self.assertIn("hasn't written a post in 33 daily runs", self.notes.read_text())
+        con.close()
+
 
 class Round4Misc(Hard):
     def test_a_reading_cut_short_still_closes_its_tab(self):
@@ -1020,6 +1057,16 @@ class Round4Misc(Hard):
             with self.assertRaisesRegex(sutra.SutraError, "out of time"):
                 b.call("tabs")
             b.deadline = time.monotonic() - 5                        # and passed
+        self.assertEqual(self.calls()[-1]["tool"], "tab_close")
+
+    def test_a_slow_call_cut_off_by_the_cap_still_closes_its_tab(self):   # fixer B, tester round
+        os.environ["FAKE_SLOW"] = "find:2"
+        with sutra.Browser(deadline=time.monotonic() + 600) as b:
+            b.open("https://example.org/")
+            b.deadline = time.monotonic() + sutra.CLOSE_MARGIN + 0.5      # the cap ends the find, not its timeout
+            with self.assertRaisesRegex(sutra.SutraError, "out of time"):
+                b.call("find", {"query": "Start a post"})
+            self.assertFalse(b._broken)
         self.assertEqual(self.calls()[-1]["tool"], "tab_close")
 
     def test_an_unwritable_units_folder_fails_skip_cleanly(self):
@@ -1038,6 +1085,114 @@ class Round4Misc(Hard):
             self.assertNotIn("Traceback", err)
         finally:
             units.chmod(0o700)
+
+
+# ── tester round
+
+class TesterRound(Hard):
+    def add(self, at="next", site="linkedin", text="A made-up post."):
+        self.run_cli("add", "--site", site, "--topic", "made-up", "--text", text, "--at", at)
+
+    def test_edit_keeps_the_slot_and_logs_it(self):
+        self.add()
+        slot = self.post()["slot"]
+        sysd = self.sysd.read_text()
+        _, err, code = self.run2("edit", "1", "--text", "A better made-up post.", "--topic", "made-up 2")
+        self.assertEqual(code, 0, err)
+        p = self.post()
+        self.assertEqual((p["text"], p["topic"], p["state"], p["slot"]), ("A better made-up post.", "made-up 2",
+                                                                          "scheduled", slot))
+        self.assertEqual(self.sysd.read_text(), sysd)       # its timer is untouched
+        con = db.connect()
+        self.assertTrue(con.execute("SELECT 1 FROM events WHERE ref='1' AND what='edited'").fetchone())
+        con.close()
+
+    def test_edit_reads_stdin_and_edits_both(self):
+        self.run_cli("add", "--topic", "made-up", "--text", "Long made-up.", "--x-text", "Short made-up.", "--at", "draft")
+        real = sys.stdin
+        sys.stdin = io.StringIO("Same made-up text.\n")
+        try:
+            _, err, code = self.run2("edit", "1", "--text", "-", "--both")
+        finally:
+            sys.stdin = real
+        self.assertEqual(code, 0, err)
+        self.assertEqual([self.post(i)["text"] for i in (1, 2)], ["Same made-up text."] * 2)
+
+    def test_edit_holds_a_private_word_unless_forced(self):
+        self.add()
+        _, err, code = self.run2("edit", "1", "--text", "We built it at Nowhere Widgets Ltd.")
+        self.assertEqual((code, self.post()["state"]), (1, "held"))
+        self.assertNotIn("Nowhere", err)
+        self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
+        _, err, code = self.run2("edit", "1", "--text", "We built it at Nowhere Widgets Ltd.", "--force")
+        self.assertEqual(code, 0, err)
+
+    def test_edit_refuses_what_it_cant_change(self):
+        self.add()
+        self.run2("mark-posted", "1")
+        self.assertIn("already posted", self.run2("edit", "1", "--text", "x")[1])
+        self.add()
+        self.assertIn("--text", self.run2("edit", "2")[1])
+        self.assertEqual(self.run2("edit", "2", "--text", "  ")[2], 1)
+        self.assertEqual(self.run2("edit", "9", "--text", "x")[2], 1)
+        self.add(site="x")
+        self.assertIn("the limit is 280", self.run2("edit", "3", "--text", "x " * 200)[1])
+        con = db.connect()
+        db.add_post(con, topic="t", site="linkedin", text="t", state="scheduled", slot="2026-12-30T09:00",
+                    scheduler="linkedin")
+        con.close()
+        self.assertIn("edit it there", self.run2("edit", "4", "--text", "x")[1])
+
+    def test_off_holds_and_says_how_many_are_paused(self):
+        self.add()
+        out, _, _ = self.run2("set", "auto_level", "off")
+        self.assertIn("1 scheduled post(s) paused", out)
+        stamp = datetime.fromisoformat(self.post()["slot"]).strftime("%Y%m%d%H%M")
+        out, _, code = self.run2("publish", "--timer", f"1-{stamp}")
+        self.assertEqual((code, self.post()["state"]), (0, "held"))
+        self.assertIn("Kīrti is off: #1 wasn't posted", self.notes.read_text())
+        self.assertIn("-u normal", self.notes.read_text().splitlines()[-1])
+
+    def test_leaving_veto_takes_the_notices_down(self):
+        self.add()
+        units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
+        self.assertTrue((units / "kirti-notice-1.timer").exists())
+        self.run2("set", "auto_level", "full")
+        self.assertFalse((units / "kirti-notice-1.timer").exists())
+        self.assertTrue((units / "kirti-publish-1.timer").exists())
+        self.run2("set", "auto_level", "veto")
+        self.assertTrue((units / "kirti-notice-1.timer").exists())
+
+    def test_set_with_no_key_lists_them_all(self):
+        out = self.run2("set")[0]
+        self.assertIn("auto_level", out)
+        self.assertIn("slot.linkedin", out)
+        self.assertIn("09:00", out)
+
+    def test_track_says_x_needs_a_handle(self):
+        con = db.connect()
+        db.add_post(con, topic="t", site="x", text="Made-up words no page shows", state="posted", posted_at=db.now())
+        con.close()
+        out = self.run2("track")[0]
+        self.assertIn("no x_handle", out)
+        self.assertIn("Looked for 1 posted version", out)
+
+    def test_a_damaged_store_is_said_not_a_traceback(self):
+        path = db.paths.db_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"not a database, made up" * 100)
+        _, err, code = self.run2("status")
+        self.assertEqual(code, 1)
+        self.assertIn("is damaged", err)
+
+    def test_list_marks_posts_in_linkedins_scheduler(self):
+        con = db.connect()
+        db.add_post(con, topic="t", site="linkedin", text="t", state="scheduled", slot="2026-12-30T09:00",
+                    scheduler="linkedin")
+        con.close()
+        self.assertIn("(in LinkedIn's scheduler)", self.run2("list")[0])
+        _, err, _ = self.run2("publish", "1", "--dry-run")
+        self.assertIn("LinkedIn's own scheduler", err)
 
 
 if __name__ == "__main__":

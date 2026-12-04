@@ -48,6 +48,7 @@ class Browser:
         self._cv = threading.Condition()
         self._eof = False
         self._broken = ""             # why the session can't be used any more
+        self._abandoned = set()       # ids of calls cut short by the deadline: their late answers are dropped
 
     # ---- the session
     def __enter__(self):
@@ -85,6 +86,9 @@ class Browser:
                     continue
                 if isinstance(m, dict) and "id" in m:
                     with self._cv:
+                        if m["id"] in self._abandoned:
+                            self._abandoned.discard(m["id"])
+                            continue
                         self._answers[m["id"]] = m
                         self._cv.notify_all()
         except (OSError, ValueError):
@@ -137,7 +141,10 @@ class Browser:
         except (OSError, ValueError):    # BrokenPipeError, or a closed pipe
             raise SutraError(EXITED) from None
 
-    def _rpc(self, method, params, timeout=120):
+    def _rpc(self, method, params, timeout=120, capped=False):
+        """capped: the run's deadline (not the call's own timeout) set `timeout`. When that ends the
+        wait, the answer is abandoned (the single reader drops it when it comes) and the session
+        stays whole, so stop() can still close Kīrti's tab; a call's own timeout breaks it."""
         self._id += 1
         mid = self._id
         self._send({"jsonrpc": "2.0", "id": mid, "method": method, "params": params})
@@ -153,6 +160,11 @@ class Browser:
         if m is None:
             if eof:
                 raise SutraError(EXITED)
+            if capped:
+                with self._cv:
+                    if self._answers.pop(mid, None) is None:
+                        self._abandoned.add(mid)
+                raise SutraError(f"out of time during {method} (the run's deadline)")
             self._break(f"sutradhar didn't answer {method} in {timeout:g}s")
             raise SutraError(self._broken)
         if "error" in m:
@@ -170,8 +182,11 @@ class Browser:
             left = self.deadline - time.monotonic() - CLOSE_MARGIN
             if left <= 0:   # stop before the deadline, with the session whole, so the tab still closes
                 raise SutraError(f"out of time before {tool}")
+            capped = left < timeout
             timeout = min(timeout, left)
-        res = self._rpc("tools/call", {"name": tool, "arguments": args}, timeout=timeout)
+        else:
+            capped = False
+        res = self._rpc("tools/call", {"name": tool, "arguments": args}, timeout=timeout, capped=capped)
         raw = "".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
         out = _strip(raw)
         self.log(f"← {out.strip()[:300]}")

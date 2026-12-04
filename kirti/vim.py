@@ -49,7 +49,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti leader:normal | Space p n | Post it now (asks first)
 # keybind: Vyom/kirti leader:normal | Space p m | Move it to the next free slot
 # keybind: Vyom/kirti leader:normal | Space p s | Skip it (asks first)
-# keybind: Vyom/kirti leader:normal | Space p e | Edit its text
+# keybind: Vyom/kirti leader:normal | Space p e | Edit its text (an editor; Ctrl+S saves)
 # keybind: Vyom/kirti leader:normal | Space p r | Restore the post or idea
 # keybind: Vyom/kirti leader:normal | Space p w | Write the idea's posts (Ideas)
 # keybind: Vyom/kirti leader:normal | Space p d | Drop the idea (Ideas)
@@ -73,6 +73,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti typing:insert | Enter | Add the idea, or keep the X handle (typing)
 # keybind: Vyom/kirti typing:insert | Shift+Enter | Add a new line (in the add box)
 # keybind: Vyom/kirti typing:insert | Ctrl+u | Clear the search (while typing)
+# keybind: Vyom/kirti typing:insert | Ctrl+s | Save the edited text (editor, typing)
 # END KEYBINDS
 
 CURSOR = [
@@ -108,7 +109,7 @@ LEADER = [
     B(" pn", "post:now", "Post it now (asks first)"),
     B(" pm", "post:move", "Move it to the next free slot"),
     B(" ps", "post:skip", "Skip it (asks first)"),
-    B(" pe", "post:edit", "Edit its text"),
+    B(" pe", "post:edit", "Edit its text (an editor; Ctrl+S saves)"),
     B(" pr", "post:restore", "Restore the post or idea"),
     B(" pw", "write", "Write the idea's posts (Ideas)"),
     B(" pd", "idea:drop", "Drop the idea (Ideas)"),
@@ -135,6 +136,7 @@ SHEET = [
     B("<CR>", None, "Add the idea, or keep the X handle (typing)", mode="insert"),
     B("<S-CR>", None, "Add a new line (in the add box)", mode="insert"),
     B("<C-u>", None, "Clear the search (while typing)", mode="insert"),
+    B("<C-s>", None, "Save the edited text (editor, typing)", mode="insert"),
 ]
 
 SECTIONS = [("kirti cursor", "normal", "Move and open", CURSOR), ("kirti page", "normal", "This page", PAGE),

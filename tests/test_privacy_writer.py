@@ -362,7 +362,13 @@ print(json.dumps({{"result": "Sent 1 request."}}))
 
     def test_the_ledger_is_read_even_when_claude_fails(self):
         os.environ["FAKE_CLAUDE_EXIT"] = "1"
-        self.assertIn("EXIT 1", self.run_cli("outreach"))
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit):
+            cli.main(["outreach"])
+        self.assertIn("outreach stopped", err.getvalue())   # said on stderr, not stdout
+        self.assertNotIn("outreach stopped", out.getvalue())
         names = [r["name"] for r in db.connect().execute("SELECT name FROM people")]
         self.assertEqual(names, ["Zed Madeup"])
         self.assertIn("Outreach stopped", self.notes.read_text())

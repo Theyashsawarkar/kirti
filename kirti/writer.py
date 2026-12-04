@@ -53,6 +53,8 @@ class ClaudeTimeout(ClaudeDown):
     """claude ran past its time on this idea: once is the run's bad luck; the daily run counts them
     per idea, and a second time it's the idea's own trouble (it's put off a week)."""
 
+    full = False   # True when claude had its whole CLAUDE_FIRST time (only then does it count)
+
 
 class BadAnswer(WriteError):
     """claude answered, but not with the JSON the contract asks for: worth one more try."""
@@ -243,7 +245,8 @@ def check(draft, link, generic=False):
         for u in URL.findall(text):
             if link and u.rstrip("/.,)") != link.rstrip("/"):
                 errs.append(f"the {name} post links to {u}; use only {link}")
-    hits = privacy_problems(draft, generic)
+    cant = set(privacy.unreadable())   # not the writer's to fix: write_idea holds the draft for it
+    hits = [h for h in privacy_problems(draft, generic) if h.split(' in the ')[0] not in cant]
     if hits:
         errs.append("the posts name something private or secret (" + "; ".join(hits)
                     + "); leave out employers, clients, addresses, tokens and paths")
@@ -267,7 +270,9 @@ def ask_claude(text, cwd, timeout=CLAUDE_FIRST):
     try:
         r = subprocess.run(claude_cmd(text, cwd), cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as e:
-        raise ClaudeTimeout(f"claude took longer than {timeout // 60} min {timeout % 60} s") from e
+        err = ClaudeTimeout(f"claude took longer than {timeout // 60} min {timeout % 60} s")
+        err.full = timeout >= CLAUDE_FIRST   # it had its whole time (not a run's leftover minutes)
+        raise err from e
     except OSError as e:
         raise ClaudeDown(f"claude couldn't start: {e}") from e
     if r.returncode != 0:   # signed out, offline, rate-limited, crashed: claude's trouble, not the idea's

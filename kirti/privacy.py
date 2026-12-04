@@ -43,7 +43,7 @@ SECRETS = [(label, re.compile(rx)) for label, rx in (
 # A group with a quantifier inside, quantified again ((a+)+, (a*)*, (a{2,})+): catastrophic backtracking.
 NESTED = re.compile(r"[+*}]\)*\)[+*{?]")
 
-_cache = {"key": None, "list": [], "problems": []}
+_cache = {"key": None, "list": [], "problems": [], "unreadable": []}
 
 
 def sources():
@@ -62,13 +62,22 @@ def _ere(line):
     return line
 
 
+def _tilde(f):
+    home = str(Path.home())
+    return "~" + str(f)[len(home):] if str(f).startswith(home + "/") else str(f)
+
+
 def _load():
-    """[(label, compiled)], and the lines that couldn't be used as regexes (said by `kirti doctor`)."""
-    out, problems = [], []
+    """[(label, compiled)], the lines that couldn't be used as regexes (said by `kirti doctor`),
+    and the lists that exist but can't be read (every text is held then: fail closed)."""
+    out, problems, unreadable = [], [], []
     for f, name, regex in sources():
         try:
             lines = f.read_text(errors="replace").splitlines()
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            unreadable.append(f"can't read {_tilde(f)} ({e.strerror or type(e).__name__})")
             continue
         n = 0
         for line in lines:
@@ -89,7 +98,7 @@ def _load():
                     problems.append(f"{label} matches any text: left out")
                     continue
             out.append((label, rx or literal(w)))
-    return out, problems
+    return out, problems, unreadable
 
 
 def _entries():
@@ -97,14 +106,20 @@ def _entries():
     for f, _, _ in sources():
         try:
             st = f.stat()
-            key.append((str(f), st.st_mtime_ns, st.st_size))
+            key.append((str(f), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_mode))   # ctime/mode: a chmod
         except OSError:
-            key.append((str(f), None, None))
+            key.append((str(f), None, None, None, None))
     key = tuple(key)
     if _cache["key"] != key:
         _cache["key"] = key
-        _cache["list"], _cache["problems"] = _load()
+        _cache["list"], _cache["problems"], _cache["unreadable"] = _load()
     return _cache["list"]
+
+
+def unreadable():
+    """'can't read …' for each private list that exists but can't be read (it holds every text)."""
+    _entries()
+    return list(_cache["unreadable"])
 
 
 def problems():
@@ -126,7 +141,7 @@ def matches(text, generic=False, secrets=True):
     """Labels of what `text` names that it shouldn't ([] = clean). Never the private text itself.
     `generic` adds "client"/"customer" (work posts); `secrets` the token, key, e-mail and path shapes."""
     text = text or ""
-    hits = [label for label, rx in _entries() if rx.search(text)]
+    hits = [label for label, rx in _entries() if rx.search(text)] + unreadable()   # unreadable: fail closed
     if generic:
         hits += [f"the word '{w}'" for w in GENERIC if literal(w).search(text)]
     if secrets:

@@ -104,13 +104,17 @@ def connect(path=None):
     old = os.umask(0o077)   # the db, its -wal and -shm are made 0600
     try:
         con = sqlite3.connect(p, timeout=10)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA foreign_keys=ON")
-        if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-            _migrate(con)
-        if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
-            _pair_stories(con)
+        try:
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA foreign_keys=ON")
+            if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
+                _migrate(con)
+            if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
+                _pair_stories(con)
+        except BaseException:
+            con.close()   # a damaged or read-only store: the caller says so, nothing is left open
+            raise
     finally:
         os.umask(old)
     for f in (p, p.with_name(p.name + "-wal"), p.with_name(p.name + "-shm")):

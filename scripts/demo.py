@@ -84,14 +84,13 @@ story("A server bill from $96 to ~$22", "", "work",
       note="Waits for the server move: put in the real numbers, then approve.")
 
 for i, (name, head, cat, status, score, why) in enumerate([
-        ("Meera Iyer", "HR · hiring a founding backend engineer (Node, AI)", "recruiter", "accepted", 92,
-         "Hiring for your stack this week"),
-        ("Arjun Dev", "CTO · voice agents for banks", "founder", "accepted", 88, "Building voice agents with paying banks"),
-        ("Kavya Rao", "Head of Talent · a remote-first startup", "recruiter", "hello", 84, "Hires engineers remotely"),
-        ("Neha Kulkarni", "Founder · AI agents for clinics", "founder", "sent", 86, "Building in GenAI, shipping weekly"),
-        ("Rohan Mehta", "Engineering manager · platform", "engineer", "sent", 72, "EM at a company hiring Node engineers"),
-        ("Tara Singh", "Staff engineer · distributed systems", "engineer", "sent", 70, "Writes about system design"),
-        ("@devashree_builds", "Building in public · TypeScript", "community", "followed", 66, "Builds dev tools in public")]):
+        ("Mira Placeholder", "Recruiter · a made-up startup", "recruiter", "accepted", 92, "Hiring for your stack (made up)"),
+        ("Arlo Example", "CTO · a made-up startup", "founder", "accepted", 88, "Builds what you build (made up)"),
+        ("Kaya Sample", "Head of Talent · a made-up company", "recruiter", "hello", 84, "Hires engineers remotely (made up)"),
+        ("Nell Fictional", "Founder · a made-up startup", "founder", "sent", 86, "Ships weekly (made up)"),
+        ("Remy Madeup", "Engineering manager · a made-up company", "engineer", "sent", 72, "Hiring engineers (made up)"),
+        ("Tess Notreal", "Staff engineer · a made-up company", "engineer", "sent", 70, "Writes about systems (made up)"),
+        ("@madeup_placeholder_01", "Builds in public · made up", "community", "followed", 66, "Builds tools in public (made up)")]):
     ts = (now - timedelta(days=i + 1)).isoformat(timespec="seconds")
     site = "x" if name.startswith("@") else "linkedin"
     slug = name.lower().replace(" ", "-").lstrip("@")
@@ -130,5 +129,25 @@ for title, detail, state in (("Lesson: what a slow export taught me", "A made-up
                              ("Lesson: tabs or spaces", "A made-up idea that was dropped.", "dropped")):
     con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
                 (title, detail, "work", "", 50, state, db.now(), "{}"))
+
+if "--big" in sys.argv:   # a year-sized store, to time the window: 3000 stories, 5000 people, 5000 ideas
+    kinds = ("founder", "recruiter", "engineer", "community")
+    for n in range(3000):
+        posted = n % 3 == 0
+        first = db.add_post(con, topic=f"Made-up story {n:04d}", site="linkedin", text=f"Made-up words {n}.", tool="vyom",
+                            kind="release", state="posted" if posted else "draft", posted_at=at(-(n % 300), 9) if posted else "",
+                            commit=False)
+        db.add_post(con, topic=f"Made-up story {n:04d}", site="x", text=f"Made-up words {n}.", tool="vyom", kind="release",
+                    state="posted" if posted else "draft", posted_at=at(-(n % 300), 20) if posted else "", story=first,
+                    commit=False)
+    for n in range(5000):
+        ts = (now - timedelta(hours=n)).isoformat(timespec="seconds")
+        con.execute("INSERT INTO people VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (f"linkedin:madeup-{n:05d}", "linkedin", f"https://www.linkedin.com/in/madeup-{n:05d}/",
+                     f"Madeup Person {n:05d}", "Made-up role · a made-up company", "a made-up company", kinds[n % 4],
+                     50 + n % 50, "Made up", "connect", ("sent", "accepted", "hello")[n % 3], "", ts, ts))
+    con.executemany("INSERT INTO ideas(title,detail,kind,tool,score,state,created,source) VALUES(?,?,?,?,?,?,?,?)",
+                    [(f"Made-up idea {n:05d}", "Made up.", "release", "vyom", 40 + n % 60, "waiting", db.now(), "{}")
+                     for n in range(5000)])
 con.commit()
 print(f"demo store at {paths.db_path()}")

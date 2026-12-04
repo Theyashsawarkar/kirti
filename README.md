@@ -182,7 +182,8 @@ the palette).
 | `[` / `]` | Home: the month before / after; Settings: the section before / after |
 | `R` | Read reach now from your own pages (asks first) |
 | `Space r` | Run today's outreach (asks first) |
-| `Space p a`, `p n`, `p m`, `p s`, `p e` | Approve (a failed one: try again), post now, next slot, skip, edit (this version or both) |
+| `Space p a`, `p n`, `p m`, `p s` | Approve (a failed one: try again), post now, next slot, skip (this version or both) |
+| `Space p e` | Edit the post's text (this version or both): the count and private-word check update as you type; `Ctrl+S` saves (a scheduled post keeps its slot), `Esc` stops typing, `Esc` again discards (asks if changed) |
 | `Space p r` | Restore: a skipped post (as a draft), a dropped or held idea, or one whose write stopped |
 | `Space p w`, `p d`, `p l` | Ideas: write both versions, drop, later |
 | `Space m p` | Mark the post as posted (you posted it by hand, or it went out) |

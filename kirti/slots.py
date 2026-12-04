@@ -216,6 +216,7 @@ def arm(con, pid, when: datetime, notice=True):
     failure the timers are taken down and ArmError raised. notice=False: no Veto
     notice (an X version posted by hand: its timer only reminds the user)."""
     names = [f"kirti-publish-{pid}.timer"]
+    drop_notice = False
     try:
         _templates()
         _timer("publish", pid, when)
@@ -224,7 +225,7 @@ def arm(con, pid, when: datetime, notice=True):
             _timer("notice", pid, before, persistent=False)
             names.append(f"kirti-notice-{pid}.timer")
         else:
-            (paths.units_dir() / f"kirti-notice-{pid}.timer").unlink(missing_ok=True)
+            drop_notice = True
     except OSError as e:
         raise ArmError(f"couldn't write the timer units in {paths.units_dir()}: {e.strerror or e}") from None
     r = _systemctl("daemon-reload")
@@ -236,6 +237,11 @@ def arm(con, pid, when: datetime, notice=True):
         except DisarmError:
             pass
         raise ArmError(f"systemctl couldn't start the timers: {(r.stderr or '').strip() or 'exit ' + str(r.returncode)}")
+    if drop_notice:   # no notice for this slot (by hand, or not the Veto level): one left from before goes
+        try:
+            disarm(pid, kinds=("notice",))
+        except DisarmError:
+            pass
     return True
 
 
@@ -282,11 +288,11 @@ def auto_timer(install=True):
         print("the daily run is off")
 
 
-def disarm(pid):
-    """Stop and remove this post's timers. Raises DisarmError when systemctl fails
-    (the unit files are removed anyway, so the timer won't come back after a reboot)."""
+def disarm(pid, kinds=("publish", "notice")):
+    """Stop and remove this post's timers (or only those `kinds`). Raises DisarmError when systemctl
+    fails (the unit files are removed anyway, so the timer won't come back after a reboot)."""
     u = paths.units_dir()
-    names = [n for n in (f"kirti-{k}-{pid}.timer" for k in ("publish", "notice")) if (u / n).exists()]
+    names = [n for n in (f"kirti-{k}-{pid}.timer" for k in kinds) if (u / n).exists()]
     if not names:
         return
     r = _systemctl("disable", "--now", *names)

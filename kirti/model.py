@@ -5,11 +5,12 @@ tests/test_model.py checks them."""
 import json
 import os
 import re
-import tomllib
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import privacy, writer
+from . import netcfg, privacy, writer
+from .cli import NET_RANGES as CLI_NET_RANGES
 from .settings import DAYS, LEVELS, SETTINGS
 
 SITES = ("linkedin", "x")
@@ -111,16 +112,27 @@ def vword(p, now=None):
 
 
 def metrics(p):
-    try:
-        return json.loads(p["metrics"] or "{}") if p else {}
-    except json.JSONDecodeError:
+    """A version's readings (parsed once, kept on the row: a big store reads them a lot)."""
+    if not p:
         return {}
+    if isinstance(p, dict) and "_metrics" in p:
+        return p["_metrics"]
+    try:
+        m = json.loads(p["metrics"] or "{}")
+    except json.JSONDecodeError:
+        m = {}
+    if isinstance(p, dict):
+        p["_metrics"] = m
+    return m
 
 
 def words_match(text, query):
     """Every word of the query, in any order, case-insensitive."""
+    words = (query or "").lower().split()
+    if not words:
+        return True
     t = (text or "").lower()
-    return all(w in t for w in (query or "").lower().split())
+    return all(w in t for w in words)
 
 
 _SAFE = re.compile(r"^https://((www\.)?linkedin\.com|(www\.)?x\.com|(www\.)?twitter\.com)/[^\s]*$")
@@ -133,15 +145,15 @@ def safe_link(url):
 
 
 def network_toml():
-    """The network skill's config, looked up each time (tests and the CLI set KIRTI_NETWORK_TOML)."""
-    return Path(os.environ.get("KIRTI_NETWORK_TOML") or Path.home() / ".config" / "vishvakarma" / "network.toml")
+    """The network skill's config (KIRTI_NETWORK_TOML in tests), looked up each time."""
+    return netcfg.toml_path()
 
 
 def read_net():
-    f = network_toml()
+    """network.toml as a dict; {} when it's missing or broken (netcfg.problem() says what's wrong)."""
     try:
-        return tomllib.loads(f.read_text()) if f.exists() else {}
-    except (OSError, tomllib.TOMLDecodeError):
+        return netcfg.load()
+    except netcfg.NetConfigError:
         return {}
 
 
@@ -161,6 +173,7 @@ class Story:
     def __init__(self, sid, versions):
         self.id = sid
         self.v = {p["site"]: p for p in versions}
+        self._state, self._when = None, 0
         first = versions[0]
         self.topic, self.tool, self.kind = first["topic"], first["tool"] or "work", first["kind"]
         self.image = next((p["image"] for p in versions if p["image"] and Path(p["image"]).exists()), "")
@@ -170,11 +183,12 @@ class Story:
             self.source = {}
 
     def state(self):
-        s = [vstate(p) for p in self.v.values()]
-        for w in ("unsure", "failed", "held", "draft", "soon", "scheduled", "posting"):
-            if w in s:
-                return w
-        return "skipped" if all(x == "skipped" for x in s) else "posted"
+        """Worked out once per load (a story is made fresh from the store each time)."""
+        if self._state is None:
+            s = [vstate(p) for p in self.v.values()]
+            self._state = next((w for w in ("unsure", "failed", "held", "draft", "soon", "scheduled", "posting") if w in s),
+                               "skipped" if all(x == "skipped" for x in s) else "posted")
+        return self._state
 
     def needs_you(self):
         return self.state() in NEEDS_YOU
@@ -183,8 +197,10 @@ class Story:
         return sum(metrics(p).get("views", 0) for p in self.v.values())
 
     def when(self):
-        ts = [dt(p["slot"] or p["posted_at"]) for p in self.v.values() if p["slot"] or p["posted_at"]]
-        return min(ts) if ts else None
+        if self._when == 0:
+            ts = [dt(p["slot"] or p["posted_at"]) for p in self.v.values() if p["slot"] or p["posted_at"]]
+            self._when = min(ts) if ts else None
+        return self._when
 
     def next_at(self):
         ts = [dt(p["slot"]) for p in self.v.values() if p["state"] == "scheduled" and p["slot"]]
@@ -204,6 +220,15 @@ class Story:
             parts = [f"{SN[site]}: {word.get(x, WORDS.get(x, x))}" for site, x in sorted(each.items())]
             return st, " · ".join(parts)
         return st, whole[st]
+
+    def outside_line(self):
+        """A cover's line for a version scheduled outside Kīrti: 'in LinkedIn's scheduler · Wed 09:00'."""
+        p = next((p for p in self.v.values() if p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "external")
+                  and p["slot"]), None)
+        if p is None:
+            return ""
+        where = "in LinkedIn's scheduler" if p["scheduler"] == "linkedin" else "yours to post"
+        return f"{where} · {dt(p['slot']):%a %H:%M}"
 
     def subtitle(self):
         """'vyom · v0.13.1', never 'work · work': empty and repeated parts left out."""
@@ -277,11 +302,13 @@ def version_actions(p):
     if st == "scheduled" and p["scheduler"] in ("linkedin", "external"):
         # scheduled outside Kīrti (LinkedIn's own scheduler, or by you): Kīrti never posts or moves it
         return [("posted", "Mark posted", "Space m p", "primary")]
+    if st == "scheduled" and p["scheduler"] in ("linkedin", "external"):   # held elsewhere: Kīrti only records it
+        return [("posted", "Mark posted", "Space m p", "primary")]
     if st == "scheduled":
         acts = [("byhand", "Post by hand", "Space p n", "primary"), ("posted", "Mark posted", "Space m p", "")] if by_hand(p) \
             else [("now", "Post now", "Space p n", "primary")]
         if p["scheduler"] in ("kirti", "", "hand"):
-            acts.append(("move", "Next slot", "Space p m", ""))
+            acts += [("edit", "Edit", "Space p e", ""), ("move", "Next slot", "Space p m", "")]
         return [*acts, ("skip", "Skip", "Space p s", "danger")]
     if st == "posted":
         return [("open", f"Open on {SN[p['site']]}", "o", "primary"), ("copylink", "Copy link", "Space y l", "")]
@@ -328,8 +355,9 @@ def stats(posts, people, stories_, net, sent_week=0, now=None):
     now = now or datetime.now()
     d30, d60 = now - timedelta(days=30), now - timedelta(days=60)
     out = [p for p in posts if p["state"] == "posted" and p["posted_at"]]
-    recent = [p for p in out if dt(p["posted_at"]) >= d30]
-    before = [p for p in out if d60 <= dt(p["posted_at"]) < d30]
+    s30, s60 = d30.isoformat(timespec="seconds"), d60.isoformat(timespec="seconds")   # ISO times compare as text
+    recent = [p for p in out if p["posted_at"] >= s30]
+    before = [p for p in out if s60 <= p["posted_at"] < s30]
     reach = sum(metrics(p).get("views", 0) for p in recent)
     prev = sum(metrics(p).get("views", 0) for p in before)
     inter = sum(metrics(p).get("likes", 0) + metrics(p).get("comments", 0) + metrics(p).get("reposts", 0) for p in recent)
@@ -344,7 +372,8 @@ def stats(posts, people, stories_, net, sent_week=0, now=None):
     acc = [p for p in reqs if p["status"] in ("accepted", "hello")]
     m0 = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
     notes = sum(1 for p in people if p["note"] and (p["first_ts"] or "") >= m0)
-    kinds = {c: (sum(1 for p in reqs if p["category"] == c), sum(1 for p in acc if p["category"] == c)) for c in CATS}
+    sent_by, acc_by = Counter(p["category"] for p in reqs), Counter(p["category"] for p in acc)
+    kinds = {c: (sent_by[c], acc_by[c]) for c in CATS}
     since = min((p["first_ts"] for p in reqs if p["first_ts"]), default="")
     if not out:
         change = ""
@@ -461,13 +490,13 @@ def net_people(people, site="linkedin", query="", kind="all", week=False, sort="
            and (kind == "all" or p["category"] == kind) and (not week or (p["first_ts"] or "") >= week0)
            and words_match(f"{p['name']} {p['headline']} {p['company']} {p['why']} {CAT_NAME.get(p['category'], '')}", query)]
 
-    def ts(p):
-        w = p["last_ts"] or p["first_ts"]
-        return dt(w).timestamp() if w else 0
+    ts = lambda p: p["last_ts"] or p["first_ts"] or ""   # ISO times sort as text: no parsing
+    if sort == "newest":   # newest first, ties by key (two stable sorts)
+        return sorted(sorted(lst, key=lambda p: p["key"]), key=ts, reverse=True)
     name = lambda p: (person_name(p).lower(), p["key"])
-    by = {"newest": lambda p: (-ts(p), p["key"]), "oldest": lambda p: (ts(p), p["key"]),
-          "name": name, "name-desc": name, "fit": lambda p: (-(p["score"] or 0), p["key"])}
-    return sorted(lst, key=by.get(sort, by["newest"]), reverse=sort == "name-desc")
+    by = {"oldest": lambda p: (ts(p), p["key"]), "name": name, "name-desc": name,
+          "fit": lambda p: (-(p["score"] or 0), p["key"])}
+    return sorted(lst, key=by.get(sort, by["oldest"]), reverse=sort == "name-desc")
 
 
 def columns(people, site="linkedin"):
@@ -516,8 +545,7 @@ X_SLOTS = ("12:00", "18:00", "20:00", "21:30")
 # A number setting's range comes from kirti/settings.py; only its step lives here.
 STEP = {"write_min_score": 5, "net.linkedin_per_week": 5, "net.min_score": 5}
 # The network skill's limits aren't Kīrti settings (`kirti net-set` writes its network.toml): their ranges.
-NET_RANGES = {"net.linkedin_per_day": (1, 40), "net.linkedin_per_week": (5, 100), "net.linkedin_per_run": (1, 40),
-              "net.x_per_day": (1, 60), "net.notes_per_month": (0, 30), "net.min_score": (0, 100)}
+NET_RANGES = {f"net.{key}": (lo, hi) for key, (lo, hi, _default) in CLI_NET_RANGES.items()}
 
 
 def step_range(key):

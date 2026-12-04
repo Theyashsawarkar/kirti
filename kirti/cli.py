@@ -4,6 +4,7 @@ import argparse
 import csv
 import fcntl
 import hashlib
+import io
 import json
 import os
 import re
@@ -14,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from . import (
     db,
     harvest,
     importer,
+    netcfg,
     paths,
     privacy,
     settings,
@@ -171,6 +172,8 @@ def _print(rows, as_json):
         when = slots.fmt(r["posted_at"] or r["slot"]) if (r["posted_at"] or r["slot"]) else "—"
         site = {"linkedin": "in", "x": "X "}[r["site"]]
         extra = f"  {r['url']}" if r["url"] else (f"  ({r['held_reason']})" if r["held_reason"] else "")
+        if _outside(r):
+            extra = "  (in LinkedIn's scheduler)" if r["scheduler"] == "linkedin" else "  (you post it)"
         print(f"{r['id']:>4}  {site}  {r['state']:<9}  {when:<18}  {r['topic'][:60]}{extra}")
 
 
@@ -213,8 +216,20 @@ def cmd_show(a):
 
 
 def _read(path_or_text):
-    p = Path(path_or_text)
-    return p.read_text().strip() if p.exists() else path_or_text
+    """A post's text: '-' reads stdin, a file's path its text, anything else is the text itself."""
+    if path_or_text == "-":
+        return sys.stdin.read().strip()
+    if not path_or_text.strip():
+        return ""
+    p = Path(path_or_text).expanduser()
+    if "\n" in path_or_text or not p.exists():
+        return path_or_text
+    if p.is_dir():
+        _die(f"{p} is a folder: give the text, or a file holding it")
+    try:
+        return p.read_text().strip()
+    except (OSError, UnicodeDecodeError) as e:
+        _die(f"couldn't read {p}: {getattr(e, 'strerror', None) or e}")
 
 
 def cmd_add(a):
@@ -377,6 +392,9 @@ def cmd_move(a):
     try:
         _schedule(con, a.id, slot)
     except ScheduleError as e:
+        if db.post(con, a.id)["state"] == "held":
+            _die(f"#{a.id} is held now, with no timer: its old timer was taken down and the new one couldn't "
+                 f"start ({e}). Fix that, then `kirti move {a.id}` again")
         _die(f"#{a.id} wasn't moved: {e}")
     print(f"#{a.id}: moved to {slots.fmt(slot)}")
 
@@ -415,8 +433,78 @@ def cmd_mark_posted(a):
         sys.exit(1)
 
 
+def cmd_edit(a):
+    """Change a post's text and/or topic. The contract (the window's editor uses it):
+
+        kirti edit ID --text - [--topic T] [--both] [--force]     new text on stdin (UTF-8, trimmed)
+
+    exit 0: changed; stdout "#ID site: changed, still <state>[ for <slot>]" per version.
+    exit 1, stdout "#ID site: changed, and held: …": saved, but it names something private or secret
+      (labels only, never the words), so it's held and its timer is down; --force (the user looked) keeps it going.
+    exit 1, stderr "kirti: …", nothing saved: no such post; empty text/topic; over the length limit
+      (LinkedIn 3000 characters, X 280 weighted); posted, being posted or unsure; scheduled outside Kīrti.
+    A scheduled post keeps its slot and timer; each change is logged as an 'edited' event."""
+    con = _con()
+    recover_stale(con)
+    if a.text is None and a.topic is None:
+        _die("say what to change: --text TEXT|FILE|- and/or --topic TOPIC")
+    p = db.post(con, a.id)
+    if not p:
+        _die(f"no post {a.id}")
+    text = _read(a.text) if a.text is not None else None
+    if text is not None and not text.strip():
+        _die("the new text is empty")
+    topic = a.topic.strip() if a.topic is not None else None
+    if topic is not None and not topic:
+        _die("the new topic is empty")
+    versions = db.story_posts(con, p["story"]) if a.both else [p]
+    for v in versions:
+        if v["state"] in ("posted", "posting", "unsure"):
+            _die(f"#{v['id']} is {'already ' if v['state'] == 'posted' else ''}"
+                 f"{'out (it may be posted)' if v['state'] == 'unsure' else v['state']}: its text can't change here")
+        if _outside(v):
+            _die(f"#{v['id']} is scheduled {_where(v)}: edit it there")
+        new = text if text is not None else v["text"]
+        if v["site"] == "x" and writer.x_weight(new) > writer.X_LIMIT:
+            _die(f"#{v['id']}: the X text weighs {writer.x_weight(new)}; the limit is {writer.X_LIMIT}")
+        if v["site"] == "linkedin" and len(new) > writer.LI_LIMIT:
+            _die(f"#{v['id']}: the LinkedIn text is {len(new)} characters; the limit is {writer.LI_LIMIT}")
+    held = False
+    for v in versions:
+        fields = {}
+        if text is not None:
+            fields["text"] = text
+        if topic is not None:
+            fields["topic"] = topic
+        hits = [] if a.force else writer.privacy_problems({v["site"]: fields.get("text", v["text"]),
+                                                            "topic": fields.get("topic", v["topic"])})
+        if hits:
+            fields.update(state="held", held_reason="it names something private or secret: " + "; ".join(hits))
+        db.update_post(con, v["id"], commit=False, **fields)
+        db.event(con, "post", v["id"], "edited", changed=sorted(k for k in ("text", "topic") if k in fields))
+        if a.force:
+            _privacy_ok(con, v["id"], commit=False)
+        con.commit()
+        if hits:
+            held = True
+            _disarm(v["id"])
+            print(f"#{v['id']} {v['site']}: changed, and held: it names something private or secret "
+                  f"({_matches(len(hits))}); check it, then `kirti edit {v['id']} ... --force` or `kirti approve {v['id']}`")
+        else:
+            where = f", still {v['state']}" + (f" for {slots.fmt(v['slot'])}" if v["state"] == "scheduled" else "")
+            print(f"#{v['id']} {v['site']}: changed{where}")
+    if held:
+        sys.exit(1)
+
+
 NET_KEYS = {"linkedin_per_day", "linkedin_per_week", "linkedin_per_run", "x_per_day", "x_per_run", "notes_per_month",
             "min_score", "categories"}
+# (lowest, highest, the network skill's default). LinkedIn restricts accounts near ~100 requests a week.
+NET_RANGES = {"linkedin_per_run": (0, 50, 15), "linkedin_per_day": (0, 50, 20), "linkedin_per_week": (0, 100, 80),
+              "notes_per_month": (0, 50, 5), "x_per_run": (0, 100, 15), "x_per_day": (0, 100, 25),
+              "min_score": (0, 100, 55)}
+NET_ORDER = (("linkedin_per_run", "linkedin_per_day"), ("linkedin_per_day", "linkedin_per_week"),
+             ("x_per_run", "x_per_day"))   # (smaller, larger): a run can't send more than its day, nor a day its week
 
 
 def cmd_net_set(a):
@@ -424,6 +512,8 @@ def cmd_net_set(a):
     if a.key not in NET_KEYS:
         _die(f"{a.key} isn't a network setting ({', '.join(sorted(NET_KEYS))})")
     path = _network_toml()
+    if netcfg.problem():   # never rewrite a file that doesn't parse: say what's wrong with it
+        _die(f"{netcfg.problem()}: fix it first")
     if a.key == "categories":
         cats = [c.strip() for c in a.value.split(",") if c.strip()]
         bad = [c for c in cats if c not in ("founder", "recruiter", "engineer", "community")]
@@ -431,9 +521,15 @@ def cmd_net_set(a):
             _die(f"categories are founder, recruiter, engineer, community (got {a.value!r})")
         value = "[" + ", ".join(f'"{c}"' for c in cats) + "]"
     else:
-        if not a.value.isdigit():
-            _die(f"{a.key} takes a whole number")
-        value = a.value
+        lo, hi, _ = NET_RANGES[a.key]
+        if not a.value.strip().isdigit() or not lo <= int(a.value) <= hi:
+            _die(f"{a.key} takes a whole number from {lo} to {hi}")
+        value = str(int(a.value))
+        cfg = netcfg.load() | {a.key: int(value)}   # the values set in the file (net.py caps a run by its day)
+        for small, big in NET_ORDER:
+            if a.key in (small, big) and isinstance(cfg.get(small), int) and isinstance(cfg.get(big), int) \
+                    and cfg[small] > cfg[big]:
+                _die(f"{small} ({cfg[small]}) can't be more than {big} ({cfg[big]}): change that one too")
     lines = path.read_text().splitlines() if path.exists() else []
     pat = re.compile(rf"^\s*{re.escape(a.key)}\s*=")
     for i, line in enumerate(lines):
@@ -529,6 +625,16 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
             return
         if p["site"] == "x" and not x_enabled():
             return _remind_by_hand(con, p)
+        if db.setting(con, "auto_level") == "off":   # off: nothing is posted, not even what was scheduled before
+            why = "Kīrti was off at its slot: `kirti approve` gives it a new one"
+            db.update_post(con, pid, state="held", held_reason=why)
+            _disarm(pid)
+            _notify(f"Kīrti is off: #{pid} wasn't posted", f"{p['topic']} ({_site_name(p['site'])}): it's held; "
+                    "approve it once Kīrti is on.")
+            print(f"#{pid}: not posted: Kīrti is off; held")
+            return
+    if _outside(p) and dry_run:
+        _warn(f"#{pid} is scheduled {_where(p)}: this dry run only rehearses; Kīrti won't post it")
     if _outside(p) and not dry_run:   # never posted twice: LinkedIn's scheduler (or the user) posts it
         if not take_over:
             _die(_outside_hint(p))
@@ -729,14 +835,17 @@ def cmd_notice(a):
     p = db.post(con, a.id)
     if not p:
         _die(f"no post {a.id}")
-    if p["state"] != "scheduled":
+    if p["state"] != "scheduled" or p["scheduler"] not in ("kirti", "hand"):
         return
-    others = con.execute("SELECT id, site, slot FROM posts WHERE story=? AND state='scheduled' AND id!=? ORDER BY slot",
-                         (p["story"], p["id"])).fetchall()
-    when = slots.fmt(p["slot"])
-    also = "".join(f", then {_site_name(o['site'])} {slots.fmt(o['slot'])}" for o in others)
+    if db.setting(con, "auto_level") != "veto":   # a notice timer left from before the level changed
+        return
+    versions = con.execute("SELECT id, site, slot, scheduler FROM posts WHERE story=? AND state='scheduled' "
+                           "ORDER BY slot, site", (p["story"],)).fetchall()
+    seq = ", then ".join(f"{_site_name(v['site'])} {slots.fmt(v['slot'])}"
+                         + (" (by hand)" if v["scheduler"] == "hand" or (v["site"] == "x" and not x_enabled()) else "")
+                         for v in versions)
     con.commit()   # nothing is held open while the notice waits (it can wait hours)
-    choice = _notify(f"Posting {when}", f"{p['topic']} · {_site_name(p['site'])}{also}. Do nothing and it goes.",
+    choice = _notify(f"Posting {slots.fmt(p['slot'])}", f"{p['topic']} · {seq}. Do nothing and it goes.",
                      actions=[("skip", "Skip"), ("open", "Look")])
     if choice == "skip":
         ids = [p["id"]] + [r["id"] for r in con.execute(
@@ -765,7 +874,8 @@ def cmd_import(a):
         _warn(f"{len(skipped)} row(s) skipped (no key, platform, profile or a readable ts): line(s) {lines}")
     if a.folder:
         n = _import_folder(con, a)
-        print(f"posts: {n} imported from {a.folder}")
+        print(f"posts: {n} imported from {a.folder}" + ("" if n else " (no linkedin.txt / x.txt for the sites "
+                                                              "given, or already imported)"))
 
 
 def _site_state(site, spec):
@@ -907,6 +1017,13 @@ def write_idea(con, iid, at=None, deadline=None):
         raise WriteError(f"no idea {iid}")
     if idea["kind"] == "work":
         raise WriteError("a work lesson is written by hand for now (kirti add); the writer only writes about tools")
+    if at and at != "draft":   # a time that can't be used is said now, not after minutes of claude
+        try:
+            when = slots.parse_when(at)
+        except ValueError as e:
+            raise WriteError(str(e)) from None
+        if when == "draft":
+            at = "draft"
     budget = writer.CLAUDE_BUDGET
     if deadline is not None:
         budget = min(budget, deadline - time.monotonic() - (writer.WORST_CASE - writer.CLAUDE_BUDGET))
@@ -957,6 +1074,7 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
     draft, problems = writer.write(dict(idea), repo, budget=budget)
     if not privacy.count():
         problems.append(privacy.NO_PATTERNS)
+    problems += privacy.unreadable()   # a list that can't be read holds every draft (fail closed)
     image = ""
     try:
         image = str(writer.image_for(repo, dict(idea), draft))
@@ -1098,6 +1216,8 @@ def cmd_auto(a):
             return slots.auto_timer(install=a.install)
         except slots.ArmError as e:
             _die(str(e))
+        except OSError as e:
+            _die(f"couldn't write the daily run's units in {paths.units_dir()}: {e.strerror or e}")
     deadline = time.monotonic() + AUTO_BUDGET   # its unit stops it at 40 min (TimeoutStartSec)
     old_term = _catch_sigterm()   # a SIGTERM unwinds (a claimed idea is let go), never kills mid-write
     try:
@@ -1171,9 +1291,7 @@ def _write_best(con, level, deadline):
                 return print(f"not written: {e}; the ideas wait for the next run")
             except ClaudeTimeout as e:   # once is bad luck; twice on the same idea is the idea's own trouble
                 con.rollback()
-                db.event(con, "idea", idea["id"], "claude timed out", error=str(e)[:300])
-                con.commit()
-                if _timeouts(con, idea["id"]) < 2:
+                if _count_timeout(con, idea["id"], e) < 2:
                     _die(f"not written: {e}; nothing was put off, the next run tries again")
                 _put_off(con, idea["id"], f"claude timed out on it twice ({e})", now)
             except (ClaudeDown, ScheduleError) as e:   # claude or the timers, not the idea: stop, put nothing off
@@ -1202,11 +1320,24 @@ def _put_off(con, iid, why, now):
 
 
 def _timeouts(con, iid):
-    """claude's timeouts on this idea since it was last put off."""
-    last = con.execute("SELECT MAX(ts) FROM events WHERE kind='idea' AND ref=? AND what='put off'",
-                       (str(iid),)).fetchone()[0] or ""
-    return con.execute("SELECT COUNT(*) FROM events WHERE kind='idea' AND ref=? AND what='claude timed out' AND ts>=?",
+    """claude's counted timeouts on this idea since it was last put off or restored (by event id,
+    so the timeout that caused a put-off in the same second isn't counted again)."""
+    last = con.execute("SELECT MAX(id) FROM events WHERE kind='idea' AND ref=? AND what IN ('put off','restore')",
+                       (str(iid),)).fetchone()[0] or 0
+    return con.execute("SELECT COUNT(*) FROM events WHERE kind='idea' AND ref=? AND what='claude timed out' AND id>?",
                        (str(iid), last)).fetchone()[0]
+
+
+def _count_timeout(con, iid, e):
+    """Record a timeout against an idea, if it counts: claude had its whole time (not a run's
+    leftovers), and at most once per idea per day. Returns the count since it was last put off."""
+    today = datetime.now().date().isoformat()
+    if getattr(e, "full", False) and not con.execute(
+            "SELECT 1 FROM events WHERE kind='idea' AND ref=? AND what='claude timed out' AND ts>=?",
+            (str(iid), today)).fetchone():
+        db.event(con, "idea", iid, "claude timed out", error=str(e)[:300])
+        con.commit()
+    return _timeouts(con, iid)
 
 
 QUIET_RUNS = 3   # daily runs in a row that wrote nothing while ideas waited, before the user hears of it
@@ -1220,9 +1351,10 @@ def _note_run(con, wrote):
         con.commit()
         if wrote:
             return
-        last = [r[0] for r in con.execute("SELECT what FROM events WHERE kind='run' AND ref='auto' "
-                                          "AND what IN ('auto wrote','auto wrote nothing') ORDER BY id DESC LIMIT 30")]
-        quiet = next((n for n, w in enumerate(last) if w == "auto wrote"), len(last))
+        wrote_at = con.execute("SELECT MAX(id) FROM events WHERE kind='run' AND ref='auto' AND what='auto wrote'"
+                               ).fetchone()[0] or 0
+        quiet = con.execute("SELECT COUNT(*) FROM events WHERE kind='run' AND ref='auto' "
+                            "AND what='auto wrote nothing' AND id>?", (wrote_at,)).fetchone()[0]
         if quiet and quiet % QUIET_RUNS == 0:
             _notify(f"Kīrti hasn't written a post in {quiet} daily runs",
                     "Ideas are waiting but none could be written: run `kirti auto` in a terminal to see why "
@@ -1344,6 +1476,41 @@ def _outreach_lock():
         os.close(fd)
 
 
+def _run_outreach_claude(cmd, data):
+    """claude -p in its own process group, so that when this run ends any way (done, 3 h, SIGTERM,
+    Ctrl-C) claude and whatever it started go with it: nothing keeps driving the browser.
+    Returns (stdout, None) when it finished well, else (stdout, why)."""
+    old_term = _catch_sigterm()
+    p = None
+    try:
+        p = subprocess.Popen(cmd, cwd=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=3 * 3600)
+        except subprocess.TimeoutExpired:
+            return "", "it ran for 3 hours and was stopped"
+        return out, (None if p.returncode == 0 else (err or f"claude exited {p.returncode}"))
+    except OSError as e:
+        return "", f"claude couldn't start: {e}"
+    finally:
+        _restore_sigterm(old_term)
+        if p is not None and p.poll() is None:
+            _kill_group(p)
+
+
+def _kill_group(p):
+    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(p.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            p.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
 def cmd_outreach(a):
     """Today's outreach: the network skill, run by Claude in your browser, within the limits in network.toml."""
     lock = paths.data_dir() / "outreach.lock"
@@ -1360,13 +1527,9 @@ def cmd_outreach(a):
     try:
         data.mkdir(parents=True, exist_ok=True)
         cmd = outreach_cmd(_network_skill(), data, a.focus)
-        try:
-            r = subprocess.run(cmd, cwd=data, capture_output=True, text=True, timeout=3 * 3600, check=False)
-            out, err, ok = r.stdout, r.stderr, r.returncode == 0
-        except subprocess.TimeoutExpired:
-            out, err = "", "it ran for 3 hours and was stopped"
-        except OSError as e:
-            out, err = "", f"claude couldn't start: {e}"
+        out, err = _run_outreach_claude(cmd, data)
+        ok = err is None
+        err = err or ""
         try:
             out = json.loads(out).get("result", out)
         except (json.JSONDecodeError, AttributeError):
@@ -1375,7 +1538,10 @@ def cmd_outreach(a):
         log.write_text(f"$ {' '.join(cmd[:2])} …\n\n{out}\n{err}")
         summary = (out or err or "").strip().splitlines()[-1:] or ["finished"]
         _notify("Outreach done" if ok else "Outreach stopped", summary[0][:300], urgent=not ok)
-        print(summary[0] if ok else f"kirti: outreach stopped: {summary[0]}")
+        if ok:
+            print(summary[0])
+        else:
+            _warn(f"outreach stopped: {summary[0]}")
     finally:
         try:   # whatever happened, what was logged before it is Kīrti's too
             importer.network(_con(), data / "contacted.csv")
@@ -1388,15 +1554,15 @@ def cmd_outreach(a):
 
 
 def _network_toml():
-    return Path(os.environ.get("KIRTI_NETWORK_TOML") or Path.home() / ".config/vishvakarma/network.toml")
+    return netcfg.toml_path()
 
 
 def _network_dir():
+    """The network data folder; a network.toml that can't be used stops the command (never a guess)."""
     try:
-        cfg = tomllib.loads(_network_toml().read_text())
-    except (OSError, tomllib.TOMLDecodeError):
-        cfg = {}
-    return Path(str(cfg.get("data_dir", "~/Documents/network"))).expanduser()
+        return netcfg.data_dir()
+    except netcfg.NetConfigError as e:
+        _die(f"{e}: fix it first (outreach, net-run and net-set use it)")
 
 
 def cmd_track(a):
@@ -1411,8 +1577,19 @@ def cmd_track(a):
     for pid, views in sorted(done.items()):
         p = db.post(con, pid)
         print(f"#{pid} {p['site']}: {views} reach · {p['topic'][:60]}")
+    since = (datetime.now() - timedelta(days=a.days)).isoformat(timespec="minutes")
+    sites = dict(con.execute("SELECT site, COUNT(*) FROM posts WHERE state='posted' AND posted_at!='' AND posted_at>=? "
+                             "GROUP BY site", (since,)).fetchall())
+    if sites.get("x") and not db.setting(con, "x_handle"):
+        print(f"X: {sites['x']} version(s) not read: no x_handle (`kirti set x_handle <handle>`)")
     if not done:
-        print("Nothing posted lately to read.")
+        n = sum(sites.values())
+        if not n:
+            print(f"Nothing posted in the last {a.days} days to read.")
+        else:
+            print(f"Looked for {n} posted version(s) on your pages ("
+                  + ", ".join(f"{_site_name(k)} {v}" for k, v in sorted(sites.items()))
+                  + "): none found there yet (a new post can take a while to show).")
 
 
 def cmd_idea_state(a):
@@ -1524,6 +1701,11 @@ def cmd_status(a):
 
 def cmd_set(a):
     con = _con()
+    if a.key is None:   # every setting, with its value
+        w = max(map(len, settings.SETTINGS))
+        for key in settings.SETTINGS:
+            print(f"{key:<{w}}  {db.setting(con, key)}")
+        return
     if a.key not in settings.SETTINGS:
         _die(f"{a.key!r} isn't a setting. The settings:\n{settings.help_text()}")
     if a.value is None:
@@ -1533,8 +1715,30 @@ def cmd_set(a):
         value = settings.check(a.key, a.value)
     except ValueError as e:
         _die(str(e))
+    old = db.setting(con, a.key)
     db.set_setting(con, a.key, value)
     print(f"{a.key} = {value}")
+    if a.key in ("auto_level", "notice_hours") and value != old:
+        _rearm_notices(con)
+    if a.key == "auto_level" and value == "off" and old != "off":
+        n = con.execute("SELECT COUNT(*) FROM posts WHERE state='scheduled' AND scheduler IN ('kirti','hand')").fetchone()[0]
+        if n:
+            print(f"{n} scheduled post(s) paused: while Kīrti is off none goes out; at its slot each is held "
+                  "(`kirti approve ID` gives it a new slot once Kīrti is on)")
+
+
+def _rearm_notices(con):
+    """The Veto notices follow the level and notice_hours: re-arm every scheduled post's timers."""
+    bad = False
+    for p in con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler IN ('kirti','hand') "
+                         "AND slot>?", (db.now(),)).fetchall():
+        try:
+            slots.arm(con, p["id"], datetime.fromisoformat(p["slot"]), notice=p["scheduler"] != "hand")
+        except slots.ArmError as e:
+            _warn(f"#{p['id']}: its notice couldn't be updated: {e}")
+            bad = True
+    if bad:
+        sys.exit(1)
 
 
 def cmd_doctor(a):
@@ -1557,6 +1761,12 @@ def cmd_doctor(a):
                 ok = False
     if not privacy.count():
         print(f"✗ {privacy.NO_PATTERNS} (every draft is held until then)")
+        ok = False
+    for why in privacy.unreadable():
+        print(f"✗ {why}: every draft and idea is held until it can be read")
+        ok = False
+    if netcfg.problem():
+        print(f"✗ {netcfg.problem()}: outreach, net-run and net-set stop until it's fixed")
         ok = False
     for problem in privacy.problems():
         print(f"✗ {problem} (~/.config/git/private-patterns)")
@@ -1600,7 +1810,7 @@ def main(argv=None):
     s = cmd("Posts", "list", "List posts: search, filter and sort", cmd_list,
             ["kirti list", "kirti list phone --site x", "kirti list --state scheduled --sort soonest",
              "kirti list --state failed --state unsure", "kirti list vyom --json"])
-    s.add_argument("search", nargs="?", default="", metavar="WORDS",
+    s.add_argument("search", nargs="*", default=[], metavar="WORDS",
                    help="Search topic, text and tool (words in any order, any case)")
     s.add_argument("--state", action="append", metavar="STATE",
                    choices=["draft", "scheduled", "posting", "posted", "unsure", "failed", "skipped", "held"],
@@ -1640,11 +1850,20 @@ def main(argv=None):
                    help=f"Choose when: {slots.HELP_WHEN} (default: the next free slot after its own)")
     s.add_argument("--again", action="store_true",
                    help="Move it even though it may already be posted (unsure): only once you checked it isn't")
-
-    
     s.add_argument("--take-over", action="store_true",
                    help="Take over a post scheduled outside Kīrti (LinkedIn's own scheduler): cancel it there first, "
                         "or it goes out twice")
+
+    s = cmd("Posts", "edit", "Edit a post's text or topic (checked again; a scheduled post keeps its slot)", cmd_edit,
+            ["kirti edit 12 --text new.txt", "kirti edit 12 --text 'One line, made better'",
+             "printf 'New text' | kirti edit 12 --text -", "kirti edit 12 --topic 'demo 0.3' --both"])
+    s.add_argument("id", type=int, metavar="ID", help="The post's id")
+    s.add_argument("--text", metavar="FILE|TEXT|-", help="Give the new text, a file holding it, or - to read it "
+                   "from stdin")
+    s.add_argument("--topic", help="Give the new topic")
+    s.add_argument("--both", action="store_true", help="Change every version of its story (LinkedIn and X)")
+    s.add_argument("--force", action="store_true",
+                   help="Keep it going even if the check finds something private (you looked: it's fine)")
 
     s = cmd("Posts", "approve", "Approve drafts, held or failed posts: each gets the next free slot", cmd_approve,
             ["kirti approve 12", "kirti approve 12 13"])
@@ -1664,8 +1883,6 @@ def main(argv=None):
     s.add_argument("--timer", action="store_true",
                    help="Run as the post's timer (ID-YYYYMMDDHHMM): post it only if it's still scheduled for "
                         "that slot")
-
-    
     s.add_argument("--take-over", action="store_true",
                    help="Post one scheduled outside Kīrti (LinkedIn's own scheduler): cancel it there first, "
                         "or it goes out twice")
@@ -1691,7 +1908,7 @@ def main(argv=None):
     # ── Ideas
     s = cmd("Ideas", "ideas", "List ideas: by state, searched and sorted (default: the ones waiting)", cmd_ideas,
             ["kirti ideas", "kirti ideas cache --state all", "kirti ideas --sort newest"])
-    s.add_argument("search", nargs="?", default="", metavar="WORDS",
+    s.add_argument("search", nargs="*", default=[], metavar="WORDS",
                    help="Search title, detail and tool (words in any order, any case)")
     s.add_argument("--state", default="waiting", choices=["waiting", "held", "writing", "written", "dropped", "all"],
                    help="Show ideas in this state (default waiting)")
@@ -1763,7 +1980,7 @@ def main(argv=None):
             ["kirti set days", "kirti set days tue,wed,thu", "kirti set slot.linkedin 09:00",
              "kirti set auto_level ask", "kirti set x_handle my_handle"])
     s.epilog = "settings:\n" + settings.help_text() + "\n\n" + s.epilog
-    s.add_argument("key", metavar="KEY", help="The setting (listed below)")
+    s.add_argument("key", nargs="?", metavar="KEY", help="The setting (listed below; leave it out to show them all)")
     s.add_argument("value", nargs="?", metavar="VALUE", help="Its new value (leave it out to show the current one)")
 
     cmd("Setup", "doctor", "Check what Kīrti needs (sutradhar, systemctl, notices, settings)", cmd_doctor,
@@ -1777,6 +1994,8 @@ def main(argv=None):
                   "  kirti set days tue,wed,thu")
 
     a = ap.parse_args(argv)
+    if isinstance(getattr(a, "search", None), list):   # `kirti list phone root`: words, no quotes needed
+        a.search = " ".join(a.search)
     # A timer armed by an older Kīrti runs a unit that says plain `kirti publish ID`: rewrite the
     # unit templates (later runs say --timer), and treat this run, if it is that unit, as a timer.
     stale = slots.templates_stale()
@@ -1792,8 +2011,23 @@ def main(argv=None):
     except Terminated:
         print("kirti: stopped (SIGTERM)", file=sys.stderr)
         sys.exit(143)
+    except BrokenPipeError:   # `kirti list | head`: the reader left; say nothing (Python's docs, "SIGPIPE")
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (OSError, ValueError, io.UnsupportedOperation):
+            pass
+        sys.exit(1)
+    except sqlite3.DatabaseError as e:
+        what = str(e)
+        how = ("is read-only" if "readonly" in what or "read-only" in what else
+               "is busy (another kirti is writing to it): try again" if "locked" in what else
+               "is damaged or isn't a Kīrti store")
+        _die(f"the store at {paths.db_path()} {how}: {what}")
     finally:
         while _OPEN:
-            _OPEN.pop().close()
+            try:
+                _OPEN.pop().close()
+            except sqlite3.Error:
+                pass
 
 

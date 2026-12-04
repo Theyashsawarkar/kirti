@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from test_kirti import Env, WriterEnv
 
-from kirti import cli, db, harvest, privacy, slots, writer
+from kirti import cli, db, harvest, netcfg, privacy, slots, writer
 
 KIRTI = [sys.executable, str(HERE.parent / "bin" / "kirti")]
 
@@ -346,3 +346,74 @@ class HarvestTransactions(WriterEnv):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TesterRound(Env):
+    """Fixer B, the tester's round: net-set's ranges, unreadable private lists, a broken network.toml."""
+
+    def toml(self, text):
+        f = self.t / "network.toml"
+        f.write_text(text)
+        self.old.setdefault("KIRTI_NETWORK_TOML", os.environ.get("KIRTI_NETWORK_TOML"))
+        os.environ["KIRTI_NETWORK_TOML"] = str(f)
+        return f
+
+    def test_net_set_ranges_and_order(self):
+        f = self.toml('data_dir = "/nowhere"\nlinkedin_per_week = 40\n')
+        for key, value in (("min_score", "101"), ("linkedin_per_week", "500"), ("x_per_day", "9" * 20),
+                           ("linkedin_per_day", "45"), ("notes_per_month", "-1")):
+            with self.subTest(key=key, value=value):
+                self.assertIn("EXIT 1", self.run_cli("net-set", key, value))
+        self.assertIn("min_score = 100", self.run_cli("net-set", "min_score", "100"))
+        self.assertIn("linkedin_per_day = 40", self.run_cli("net-set", "linkedin_per_day", "40"))
+        self.assertIn("EXIT 1", self.run_cli("net-set", "linkedin_per_run", "41"))   # more than its day
+        self.assertNotIn("linkedin_per_run", f.read_text())
+
+    def test_a_broken_network_toml_stops_and_says_why(self):
+        f = self.toml('data_dir = "/nowhere\nlinkedin_per_day = 20\n')    # an unclosed quote
+        before = f.read_text()
+        for argv in (("outreach",), ("net-run", "status"), ("net-set", "min_score", "60")):
+            with self.subTest(argv=argv):
+                out = self.run_cli(*argv)
+                self.assertIn("EXIT 1", out)
+        self.assertEqual(f.read_text(), before)                          # never rewritten
+        self.assertIn("isn't valid TOML", netcfg.problem())
+        self.assertFalse((Path(self.env["HOME"]) / "Documents" / "network").exists())   # no fallback ledger
+        self.toml('data_dir = 5\n')
+        self.assertIn("data_dir", netcfg.problem())
+
+    def test_an_unreadable_private_list_holds_everything(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        priv = Path(self.env["XDG_CONFIG_HOME"]) / "kirti" / "private.txt"
+        priv.chmod(0)
+        try:
+            self.assertTrue(any("can't read" in h for h in privacy.matches("a plain made-up sentence")))
+            self.assertIn("held", self.run_cli("idea", "Lesson: a plain made-up sentence", "--kind", "lesson"))
+            self.assertIn("EXIT 1", self.run_cli("add", "--topic", "t", "--text", "plain", "--site", "linkedin"))
+            self.assertEqual(db.post(db.connect(), 1)["state"], "held")
+            self.assertIn("can't read", self.run_cli("doctor"))
+        finally:
+            priv.chmod(0o600)
+        self.assertEqual(privacy.matches("a plain made-up sentence", secrets=False), [])   # re-read after the chmod
+
+    def test_an_unreadable_git_patterns_file_too(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads any file")
+        pats = Path(self.env["HOME"]) / ".config" / "git" / "private-patterns"
+        pats.parent.mkdir(parents=True)
+        pats.write_text("zork\n")
+        pats.chmod(0)
+        try:
+            self.assertTrue(privacy.unreadable())
+        finally:
+            pats.chmod(0o600)
+
+    def test_import_of_an_empty_folder_says_why(self):
+        ledger = self.t / "contacted.csv"
+        ledger.write_text("ts,platform,key,profile,name,headline,company,category,score,action,note,status,why\n")
+        empty = self.t / "empty"
+        empty.mkdir()
+        out = self.run_cli("import", "--network", str(ledger), "--folder", str(empty), "--x", "posted@2026-12-01T09:00")
+        self.assertIn("posts: 0 imported", out)
+        self.assertIn("no linkedin.txt / x.txt", out)

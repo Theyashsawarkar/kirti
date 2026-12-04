@@ -4,7 +4,7 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
-An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security) found 95 problems; all fixed, with tests (47 → 128).
+An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security) found 95 problems in the first round; four more rounds of reviewers and a tester round followed, all fixed, with tests (47 → 235).
 
 **Safety**
 - A post is never left "posting": if sutradhar dies, the run is killed (Ctrl-C, systemd) or anything fails, the post becomes failed (before the Post click) or the new **unsure** state after it ("Kīrti may have posted #N: check your profile"). Unsure posts are never retried by accident (`publish/move --again`; `mark-posted` takes them; the window offers "It went out" and "Post again"). Rows left by dead runs are recovered on the next run.
@@ -47,6 +47,15 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - An idea on which claude times out twice is put off a week instead of stalling the daily run; after 3 quiet daily runs a gentle notice says so.
 - A reach reading cut short still closes Kīrti's tab; an unwritable units folder makes skip/move say so instead of a traceback.
 - "Mark both posted" asks first when a version failed or may not be out; a dropped idea's sheet says what Restore does.
+
+**Tester round (a perfectionist tester used and broke it end to end)**
+- Posts can be edited: `kirti edit ID [--text TEXT|FILE|-] [--topic] [--both] [--force]` re-checks length and privacy and keeps the slot; in the window an editor sheet with a live length and privacy check, Ctrl+S saves, "Save anyway" when held.
+- auto_level off means nothing is posted, not even posts scheduled before: at its slot such a post is held with a gentle notice; switching to off says how many are paused. Veto notices follow the level.
+- The window stays fast on a year of data (5000 people, 5000 ideas, 3000 stories): moving the cursor rebuilds nothing, lists build a page at a time with Show more, search waits for a pause, keys pressed during a slow build are dropped; `scripts/demo.py --big` and timing budgets in ui_walk (page 500 ms, cursor 50 ms, search 150 ms).
+- Fail closed and say why: an unreadable private list holds everything; a broken network.toml stops outreach, net-run, net-set and import (no silent fallback to the default ledger folder); a damaged, read-only or busy store is one line, not a traceback; `kirti list | head` ends quietly.
+- Stopping outreach stops its claude run too; `write --at` is checked before claude runs; `net-set` keeps limits in range and order; timeouts count against an idea only with claude's full time, once a day.
+- `list`/`ideas` take several words; `set` alone lists settings; the Veto notice lists versions in time order; `track`, failed `move` and empty `import --folder` say what really happened; posts in LinkedIn's scheduler are marked in the list and on covers.
+- Home's middle row is walked left to right; the idea sheet says what happens next at your level; demo data uses obviously made-up names, README screenshots re-taken.
 
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.

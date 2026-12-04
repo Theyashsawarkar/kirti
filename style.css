@@ -200,6 +200,7 @@ textview.k-addtext, textview.k-addtext > text { background: transparent; color: 
 .k-ichip { padding: 4px 11px; border-radius: 99px; background: alpha(white, 0.045); border: 1px solid alpha(white, 0.07); font-size: 12.5px; }
 .k-acc { padding: 10px 4px; border-bottom: 1px solid alpha(white, 0.05); }
 .k-ok { color: @green; font-size: 12.5px; font-weight: 600; }
+.k-badt { color: @red; font-size: 12.5px; font-weight: 600; }
 .k-warnt { color: @yellow; font-size: 12.5px; font-weight: 600; }
 .k-heldt { color: @yellow; font-size: 11.5px; font-weight: 650; margin-left: 4px; }
 .k-verse { font-size: 16px; font-weight: 600; }

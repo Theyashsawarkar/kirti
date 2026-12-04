@@ -10,8 +10,10 @@ headless screen, never the live desktop:
     scripts/ui_walk.sh            # makes the store, starts a headless sway, runs this
 """
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 
@@ -333,6 +335,29 @@ def main():
         if "IF YOU RESTORE IT" not in labels:
             ERRORS.append(f"a dropped idea's sheet doesn't say what Restore does: {labels[:12]}")
 
+    # The editor: Space p e on a draft opens its text; typed changes save through `kirti edit ID --text -`.
+    note("\n## The editor")
+    con = db.connect()
+    pid = con.execute("SELECT id FROM posts WHERE state NOT IN ('posted','posting') AND site='linkedin' ORDER BY id LIMIT 1").fetchone()[0]
+    con.execute("UPDATE posts SET state='draft', scheduler='kirti' WHERE id=?", (pid,))
+    con.commit()
+    con.close()
+    st = next(x for x in p._load()["stories"] if pid in [v["id"] for v in x.v.values()])
+    fresh("Posts", lambda: (setattr(p, "sheet", ("story", st.id)), setattr(p, "site", "linkedin")))
+    p.v_post(1, "edit")
+    note("  Space p e →", p.sheet, "editors:", list(p._editors), "hints:", [h.keys for h in p.tab_hints()])
+    if p.sheet != ("edit", st.id) or pid not in p._editors:
+        ERRORS.append(f"the editor didn't open for #{pid}")
+    else:
+        p._editors[pid].get_buffer().set_text("Made-up words, edited in the window.")
+        p._edit_save()
+        con = db.connect()
+        text = con.execute("SELECT text FROM posts WHERE id=?", (pid,)).fetchone()[0]
+        con.close()
+        note("  saved:", repr(text), "status:", p._note)
+        if text != "Made-up words, edited in the window.":
+            ERRORS.append(f"the editor's Ctrl+S didn't save #{pid}: {text!r}")
+
     note("\n## Keys with no button here")
     fresh("Home")
     p._note = None
@@ -451,6 +476,40 @@ def main():
     p.data = p._load()
     note("  empty store:", len(p.data["posts"]), "posts,", len(p.data["people"]), "people,", len(p.data["ideas"]), "ideas")
     widths("empty store")
+    os.environ.pop("KIRTI_DATA")
+
+    # A year-sized made-up store (3000 stories, 5000 people, 5000 ideas): the desktop must feel fast.
+    # Budgets: a page builds (and lays out) in 500 ms, a cursor move in 50 ms, a search in 150 ms.
+    note("\n## Timing on a big store")
+    big = tempfile.mkdtemp()
+    os.environ["KIRTI_DATA"] = big
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "demo.py"), "--big"], check=True, capture_output=True)
+    budget = {"build": 500, "move": 50, "search": 150}
+
+    def timed(what, label, fn):
+        t0 = time.monotonic()
+        fn()
+        root = app_win.get_child()
+        root.measure(Gtk.Orientation.HORIZONTAL, -1)
+        root.measure(Gtk.Orientation.VERTICAL, 1100)
+        ms = (time.monotonic() - t0) * 1000
+        note(f"  {label}: {ms:.0f} ms (budget {budget[what]})")
+        if ms > budget[what]:
+            ERRORS.append(f"big store: {label} took {ms:.0f} ms, over its {budget[what]} ms budget")
+
+    for tab in ("Home", "Posts", "Network", "Ideas"):
+        fresh(tab)   # loads the store (not timed: it runs in a thread in the window)
+        p._memos = {}   # the first build after a load works its lists out: time that one
+        timed("build", f"{tab}: build the page", fp.rebuild_card)
+        for arg in ("+1", "+r", "+1", "-1", "-r"):
+            timed("move", f"{tab}: cursor {arg}", lambda arg=arg: p.v_pick(1, arg))
+        if tab in p.query:
+            def search(tab=tab):
+                p.query[tab] = "made 1"
+                p.shown[tab] = p.PAGES[tab]
+                fp.rebuild_card()   # the new search's list is worked out here: it's in the time
+            timed("search", f"{tab}: a search key (the rebuild after typing)", search)
+            p.query[tab] = ""
     os.environ.pop("KIRTI_DATA")
 
     print("\n".join(LOG))

@@ -44,8 +44,20 @@ class Env(unittest.TestCase):
         # A made-up private list: with none at all, every draft is held (kirti/privacy.py).
         (t / "config" / "kirti").mkdir(parents=True)
         (t / "config" / "kirti" / "private.txt").write_text("# made up\nNowhere Widgets Ltd\n")
+        # Every store connection a test opens (often inline: db.post(db.connect(), 1)) is kept and
+        # closed at the end, so none is left for the garbage collector to warn about.
+        self._cons, self._connect = [], db.connect
+
+        def connect(*a, **k):
+            con = self._connect(*a, **k)
+            self._cons.append(con)
+            return con
+        db.connect = connect
 
     def tearDown(self):
+        db.connect = self._connect
+        for con in self._cons:
+            con.close()
         for k, v in self.old.items():
             if v is None:
                 os.environ.pop(k, None)
