@@ -82,8 +82,8 @@ class TesterRound2(Env):
         hold.execute("BEGIN EXCLUSIVE")
         try:
             r = subprocess.run([sys.executable, str(KIRTI), "publish", "--timer", "1-" + re.sub(r"\D", "", slot)],
-                               env={**os.environ, "PYTHONPATH": str(HERE.parent)}, capture_output=True, text=True,
-                               timeout=60, check=False)
+                               env={**os.environ, "PYTHONPATH": str(HERE.parent), "KIRTI_BUSY_SECONDS": "1"},
+                               capture_output=True, text=True, timeout=60, check=False)
         finally:
             hold.rollback()
             hold.close()

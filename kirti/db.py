@@ -104,7 +104,7 @@ def connect(path=None):
         _private(p.parent, 0o700)
     old = os.umask(0o077)   # the db, its -wal and -shm are made 0600
     try:
-        con = sqlite3.connect(p, timeout=10)
+        con = sqlite3.connect(p, timeout=busy_seconds())
         try:
             con.row_factory = sqlite3.Row
             if con.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
@@ -124,13 +124,18 @@ def connect(path=None):
     return con
 
 
-BUSY_BUDGET = 10   # seconds a store kept busy by another process is waited for
+def busy_seconds():
+    """How long a store kept busy by another process is waited for (KIRTI_BUSY_SECONDS, default 10)."""
+    try:
+        return max(0.1, float(os.environ.get("KIRTI_BUSY_SECONDS") or 10))
+    except ValueError:
+        return 10.0
 
 
-def _busy(fn, budget=BUSY_BUDGET):
+def _busy(fn, budget=None):
     """fn(), tried again with a growing pause while another process holds the store (SQLite's own busy
     wait doesn't cover every lock: switching to WAL, starting a write transaction during a migration)."""
-    end, pause = time.monotonic() + budget, 0.02
+    end, pause = time.monotonic() + (budget if budget is not None else busy_seconds()), 0.02
     while True:
         try:
             return fn()

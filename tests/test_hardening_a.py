@@ -1379,26 +1379,34 @@ class Round7(Hard):
 # ── tester round 2
 
 class TesterRound2A(Hard):
-    def test_a_slot_long_missed_with_its_timer_spent_is_held(self):
+    def test_a_timer_that_ran_but_couldnt_post_is_held_later(self):
         con = db.connect()
-        past = (datetime.now() - timedelta(hours=5)).isoformat(timespec="minutes")
-        db.add_post(con, topic="made-up", site="linkedin", text="t", state="scheduled", slot=past, scheduler="kirti")
-        recent = (datetime.now() - timedelta(minutes=30)).isoformat(timespec="minutes")
-        db.add_post(con, topic="made-up 2", site="linkedin", text="t", state="scheduled", slot=recent, scheduler="kirti")
-        db.add_post(con, topic="in LinkedIn", site="linkedin", text="t", state="scheduled", slot=past, scheduler="linkedin")
+        past = (datetime.now() - timedelta(hours=5)).replace(second=0, microsecond=0)
+        a = db.add_post(con, topic="made-up", site="linkedin", text="t", state="scheduled",
+                        slot=past.isoformat(timespec="minutes"), scheduler="kirti")
+        b = db.add_post(con, topic="slept through", site="linkedin", text="t", state="scheduled",
+                        slot=past.isoformat(timespec="minutes"), scheduler="kirti")
         con.close()
-        real = cli._uptime
+        real, sleep = cli.publish, time.sleep
+
+        def busy(*x, **k):
+            raise sqlite3.OperationalError("database is locked")
+        cli.publish = busy
+        cli.time.sleep = lambda s: None
         try:
-            cli._uptime = lambda: 10.0          # just booted: its Persistent timer is about to fire
-            self.run2("status")
-            self.assertEqual(self.post(1)["state"], "scheduled")
-            cli._uptime = lambda: 3 * 3600.0
-            self.run2("status")
+            self.run2("publish", "--timer", f"{a}-{slots.stamp(past)}")   # a's timer ran; the store was busy
         finally:
-            cli._uptime = real
-        self.assertEqual([self.post(i)["state"] for i in (1, 2, 3)], ["held", "scheduled", "scheduled"])
-        self.assertIn("Kīrti didn't post #1", self.notes.read_text())
+            cli.publish, cli.time.sleep = real, sleep
+        self.run2("status")                       # its run may still be going: nothing held yet
+        self.assertEqual(self.post(a)["state"], "scheduled")
+        mark = cli._timers_dir() / f"{a}-{slots.stamp(past)}"
+        old = time.time() - 600
+        os.utime(mark, (old, old))
+        self.run2("status")
+        self.assertEqual((self.post(a)["state"], self.post(b)["state"]), ("held", "scheduled"))
+        self.assertIn(f"Kīrti didn't post #{a}", self.notes.read_text())
         self.assertIn("critical", self.notes.read_text())
+        self.assertFalse(mark.exists())
 
     def test_a_timer_retries_a_busy_store_before_it_gives_up(self):
         tries = []
@@ -1473,6 +1481,39 @@ class TesterRound2A(Hard):
             priv.chmod(0o600)
         self.assertIn("can't read", out)
         self.assertNotIn("no private patterns found", out)
+
+
+# ── round 10
+
+class Round10(Hard):
+    def test_a_lock_held_by_a_leftover_names_it(self):
+        lock = db.paths.data_dir() / "outreach.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text("12345 10:30")
+        code = (f"import fcntl, time; f = open({str(lock)!r}, 'a'); fcntl.flock(f, fcntl.LOCK_EX); "
+                "print('ok', flush=True); time.sleep(30)")
+        left = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            left.stdout.readline()
+            _, err, rc = self.run2("outreach")
+        finally:
+            left.kill()
+            left.wait()
+        self.assertEqual(rc, 1)
+        self.assertIn("already going (started 10:30)", err)
+        self.assertIn(f"held by pid {left.pid}", err)
+
+    def test_model_and_cli_import_each_other_cleanly(self):
+        r = subprocess.run([sys.executable, "-c", "import kirti.model, kirti.cli; print(kirti.cli.short('narada v0.15.0'))"],
+                           cwd=str(Path(cli.__file__).parent.parent), capture_output=True, text=True, check=False)
+        self.assertEqual(r.stdout.strip(), "Release: narada v0.15.0", r.stderr)
+
+    def test_busy_seconds_come_from_the_environment(self):
+        os.environ["KIRTI_BUSY_SECONDS"] = "0.5"
+        self.old.setdefault("KIRTI_BUSY_SECONDS", None)
+        self.assertEqual(db.busy_seconds(), 0.5)
+        os.environ["KIRTI_BUSY_SECONDS"] = "nonsense"
+        self.assertEqual(db.busy_seconds(), 10.0)
 
 
 if __name__ == "__main__":

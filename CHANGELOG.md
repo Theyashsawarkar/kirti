@@ -79,6 +79,11 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - Closing the editor goes back to the story it came from; "Both versions" offers "Edit both" side by side; `kirti edit --topic` changes the whole story's topic and says so.
 - `kirti doctor` reports an unreadable private list once; turning Kīrti off says how many posts in LinkedIn's own scheduler still go out there.
 
+**Round 10**
+- After a suspend or a long sleep, Kīrti no longer holds posts its own timers are about to post or move: only a post whose own timer ran for that slot and still couldn't post it is held, with a notice.
+- How long Kīrti waits for a busy store can be set with `KIRTI_BUSY_SECONDS` (default 10); the test suite runs twice as fast.
+- When outreach can't start because its lock is held, it says which process holds it.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

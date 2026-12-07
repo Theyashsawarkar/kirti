@@ -32,6 +32,8 @@ from . import (
     tracker,
     writer,
 )
+from .model import short
+from .netcfg import NET_KEYS, NET_ORDER, NET_RANGES
 from .publish import SITES, PublishError, x_enabled
 from .sutra import Browser, Stopped, SutraError
 from .sutra import _cmd as sutradhar_cmd
@@ -50,9 +52,9 @@ _OPEN = []                              # the store's connections this run opene
 STALE_POSTING = timedelta(minutes=40)   # longer than any run may take (TimeoutStartSec=30min)
 AUTO_BUDGET = (slots.AUTO_TIMEOUT_MIN - 3) * 60   # the daily run's own deadline, 3 min before its unit's
 TRACK_BUDGET = 5 * 60                   # reading reach (after writing) may use at most this
-READY = ("scheduled", "draft", "failed")
+READY = ("scheduled", "draft", "failed")   # what `kirti publish` takes (unsure only with --again)
 TIMER_TRIES = 3                         # a timer's run tries a busy store this many times
-_CLAIMED = set()                        # posts this run has claimed ('posting'): never retried blindly   # what `kirti publish` takes (unsure only with --again)
+_CLAIMED = set()                        # posts this run has claimed ('posting'): never retried blindly
 
 
 def _con():
@@ -140,31 +142,62 @@ def recover_stale(con):
     return done
 
 
-MISSED_AFTER = timedelta(hours=2)   # a slot passed this long ago, with the laptop up, had its timer fire
+TIMER_SETTLE = timedelta(minutes=5)   # a timer's run that left its post scheduled this long ago is over
 
 
 def _uptime():
+    """Seconds since boot, suspend included (/proc/uptime). Never used to decide that a timer ran (a
+    resume counts as long uptime): sweep_missed reads the timers' own marks instead."""
     try:
         return float(Path("/proc/uptime").read_text().split()[0])
     except (OSError, ValueError, IndexError):
         return 0.0
 
 
+def _timers_dir():
+    return paths.data_dir() / "timers"
+
+
+def mark_timer_ran(pid, stamp):
+    """A post's timer is running for its slot (`ID-YYYYMMDDHHMM`; 'any' from a timer armed before slots
+    were in its name). A file, not the store, so it's there even when the store can't be opened."""
+    try:
+        d = _timers_dir()
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        (d / f"{pid}-{stamp or 'any'}").touch()
+    except OSError:
+        pass
+
+
 def sweep_missed(con, exclude=None):
-    """A post still 'scheduled' long after its slot, while the laptop has been up long enough for its
-    timer to have fired (Persistent timers fire at boot), didn't go out: its timer's run failed
-    (the store was busy or damaged, …). It's held, with a notice, instead of waiting forever.
-    Posts you post by hand (X while X is off) only wait for Mark posted: never touched."""
-    if _uptime() < 30 * 60:
+    """A post whose OWN timer ran for its slot (mark_timer_ran) some minutes ago and still left it
+    scheduled for that slot didn't go out: that run failed (the store was busy or damaged, …). It's
+    held, with a notice, instead of waiting forever. Nothing else is touched: a slot slept through
+    waits for its own timer (it posts it inside late_grace_hours, or moves it); a post you post by
+    hand (X while X is off) only waits for Mark posted."""
+    try:
+        marks = list(_timers_dir().iterdir())
+    except OSError:
         return []
-    cutoff = (datetime.now() - MISSED_AFTER).isoformat(timespec="minutes")
-    rows = con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler='kirti' AND slot!='' AND slot<? "
-                       "AND id!=?", (cutoff, exclude or 0)).fetchall()
-    done = []
-    for p in rows:
+    done, now = [], datetime.now()
+    for f in marks:
+        ref, _, stamp = f.name.partition("-")
+        try:
+            ran = datetime.fromtimestamp(f.stat().st_mtime)
+        except OSError:
+            continue
+        if now - ran < TIMER_SETTLE or not ref.isdigit() or int(ref) == exclude:
+            continue   # that run may still be going
+        p = db.post(con, int(ref))
+        f.unlink(missing_ok=True)   # one look per run of a timer
+        if not p or p["state"] != "scheduled" or p["scheduler"] != "kirti" or not p["slot"]:
+            continue
+        slot = datetime.fromisoformat(p["slot"])
+        if (stamp != "any" and slots.stamp(slot) != stamp) or (stamp == "any" and ran < slot):
+            continue   # the timer ran for another slot (it moved since)
         if p["site"] == "x" and not x_enabled():
             continue
-        why = f"its slot ({slots.fmt(p['slot'])}) passed and it didn't go out: `kirti approve` gives it a new one"
+        why = f"its timer ran at {ran:%H:%M} for {slots.fmt(p['slot'])} but couldn't post it: `kirti approve` gives it a new slot"
         n = con.execute("UPDATE posts SET state='held', held_reason=?, updated=? WHERE id=? AND state='scheduled' "
                         "AND slot=?", (why, db.now(), p["id"], p["slot"])).rowcount
         if n:
@@ -565,16 +598,6 @@ def cmd_edit(a):
         sys.exit(1)
 
 
-NET_KEYS = {"linkedin_per_day", "linkedin_per_week", "linkedin_per_run", "x_per_day", "x_per_run", "notes_per_month",
-            "min_score", "categories"}
-# (lowest, highest, the network skill's default). LinkedIn restricts accounts near ~100 requests a week.
-NET_RANGES = {"linkedin_per_run": (0, 50, 15), "linkedin_per_day": (0, 50, 20), "linkedin_per_week": (0, 100, 80),
-              "notes_per_month": (0, 50, 5), "x_per_run": (0, 100, 15), "x_per_day": (0, 100, 25),
-              "min_score": (0, 100, 55)}
-NET_ORDER = (("linkedin_per_run", "linkedin_per_day"), ("linkedin_per_day", "linkedin_per_week"),
-             ("x_per_run", "x_per_day"))   # (smaller, larger): a run can't send more than its day, nor a day its week
-
-
 def cmd_net_set(a):
     """Change one of the network skill's limits in its network.toml (shared with the skill)."""
     if a.key not in NET_KEYS:
@@ -904,14 +927,16 @@ def cmd_publish(a):
     if timer is None:
         return publish(_con(), pid, force=a.force, dry_run=a.dry_run, again=a.again, take_over=a.take_over)
     # Its timer: nobody reads stderr under systemd, so a store that can't be used is said in a notice
-    # (a busy one is tried again first, as long as this run hasn't claimed the post).
+    # (a busy one is tried again first, as long as this run hasn't claimed the post). That the timer ran
+    # is marked first, outside the store: a run that leaves the post scheduled is found later (sweep_missed).
+    mark_timer_ran(pid, timer)
     for attempt in range(TIMER_TRIES):
         try:
             return publish(_con(), pid, timer=timer)
         except sqlite3.DatabaseError as e:
             busy = isinstance(e, sqlite3.OperationalError) and ("locked" in str(e) or "busy" in str(e))
             if busy and attempt < TIMER_TRIES - 1 and pid not in _CLAIMED:
-                time.sleep(2 * (attempt + 1))
+                time.sleep(min(2 * (attempt + 1), db.busy_seconds() / 5))
                 continue
             how = "busy (another program holds it)" if busy else "read-only" if "readonly" in str(e) else "damaged"
             _notify(f"Kīrti couldn't post #{pid}: its store is {how}",
@@ -1684,6 +1709,20 @@ def _kill_group(p):
             time.sleep(0.05)
 
 
+def _lock_holders(lock):
+    """The processes that have the outreach lock open: the run, its claude, or something claude left
+    behind (it inherited the lock): [(pid, its command line, short)]. Only the user's own processes."""
+    want, out = str(lock), []
+    for d in Path("/proc").glob("[0-9]*"):
+        try:
+            if any(os.readlink(f) in (want, want + " (deleted)") for f in (d / "fd").iterdir()):
+                cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+                out.append((int(d.name), cmd[:80]))
+        except OSError:
+            continue
+    return out
+
+
 def cmd_outreach(a):
     """Today's outreach: the network skill, run by Claude in your browser, within the limits in network.toml."""
     lock = paths.data_dir() / "outreach.lock"
@@ -1693,7 +1732,8 @@ def cmd_outreach(a):
             started = " (started " + lock.read_text().split()[1] + ")"
         except (OSError, IndexError):
             started = ""
-        _die(f"an outreach run is already going{started}")
+        held = "; ".join(f"pid {pid}: {cmd}" for pid, cmd in _lock_holders(lock))
+        _die(f"an outreach run is already going{started}" + (f"; the lock is held by {held}" if held else ""))
     data = _network_dir().resolve()
     log = paths.data_dir() / f"outreach-{datetime.now():%Y-%m-%d-%H%M}.log"
     ok = False
@@ -1829,8 +1869,6 @@ def cmd_ideas(a):
     """Ideas by state (default waiting; held ones are those naming something private), searched and sorted."""
     con = _con()
     recover_writing(con)
-    # model has no GTK; imported here because it imports this module
-    from .model import short
     where, args = ([], []) if a.state == "all" else (["state=?"], [a.state])
     sql = "SELECT * FROM ideas" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {IDEA_SORTS[a.sort]}"
     words = a.search.lower().split()   # found by what its card shows too ("Release: narada v0.15.0")

@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import netcfg, privacy, writer
-from .cli import NET_RANGES as CLI_NET_RANGES
+from .netcfg import NET_RANGES as CLI_NET_RANGES
 from .settings import DAYS, LEVELS, SETTINGS
 
 SITES = ("linkedin", "x")

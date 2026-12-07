@@ -68,3 +68,14 @@ def problem():
     except NetConfigError as e:
         return str(e)
     return ""
+
+
+# The network skill's limits that `kirti net-set` (and the window's Settings) may change.
+NET_KEYS = {"linkedin_per_day", "linkedin_per_week", "linkedin_per_run", "x_per_day", "x_per_run", "notes_per_month",
+            "min_score", "categories"}
+# (lowest, highest, the network skill's default). LinkedIn restricts accounts near ~100 requests a week.
+NET_RANGES = {"linkedin_per_run": (0, 50, 15), "linkedin_per_day": (0, 50, 20), "linkedin_per_week": (0, 100, 80),
+              "notes_per_month": (0, 50, 5), "x_per_run": (0, 100, 15), "x_per_day": (0, 100, 25),
+              "min_score": (0, 100, 55)}
+NET_ORDER = (("linkedin_per_run", "linkedin_per_day"), ("linkedin_per_day", "linkedin_per_week"),
+             ("x_per_run", "x_per_day"))   # (smaller, larger): a run can't send more than its day, nor a day its week
