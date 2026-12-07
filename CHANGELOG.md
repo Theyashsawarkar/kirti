@@ -65,6 +65,12 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - Outreach doesn't wait on what claude left running, and stops it. Kīrti says when it uses the network skill's default ledger folder; `KIRTI_NETWORK_DIR` picks one; `KIRTI_NO_REAL_LEDGER=1` (tests, the walk) refuses the default; `net-run` gives net.py the same folder.
 - The demo data no longer carries a real work story (README screenshots re-taken); Network's meters turn yellow over their limits; a key dropped during a slow build says so; `kirti edit --text -` without stdin or with non-UTF-8 says so.
 
+**Round 7**
+- A post edited over and over while Kīrti is posting it is held (approve gives it a new slot), with a notice, instead of silently not going out.
+- Stopping `kirti net-run` no longer leaves its temporary copy of the network config behind; outreach stops only claude's own process group, never one that reused its pid.
+- After closing a post, idea or person on a long list, the card you picked is back in view; a page rebuild no longer moves the cursor to the first card.
+- Release ideas read "Release: narada v0.15.0" in the window, so every idea title starts the same way.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

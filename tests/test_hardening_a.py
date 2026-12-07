@@ -1296,6 +1296,86 @@ class Round6(Hard):
         self.assertNotIn("names something private", self.notes.read_text())
 
 
+# ── round 7
+
+class Round7(Hard):
+    def test_an_edit_storm_holds_the_post_instead_of_skipping_it(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "made-up", "--text", "Made-up text 0.", "--at", "next")
+        real, n = cli._privacy_hits, [0]
+
+        def storm(p):   # every read is followed by another edit, before the claim
+            n[0] += 1
+            other = sqlite3.connect(db.paths.db_path())
+            other.execute("UPDATE posts SET text=? WHERE id=1", (f"Made-up text {n[0]}.",))
+            other.commit()
+            other.close()
+            return real(p)
+        cli._privacy_hits = storm
+        try:
+            _, err, code = self.run2("publish", "1", "--force")
+        finally:
+            cli._privacy_hits = real
+        self.assertEqual(code, 1)
+        self.assertIn("edited too often", err)
+        p = self.post()
+        self.assertEqual(p["state"], "held")
+        self.assertIn("kirti approve", p["held_reason"])
+        self.assertIn("Kīrti didn't post #1", self.notes.read_text())
+        self.assertEqual(self.calls(), [])
+
+    def test_net_run_stopped_leaves_no_config_copy(self):
+        tmp = self.t / "tmp"
+        tmp.mkdir()
+        skill = self.t / "skill"
+        (skill / "scripts").mkdir(parents=True)
+        seen = self.t / "seen"
+        (skill / "scripts" / "net.py").write_text(
+            f"import sys, time\nopen({str(seen)!r}, 'w').write(sys.argv[2])\ntime.sleep(30)\n")
+        env = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parent.parent), "TMPDIR": str(tmp),
+               "KIRTI_NETWORK_DIR": str(self.t / "net"), "KIRTI_NETWORK_SKILL": str(skill),
+               "KIRTI_NETWORK_TOML": str(self.t / "none.toml"), "KIRTI_NO_REAL_LEDGER": "1"}
+        p = subprocess.Popen([sys.executable, str(Path(cli.__file__).parent.parent / "bin" / "kirti"), "net-run",
+                              "status"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                if seen.exists() and seen.read_text():
+                    break
+                time.sleep(0.1)
+            copy = Path(seen.read_text())
+            self.assertTrue(copy.exists())
+            p.send_signal(signal.SIGTERM)
+            self.assertEqual(p.wait(timeout=10), 143)
+        finally:
+            p.kill()
+        self.assertFalse(copy.exists())
+        self.assertEqual(list(tmp.iterdir()), [])
+
+    def test_a_reused_pid_is_never_signalled(self):
+        other = subprocess.Popen(["sleep", "30"], start_new_session=True)   # someone else's group
+
+        class Reaped:   # claude, reaped, its pid now the other group's leader
+            pid = other.pid
+
+            def poll(self):
+                return 0
+        try:
+            cli._kill_group(Reaped())
+            time.sleep(0.2)
+            self.assertIsNone(other.poll(), "an unrelated process group was signalled")
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_what_claude_left_behind_is_still_stopped(self):
+        p = subprocess.Popen(["sh", "-c", "sleep 30 & exit 0"], start_new_session=True)
+        p.wait()
+        cli._kill_group(p)
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(50):
+                os.killpg(p.pid, 0)
+                time.sleep(0.1)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()

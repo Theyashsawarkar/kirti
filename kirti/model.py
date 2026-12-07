@@ -520,7 +520,10 @@ def short(title):
     rest = re.sub(r"^Lesson( from \w+)?: ", "", rest)
     if rest != t and rest:   # the prefix went: what's left is a sentence
         return rest[:1].upper() + rest[1:]
-    return t or title or ""
+    t = t or title or ""
+    if re.fullmatch(r"\w[\w.-]* v[\d.]+(-[\w.]+)?", t):   # "narada v0.15.0": framed like the other titles, the name as written
+        return f"Release: {t}"
+    return t
 
 
 def idea_ok(i, filt="waiting", kind="all"):

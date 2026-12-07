@@ -87,9 +87,9 @@ class Round2(unittest.TestCase):
         self.assertIsNone(M.stories([post(5, state="posted", posted_at="2026-12-01T09:00")])[0].needs_line())
 
     def test_short_drops_harvest_boilerplate_and_keeps_tool_names(self):
-        self.assertEqual(M.short("kendra v1.6.0 (and 2 releases before it)"), "kendra v1.6.0")
-        self.assertEqual(M.short("kendra v1.6.0 (and 1 release before it)"), "kendra v1.6.0")
-        self.assertEqual(M.short("kendra v1.6.0 (and 3 release(s) before it)"), "kendra v1.6.0")
+        self.assertEqual(M.short("kendra v1.6.0 (and 2 releases before it)"), "Release: kendra v1.6.0")
+        self.assertEqual(M.short("kendra v1.6.0 (and 1 release before it)"), "Release: kendra v1.6.0")
+        self.assertEqual(M.short("kendra v1.6.0 (and 3 release(s) before it)"), "Release: kendra v1.6.0")
         self.assertEqual(M.short("vyom v0.13.1: panels keep the keyboard"), "Panels keep the keyboard")
         self.assertEqual(M.short("What's new in sangam"), "What's new in sangam")
 

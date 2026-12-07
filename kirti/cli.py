@@ -703,6 +703,12 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
                 print(f"#{pid}: changed while Kīrti read it; reading it again")
                 return publish(con, pid, force=force, dry_run=dry_run, again=again, timer=timer,
                                take_over=take_over, _reread=_reread + 1)
+            if now and now["state"] in ready:   # still being edited: never post a text nobody settled on
+                why = "edited too often while it was being posted: `kirti approve` gives it a new slot"
+                db.update_post(con, pid, state="held", held_reason=why)
+                _disarm(pid)
+                _notify(f"Kīrti didn't post #{pid}", f"{p['topic'][:80]}: {why}", urgent=True)
+                _die(f"#{pid} was edited too often while it was being posted: not posted; held")
             print(f"#{pid}: another run took it")
             return
         db.event(con, "post", pid, "posting")
@@ -1492,9 +1498,11 @@ def cmd_net_run(a):
         with os.fdopen(fd, "w") as f:
             f.write(f"data_dir = {json.dumps(str(data))}\n{body}\n")
         config = tmp
+    old_term = _catch_sigterm()   # SIGTERM unwinds, so the config copy is removed (main exits 143)
     try:
         r = subprocess.run([sys.executable, str(net), "--config", config, *out], cwd=data, check=False)
     finally:
+        _restore_sigterm(old_term)
         if tmp:
             Path(tmp).unlink(missing_ok=True)
     sys.exit(r.returncode)
@@ -1551,10 +1559,23 @@ def _run_outreach_claude(cmd, data):
                 _kill_group(p)
 
 
+def _group_ours(p):
+    """True while process group p.pid can only be claude's: claude itself still runs (not reaped, so
+    its pid can't be reused), or it was reaped and no process has its pid now (a new group with that
+    id needs a leader with that pid). A live process with claude's pid after claude was reaped is
+    someone else's: its group is never signalled."""
+    if p.poll() is None:
+        return True
+    return not Path(f"/proc/{p.pid}").exists()
+
+
 def _kill_group(p):
     """SIGTERM, then SIGKILL, to claude's whole process group: claude itself if it still runs, and
-    anything it left behind (the group id stays valid while any member lives)."""
+    anything it left behind (the group id stays valid while any member lives), only while the group
+    is known to be claude's (_group_ours)."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _group_ours(p):
+            return
         try:
             os.killpg(p.pid, sig)
         except (ProcessLookupError, PermissionError):
@@ -1564,6 +1585,8 @@ def _kill_group(p):
             if p.poll() is None:
                 time.sleep(0.05)
                 continue
+            if not _group_ours(p):
+                return
             try:
                 os.killpg(p.pid, 0)   # members left?
             except (ProcessLookupError, PermissionError):

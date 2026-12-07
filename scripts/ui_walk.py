@@ -513,6 +513,39 @@ def main():
                 fp.rebuild_card()   # the new search's list is worked out here: it's in the time
             timed("search", f"{tab}: a search key (the rebuild after typing)", search)
             p.query[tab] = ""
+    # G, Enter, Esc on a long list: the picked card is back in view once the sheet closes.
+    note("\n## Big store: the picked card after a sheet closes")
+
+    def settle(ms=400):
+        end = time.monotonic() + ms / 1000
+        ctx = GLib.MainContext.default()
+        while time.monotonic() < end:
+            ctx.iteration(False)
+            time.sleep(0.005)
+
+    for tab in ("Posts", "Network", "Ideas"):
+        fresh(tab)
+        settle()
+        p.v_pick(1, "last")
+        settle()
+        picked = p._cursor_key()
+        note(f"  {tab}: {len(p._items())} items, G picked {picked}")
+        p.v_enter(1, "")
+        settle()
+        opened_sheet = p.sheet
+        p._close_sheet()
+        settle(600)
+        if p._cursor_key() != picked or not opened_sheet:
+            ERRORS.append(f"big store: {tab}: G, Enter, Esc left the cursor on {p._cursor_key()}, not the picked {picked} "
+                          f"(sheet {opened_sheet})")
+        w = p._cursor_w
+        sc = w.get_ancestor(Gtk.ScrolledWindow) if w is not None else None
+        ok, b = w.compute_bounds(sc) if sc is not None else (False, None)
+        inside = ok and b.get_y() >= -1 and b.get_y() + b.get_height() <= sc.get_height() + 1
+        note(f"  {tab}: card {p._cursor_key()} at y={b.get_y() if ok else '?'}…{b.get_y() + b.get_height() if ok else '?'} "
+             f"in a {sc.get_height() if sc else '?'} px scroller: {'in view' if inside else 'OUT OF VIEW'}")
+        if not inside:
+            ERRORS.append(f"big store: {tab}: after G, Enter, Esc the picked card isn't in view")
     os.environ.pop("KIRTI_DATA")
 
     print("\n".join(LOG))

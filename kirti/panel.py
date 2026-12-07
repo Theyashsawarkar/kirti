@@ -97,6 +97,9 @@ def scroll(child, h=False):
                             vscrollbar_policy=Gtk.PolicyType.NEVER if h else Gtk.PolicyType.AUTOMATIC)
     sc.set_propagate_natural_width(False)
     sc.set_child(child)
+    vp = sc.get_child()
+    if isinstance(vp, Gtk.Viewport):   # focus moving (a sheet closing) never scrolls the list: the cursor does
+        vp.set_scroll_to_focus(False)
     return sc
 
 
@@ -405,8 +408,11 @@ class Plugin(Base):
             self._rebuild()
             return
         self._attach_sheet()
-        if not self.sheet:
+        if not self.sheet:   # back on the list: the picked card in view once the page is laid out again
             self._mark(self._cursor_key())
+            if self._cursor_w is not None:
+                self._cursor_w._k_tries = 0
+                GLib.timeout_add(60, self._reveal, self._cursor_w)
         GLib.idle_add(self._calm_focus)
 
     def _cursor_key(self):
@@ -438,7 +444,10 @@ class Plugin(Base):
         sc = w.get_ancestor(Gtk.ScrolledWindow)
         if sc is None or w.get_root() is None:
             return False
-        ok, b = w.compute_bounds(sc.get_child())
+        inner = sc.get_child()
+        if isinstance(inner, Gtk.Viewport):   # the scrolled content's own coordinates, not the visible window's
+            inner = inner.get_child()
+        ok, b = w.compute_bounds(inner)
         adj = sc.get_vadjustment()
         tries = getattr(w, "_k_tries", 0)
         if (not ok or b.get_height() <= 0 or adj.get_upper() < b.get_y() + b.get_height()) and tries < 12:
@@ -497,6 +506,8 @@ class Plugin(Base):
         return False
 
     def _typed(self, tab, text):
+        if text == self.query[tab]:   # a rebuilt box saying its text again: not a new search (the cursor stays)
+            return
         self.query[tab] = text
         self.cur[tab] = 0
         self._page_reset(tab)
