@@ -2,9 +2,9 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
-## Unreleased
+## 0.5.0 (2026-12-07)
 
-An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security) found 95 problems in the first round; four more rounds of reviewers and a tester round followed, all fixed, with tests (47 → 235).
+An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security, then a tester who tried to break it) ran ten rounds until all five signed off on one commit: 186 problems fixed, with tests (47 → 264).
 
 **Safety**
 - A post is never left "posting": if sutradhar dies, the run is killed (Ctrl-C, systemd) or anything fails, the post becomes failed (before the Post click) or the new **unsure** state after it ("Kīrti may have posted #N: check your profile"). Unsure posts are never retried by accident (`publish/move --again`; `mark-posted` takes them; the window offers "It went out" and "Post again"). Rows left by dead runs are recovered on the next run.
