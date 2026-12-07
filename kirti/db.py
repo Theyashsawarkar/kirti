@@ -2,6 +2,7 @@
 import json
 import os
 import sqlite3
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -106,10 +107,11 @@ def connect(path=None):
         con = sqlite3.connect(p, timeout=10)
         try:
             con.row_factory = sqlite3.Row
-            con.execute("PRAGMA journal_mode=WAL")
+            if con.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                _busy(lambda: con.execute("PRAGMA journal_mode=WAL"))
             con.execute("PRAGMA foreign_keys=ON")
             if con.execute("PRAGMA user_version").fetchone()[0] < VERSION:
-                _migrate(con)
+                _busy(lambda: _migrate(con))
             if con.execute("SELECT 1 FROM posts WHERE story=0 LIMIT 1").fetchone():
                 _pair_stories(con)
         except BaseException:
@@ -120,6 +122,23 @@ def connect(path=None):
     for f in (p, p.with_name(p.name + "-wal"), p.with_name(p.name + "-shm")):
         _private(f, 0o600)
     return con
+
+
+BUSY_BUDGET = 10   # seconds a store kept busy by another process is waited for
+
+
+def _busy(fn, budget=BUSY_BUDGET):
+    """fn(), tried again with a growing pause while another process holds the store (SQLite's own busy
+    wait doesn't cover every lock: switching to WAL, starting a write transaction during a migration)."""
+    end, pause = time.monotonic() + budget, 0.02
+    while True:
+        try:
+            return fn()
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) and "busy" not in str(e) or time.monotonic() + pause > end:
+                raise
+        time.sleep(pause)
+        pause = min(pause * 2, 0.5)
 
 
 VERSION = 2   # PRAGMA user_version once the schema and every migration below are in

@@ -138,7 +138,7 @@ class Round3(unittest.TestCase):
             keys = [a[2] for a in acts]
             self.assertEqual(len(keys), len(set(keys)))
         d1, d2 = post(3, state="draft"), post(4, "x", "draft", story=3)
-        self.assertEqual([a[1] for a in M.story_actions([d1, d2])], ["Approve both", "Skip both"])
+        self.assertEqual([a[1] for a in M.story_actions([d1, d2])], ["Approve both", "Edit both", "Skip both"])
         self.assertEqual(M.story_actions([li])[0][:3], ("posted", "It went out", "Space m p"))
 
 

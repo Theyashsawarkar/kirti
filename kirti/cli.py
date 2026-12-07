@@ -50,7 +50,9 @@ _OPEN = []                              # the store's connections this run opene
 STALE_POSTING = timedelta(minutes=40)   # longer than any run may take (TimeoutStartSec=30min)
 AUTO_BUDGET = (slots.AUTO_TIMEOUT_MIN - 3) * 60   # the daily run's own deadline, 3 min before its unit's
 TRACK_BUDGET = 5 * 60                   # reading reach (after writing) may use at most this
-READY = ("scheduled", "draft", "failed")   # what `kirti publish` takes (unsure only with --again)
+READY = ("scheduled", "draft", "failed")
+TIMER_TRIES = 3                         # a timer's run tries a busy store this many times
+_CLAIMED = set()                        # posts this run has claimed ('posting'): never retried blindly   # what `kirti publish` takes (unsure only with --again)
 
 
 def _con():
@@ -135,6 +137,42 @@ def recover_stale(con):
             con.commit()
             done.append(p["id"])
             _tell_outcome(p, state, why)
+    return done
+
+
+MISSED_AFTER = timedelta(hours=2)   # a slot passed this long ago, with the laptop up, had its timer fire
+
+
+def _uptime():
+    try:
+        return float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 0.0
+
+
+def sweep_missed(con, exclude=None):
+    """A post still 'scheduled' long after its slot, while the laptop has been up long enough for its
+    timer to have fired (Persistent timers fire at boot), didn't go out: its timer's run failed
+    (the store was busy or damaged, …). It's held, with a notice, instead of waiting forever.
+    Posts you post by hand (X while X is off) only wait for Mark posted: never touched."""
+    if _uptime() < 30 * 60:
+        return []
+    cutoff = (datetime.now() - MISSED_AFTER).isoformat(timespec="minutes")
+    rows = con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler='kirti' AND slot!='' AND slot<? "
+                       "AND id!=?", (cutoff, exclude or 0)).fetchall()
+    done = []
+    for p in rows:
+        if p["site"] == "x" and not x_enabled():
+            continue
+        why = f"its slot ({slots.fmt(p['slot'])}) passed and it didn't go out: `kirti approve` gives it a new one"
+        n = con.execute("UPDATE posts SET state='held', held_reason=?, updated=? WHERE id=? AND state='scheduled' "
+                        "AND slot=?", (why, db.now(), p["id"], p["slot"])).rowcount
+        if n:
+            db.event(con, "post", p["id"], "held", error=why)
+            con.commit()
+            _disarm(p["id"])
+            _notify(f"Kīrti didn't post #{p['id']}", f"{p['topic'][:80]} ({_site_name(p['site'])}): {why}", urgent=True)
+            done.append(p["id"])
     return done
 
 
@@ -465,8 +503,15 @@ def cmd_edit(a):
     topic = a.topic.strip() if a.topic is not None else None
     if topic is not None and not topic:
         _die("the new topic is empty")
-    versions = db.story_posts(con, p["story"]) if a.both else [p]
+    story = db.story_posts(con, p["story"])
+    texted = story if a.both else [p]                         # whose text changes
+    versions = story if (a.both or topic is not None) else [p]   # a topic is the whole story's: never split
+    tid = {v["id"] for v in texted}
     for v in versions:
+        if v["id"] not in tid:   # only its topic changes: any state but one being posted right now
+            if v["state"] == "posting":
+                _die(f"#{v['id']} (the same story) is being posted right now: change the topic once it's out")
+            continue
         if v["state"] in ("posted", "posting", "unsure"):
             _die(f"#{v['id']} is {'already ' if v['state'] == 'posted' else ''}"
                  f"{'out (it may be posted)' if v['state'] == 'unsure' else v['state']}: its text can't change here")
@@ -477,22 +522,25 @@ def cmd_edit(a):
             _die(f"#{v['id']}: the X text weighs {writer.x_weight(new)}; the limit is {writer.X_LIMIT}")
         if v["site"] == "linkedin" and len(new) > writer.LI_LIMIT:
             _die(f"#{v['id']}: the LinkedIn text is {len(new)} characters; the limit is {writer.LI_LIMIT}")
+    if topic is not None and len(versions) > 1 and not a.both:
+        print("The topic is the whole story's: it changes on " + " and ".join(f"#{v['id']}" for v in versions))
     held = lost = False
     for v in versions:
         fields = {}
-        if text is not None:
+        if text is not None and v["id"] in tid:
             fields["text"] = text
         if topic is not None:
             fields["topic"] = topic
-        hits = [] if a.force else writer.privacy_problems({v["site"]: fields.get("text", v["text"]),
-                                                            "topic": fields.get("topic", v["topic"])})
+        topic_only = v["id"] not in tid
+        hits = [] if a.force or topic_only and v["state"] in ("posted", "unsure") else writer.privacy_problems(
+            {v["site"]: fields.get("text", v["text"]), "topic": fields.get("topic", v["topic"])})
         if hits:
             fields.update(state="held", held_reason="it names something private or secret: " + "; ".join(hits))
         fields["updated"] = db.now()
         # Only while it is still as it was read: never under a run that has claimed it to post.
+        kept = "('posting')" if topic_only else "('posting','posted','unsure')"
         n = con.execute(f"UPDATE posts SET {', '.join(k + '=?' for k in fields)} WHERE id=? AND state=? "
-                        "AND state NOT IN ('posting','posted','unsure')",
-                        (*fields.values(), v["id"], v["state"])).rowcount
+                        f"AND state NOT IN {kept}", (*fields.values(), v["id"], v["state"])).rowcount
         if n != 1:
             con.rollback()
             now = db.post(con, v["id"])
@@ -634,6 +682,7 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
     Ctrl-C or SIGTERM makes it 'unsure' (it may be out), never 'failed', so a retry can't post
     it twice. Before the click, any exit makes it 'failed' (or 'held' when the user stopped it)."""
     recover_stale(con)
+    sweep_missed(con, exclude=pid)
     force = force or again
     p = db.post(con, pid)
     if not p:
@@ -713,6 +762,7 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
             return
         db.event(con, "post", pid, "posting")
         con.commit()
+        _CLAIMED.add(pid)
     clicked = []
 
     def before_click():
@@ -850,7 +900,24 @@ def cmd_publish(a):
         _die("--timer is what a post's timer runs; it takes no other option")
     if timer is not None and a.take_over:
         _die("--timer is what a post's timer runs; it takes no other option")
-    publish(_con(), int(ref), force=a.force, dry_run=a.dry_run, again=a.again, timer=timer, take_over=a.take_over)
+    pid = int(ref)
+    if timer is None:
+        return publish(_con(), pid, force=a.force, dry_run=a.dry_run, again=a.again, take_over=a.take_over)
+    # Its timer: nobody reads stderr under systemd, so a store that can't be used is said in a notice
+    # (a busy one is tried again first, as long as this run hasn't claimed the post).
+    for attempt in range(TIMER_TRIES):
+        try:
+            return publish(_con(), pid, timer=timer)
+        except sqlite3.DatabaseError as e:
+            busy = isinstance(e, sqlite3.OperationalError) and ("locked" in str(e) or "busy" in str(e))
+            if busy and attempt < TIMER_TRIES - 1 and pid not in _CLAIMED:
+                time.sleep(2 * (attempt + 1))
+                continue
+            how = "busy (another program holds it)" if busy else "read-only" if "readonly" in str(e) else "damaged"
+            _notify(f"Kīrti couldn't post #{pid}: its store is {how}",
+                    f"{e}. Once that's fixed: `kirti status` (it holds a post whose slot passed), then `kirti approve {pid}`.",
+                    urgent=True)
+            _die(f"couldn't post #{pid}: the store at {paths.db_path()} is {how}: {e}")
 
 
 def _notify(title, body, urgent=False, actions=()):
@@ -1269,6 +1336,7 @@ def cmd_auto(a):
 def _auto(a, deadline):
     con = _con()
     recover_stale(con)
+    sweep_missed(con)
     level = db.setting(con, "auto_level")
     made = harvest.harvest(con)
     print(f"harvest: {len(made)} new idea(s)")
@@ -1530,11 +1598,31 @@ def _outreach_lock():
         os.close(fd)
 
 
-def _run_outreach_claude(cmd, data):
+def _die_with_parent():
+    """A function for claude's process to run before it starts: SIGTERM when kirti dies, even by
+    SIGKILL (Linux's PR_SET_PDEATHSIG), so nothing keeps driving the browser after its run is gone.
+    Everything is looked up here, before the fork; None when the system has no prctl."""
+    try:
+        import ctypes
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except (OSError, AttributeError):
+        return None
+    parent = os.getpid()
+
+    def in_child():
+        prctl(1, signal.SIGTERM)     # PR_SET_PDEATHSIG = 1
+        if os.getppid() != parent:   # kirti died before that took hold
+            os._exit(1)
+    return in_child
+
+
+def _run_outreach_claude(cmd, data, lock_fd=None):
     """claude -p in its own process group, so that when this run ends any way (done, 3 h, SIGTERM,
     Ctrl-C) claude and whatever it started go with it: nothing keeps driving the browser. Its output
     goes to files, not pipes, so a leftover child holding them can't keep this run waiting; once
     claude is gone, whatever is left of its group is killed too.
+    lock_fd: the outreach lock, inherited by claude, so a second run can't start while this claude
+    lives even if kirti itself is killed; claude is also told to end when kirti dies (_die_with_parent).
     Returns (stdout, None) when it finished well, else (stdout, why)."""
     old_term = _catch_sigterm()
     p = None
@@ -1542,7 +1630,9 @@ def _run_outreach_claude(cmd, data):
         try:
             try:
                 p = subprocess.Popen(cmd, cwd=data, stdout=fo, stderr=fe, stdin=subprocess.DEVNULL, text=True,
-                                     start_new_session=True)
+                                     start_new_session=True,
+                                     preexec_fn=_die_with_parent(),   # noqa: PLW1509 - this run starts no threads
+                                     pass_fds=(lock_fd,) if lock_fd is not None else ())
             except OSError as e:
                 return "", f"claude couldn't start: {e}"
             try:
@@ -1610,7 +1700,7 @@ def cmd_outreach(a):
     try:
         data.mkdir(parents=True, exist_ok=True)
         cmd = outreach_cmd(_network_skill(), data, a.focus)
-        out, err = _run_outreach_claude(cmd, data)
+        out, err = _run_outreach_claude(cmd, data, lock_fd=fd)   # claude holds the lock too, while it runs
         ok = err is None
         err = err or ""
         try:
@@ -1739,12 +1829,13 @@ def cmd_ideas(a):
     """Ideas by state (default waiting; held ones are those naming something private), searched and sorted."""
     con = _con()
     recover_writing(con)
+    # model has no GTK; imported here because it imports this module
+    from .model import short
     where, args = ([], []) if a.state == "all" else (["state=?"], [a.state])
-    for w in a.search.split():
-        where.append("(title || ' ' || detail || ' ' || tool) LIKE ? ESCAPE '\\' COLLATE NOCASE")
-        args.append(_like(w))
     sql = "SELECT * FROM ideas" + (" WHERE " + " AND ".join(where) if where else "") + f" ORDER BY {IDEA_SORTS[a.sort]}"
-    rows = con.execute(sql, args).fetchall()
+    words = a.search.lower().split()   # found by what its card shows too ("Release: narada v0.15.0")
+    rows = [r for r in con.execute(sql, args).fetchall()
+            if all(w in f"{short(r['title'])} {r['title']} {r['detail']} {r['tool']}".lower() for w in words)]
     for r in rows:
         tag = f"{r['state']:<8} " if a.state == "all" else ""
         title = privacy.redact_idea(r)[0] if r["state"] == "held" else r["title"]
@@ -1757,6 +1848,7 @@ def cmd_ideas(a):
 def cmd_status(a):
     con = _con()
     recover_stale(con)
+    sweep_missed(con)
     counts = dict(con.execute("SELECT state, COUNT(*) FROM posts GROUP BY state").fetchall())
     nxt = con.execute("SELECT * FROM posts WHERE state='scheduled' AND slot!='' ORDER BY slot LIMIT 1").fetchone()
     people = dict(con.execute("SELECT status, COUNT(*) FROM people GROUP BY status").fetchall())
@@ -1808,6 +1900,10 @@ def cmd_set(a):
         if n:
             print(f"{n} scheduled post(s) paused: while Kīrti is off none goes out; at its slot each is held "
                   "(`kirti approve ID` gives it a new slot once Kīrti is on)")
+        li = con.execute("SELECT COUNT(*) FROM posts WHERE state='scheduled' AND scheduler='linkedin'").fetchone()[0]
+        if li:
+            print(f"{li} post(s) in LinkedIn's own scheduler still go out there: Kīrti can't stop those "
+                  "(change them in LinkedIn)")
 
 
 def _rearm_notices(con):
@@ -1849,7 +1945,7 @@ def cmd_doctor(a):
             except ValueError as e:
                 print(f"✗ {e}: `kirti set {key} <value>`")
                 ok = False
-    if not privacy.count():
+    if not privacy.count() and not privacy.unreadable():   # an unreadable list says so itself, below
         print(f"✗ {privacy.NO_PATTERNS} (every draft is held until then)")
         ok = False
     for why in privacy.unreadable():
@@ -2084,6 +2180,7 @@ def main(argv=None):
                   "  kirti set days tue,wed,thu")
 
     a = ap.parse_args(argv)
+    _CLAIMED.clear()   # one run's claims (main() runs more than once in one process in tests and the window)
     if isinstance(getattr(a, "search", None), list):   # `kirti list phone root`: words, no quotes needed
         a.search = " ".join(a.search)
     # A timer armed by an older Kīrti runs a unit that says plain `kirti publish ID`: rewrite the

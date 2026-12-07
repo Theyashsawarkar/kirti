@@ -71,6 +71,14 @@ An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, securit
 - After closing a post, idea or person on a long list, the card you picked is back in view; a page rebuild no longer moves the cursor to the first card.
 - Release ideas read "Release: narada v0.15.0" in the window, so every idea title starts the same way.
 
+**Tester round 2**
+- A post's timer that finds the store busy, read-only or damaged retries a busy one, then sends an urgent notice instead of failing silently; a post still scheduled hours after its slot is held with a notice on the next run.
+- If `kirti outreach` is killed outright, its claude stops too (it holds the lock and gets a parent-death signal), so no second outreach starts beside it.
+- Several Kīrti processes opening a store from an older version at once no longer fail with "database is locked".
+- Ideas are found by the words their cards show ("release narada"), in the window and `kirti ideas`.
+- Closing the editor goes back to the story it came from; "Both versions" offers "Edit both" side by side; `kirti edit --topic` changes the whole story's topic and says so.
+- `kirti doctor` reports an unreadable private list once; turning Kīrti off says how many posts in LinkedIn's own scheduler still go out there.
+
 **Window**
 - No overflow on a first run (empty store); search fields are dark glass pills; the add box is readable; bars have no outline; held/unsure are yellow, red only for failed.
 - Footer hints follow open sheets; status messages have their own pill; every button with a key shows it; new keys `Space m h`, `Space m p`, `Space p r`, `v`, `t`, `R`, Ctrl+S, Ctrl+U; `/` starts a fresh search.

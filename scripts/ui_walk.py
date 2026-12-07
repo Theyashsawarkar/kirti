@@ -354,7 +354,9 @@ def main():
         con = db.connect()
         text = con.execute("SELECT text FROM posts WHERE id=?", (pid,)).fetchone()[0]
         con.close()
-        note("  saved:", repr(text), "status:", p._note)
+        note("  saved:", repr(text), "status:", p._note, "back to:", p.sheet, p.site, p.scope)
+        if p.sheet != ("story", st.id):
+            ERRORS.append(f"the editor closed to {p.sheet}, not back to the story {st.id} it was opened from")
         if text != "Made-up words, edited in the window.":
             ERRORS.append(f"the editor's Ctrl+S didn't save #{pid}: {text!r}")
 

@@ -2283,9 +2283,11 @@ class Plugin(Base):
             self._edit_close()
 
     def _edit_close(self):
+        """Back to the story the editor was opened from (same version and scope)."""
+        story = self.sheet[1] if self.sheet and self.sheet[0] == "edit" else None
         self._editors, self._edit_orig, self._edit_ids = {}, {}, []
         self.set_vim_mode("normal")
-        self._set_sheet(None)
+        self._set_sheet(("story", story) if story is not None else None)
 
     def _listing(self, cards):
         """A list's cards in a holder that can be built again alone (G, gg: only the cards, not the page)."""

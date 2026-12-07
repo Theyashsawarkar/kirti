@@ -317,7 +317,7 @@ def version_actions(p):
     return []
 
 
-BOTH = {"approve": "Approve both", "posted": "Mark both posted", "again": "Post both again", "byhand": "Post by hand",
+BOTH = {"approve": "Approve both", "edit": "Edit both", "posted": "Mark both posted", "again": "Post both again", "byhand": "Post by hand",
         "now": "Post both now", "move": "Next slot for both", "skip": "Skip both", "open": "Open both", "restore": "Restore both"}
 
 
@@ -533,7 +533,9 @@ def idea_ok(i, filt="waiting", kind="all"):
 
 
 def idea_list(ideas, filt="waiting", kind="all", query="", sort="score"):
-    lst = [i for i in ideas if idea_ok(i, filt, kind) and words_match(f"{i['title']} {i['detail']} {i['tool']}", query)]
+    # The words a card shows (its short title, "Release: narada v0.15.0") are found too, beside the stored ones.
+    seen = (lambda i: f"{short(i['title'])} {i['title']} {i['detail']} {i['tool']}") if (query or "").strip() else (lambda i: "")
+    lst = [i for i in ideas if idea_ok(i, filt, kind) and words_match(seen(i), query)]
     name = lambda i: (short(i["title"]).lower(), i["id"])
     # score: the order the daily run picks in (best first, then the oldest)
     by = {"score": lambda i: (-(i["score"] or 0), i["created"] or "", i["id"]),

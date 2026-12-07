@@ -1376,6 +1376,105 @@ class Round7(Hard):
                 time.sleep(0.1)
 
 
+# ── tester round 2
+
+class TesterRound2A(Hard):
+    def test_a_slot_long_missed_with_its_timer_spent_is_held(self):
+        con = db.connect()
+        past = (datetime.now() - timedelta(hours=5)).isoformat(timespec="minutes")
+        db.add_post(con, topic="made-up", site="linkedin", text="t", state="scheduled", slot=past, scheduler="kirti")
+        recent = (datetime.now() - timedelta(minutes=30)).isoformat(timespec="minutes")
+        db.add_post(con, topic="made-up 2", site="linkedin", text="t", state="scheduled", slot=recent, scheduler="kirti")
+        db.add_post(con, topic="in LinkedIn", site="linkedin", text="t", state="scheduled", slot=past, scheduler="linkedin")
+        con.close()
+        real = cli._uptime
+        try:
+            cli._uptime = lambda: 10.0          # just booted: its Persistent timer is about to fire
+            self.run2("status")
+            self.assertEqual(self.post(1)["state"], "scheduled")
+            cli._uptime = lambda: 3 * 3600.0
+            self.run2("status")
+        finally:
+            cli._uptime = real
+        self.assertEqual([self.post(i)["state"] for i in (1, 2, 3)], ["held", "scheduled", "scheduled"])
+        self.assertIn("Kīrti didn't post #1", self.notes.read_text())
+        self.assertIn("critical", self.notes.read_text())
+
+    def test_a_timer_retries_a_busy_store_before_it_gives_up(self):
+        tries = []
+        real, sleep = cli.publish, time.sleep
+
+        def busy(*a, **k):
+            tries.append(1)
+            raise sqlite3.OperationalError("database is locked")
+        cli.publish = busy
+        cli.time.sleep = lambda s: None
+        try:
+            _, _, code = self.run2("publish", "--timer", "1-202612300900")
+        finally:
+            cli.publish, cli.time.sleep = real, sleep
+        self.assertEqual((len(tries), code), (cli.TIMER_TRIES, 1))
+        self.assertIn("Kīrti couldn't post #1: its store is busy", self.notes.read_text())
+
+    def test_outreach_hands_claude_the_lock_and_its_end(self):
+        seen = {}
+        real = subprocess.Popen
+
+        class Done:
+            pid, returncode = 999999, 0
+
+            def wait(self, timeout=None):
+                return 0
+
+            def poll(self):
+                return 0
+
+        def popen(cmd, **k):
+            seen.update(k)
+            return Done()
+        cli.subprocess.Popen = popen
+        try:
+            cli._run_outreach_claude(["claude"], str(self.t), lock_fd=7)
+        finally:
+            cli.subprocess.Popen = real
+        self.assertEqual(seen["pass_fds"], (7,))
+        self.assertTrue(callable(seen["preexec_fn"]))
+
+    def test_ideas_are_found_by_what_their_cards_show(self):
+        con = db.connect()
+        con.execute("INSERT INTO ideas(title,kind,tool,score,state,created) VALUES('narada v0.15.0','release',"
+                    "'narada',86,'waiting','2026-12-01T10:00:00')")
+        con.commit()
+        con.close()
+        self.assertIn("narada v0.15.0", self.run2("ideas", "release", "narada")[0])
+
+    def test_a_topic_is_the_whole_storys(self):
+        self.run_cli("add", "--topic", "made-up", "--text", "Long made-up.", "--x-text", "Short made-up.", "--at", "draft")
+        self.run2("mark-posted", "2")
+        out, err, code = self.run2("edit", "1", "--topic", "made-up, renamed")
+        self.assertEqual(code, 0, err)
+        self.assertIn("whole story", out)
+        self.assertEqual({self.post(i)["topic"] for i in (1, 2)}, {"made-up, renamed"})
+        self.assertEqual(self.post(2)["state"], "posted")
+
+    def test_off_names_posts_in_linkedins_scheduler(self):
+        con = db.connect()
+        db.add_post(con, topic="t", site="linkedin", text="t", state="scheduled", slot="2026-12-30T09:00",
+                    scheduler="linkedin")
+        con.close()
+        self.assertIn("1 post(s) in LinkedIn's own scheduler still go out there", self.run2("set", "auto_level", "off")[0])
+
+    def test_doctor_says_an_unreadable_list_once(self):
+        priv = self.t / "config" / "kirti" / "private.txt"
+        priv.chmod(0)
+        try:
+            out = self.run2("doctor")[0]
+        finally:
+            priv.chmod(0o600)
+        self.assertIn("can't read", out)
+        self.assertNotIn("no private patterns found", out)
+
+
 if __name__ == "__main__":
     import unittest
     unittest.main()
