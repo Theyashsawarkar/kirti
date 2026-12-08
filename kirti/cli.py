@@ -779,6 +779,8 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
             _die(_outside_hint(p))
         _taking_over(p)
     if p["site"] == "x" and not x_enabled() and not dry_run:
+        if p["state"] in READY and not _blog_first(con, p):   # by hand too: its blog post is live before it
+            sys.exit(1)
         _die(f"X publishing is off: post #{pid} on X by hand, then `kirti mark-posted {pid}`")
     if p["state"] == "unsure" and not again and not dry_run:
         _die(_unsure_hint(pid))

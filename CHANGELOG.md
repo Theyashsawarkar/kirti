@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.6.3 (2026-12-08)
+
+- Fix: `kirti publish` (or Post now) on an X version while X is posted by hand only printed the hint; its blog post wasn't put live first, so a hand post could link a page that isn't there yet. It goes live first now, as at the slot.
+
 ## 0.6.2 (2026-12-08)
 
 - Fix: the daily run thought every repo was private and wrote nothing, because `gh` lives in Homebrew (/home/linuxbrew/.linuxbrew/bin), also missing from a timer's PATH. Kīrti now adds Homebrew's bin too, when it exists.

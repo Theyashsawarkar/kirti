@@ -114,6 +114,17 @@ class Blog(WriterEnv):
         self.assertEqual(self.remote_log().count("Post:"), 1)
         self.assertEqual(db.post(db.connect(), 1)["state"], "posted")
 
+    def test_x_by_hand_sent_now_puts_the_blog_post_live_first(self):
+        self.write()
+        os.environ.pop("KIRTI_X_ENABLED")
+        try:
+            out = self.run_cli("publish", "2")   # the X version, by hand: the blog post goes live, then the hint
+        finally:
+            os.environ["KIRTI_X_ENABLED"] = "1"
+        self.assertIn("blog: live at", out)
+        self.assertEqual(self.remote_log().count("Post:"), 1)
+        self.assertNotEqual(db.post(db.connect(), 2)["state"], "posted")   # it waits for mark-posted
+
     def test_a_dry_run_pushes_nothing(self):
         self.write()
         out = self.run_cli("publish", "1", "--dry-run")
