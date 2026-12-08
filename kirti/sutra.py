@@ -34,6 +34,75 @@ def _cmd():
     return os.environ.get("KIRTI_SUTRADHAR", "sutradhar").split() + ["mcp", "--name", "kirti"]
 
 
+BROWSER_WAIT = 90   # seconds a just-opened browser gets to connect to sutradhar
+
+
+def _status_cmd():
+    """`sutradhar status`, unless another sutradhar stands in (tests set KIRTI_SUTRADHAR) without a status."""
+    if os.environ.get("KIRTI_SUTRADHAR_STATUS"):
+        return os.environ["KIRTI_SUTRADHAR_STATUS"].split()
+    return None if os.environ.get("KIRTI_SUTRADHAR") else ["sutradhar", "status"]
+
+
+def browser_connected(cmd=None):
+    """True when sutradhar has a browser connected (None: can't tell)."""
+    cmd = cmd or _status_cmd()
+    if not cmd:
+        return None
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines, on = r.stdout.splitlines(), False
+    for line in lines:
+        if line.startswith("browsers:"):
+            on = True
+            if line.partition(":")[2].strip() and "none" not in line.lower():
+                return True
+            continue
+        if on:
+            if line.startswith((" ", "\t")) and line.strip():
+                return True
+            if not line.startswith((" ", "\t")):
+                return False
+    return False if r.returncode == 0 else None
+
+
+def _launch_browser():
+    """Open the user's default browser (its extension then connects to sutradhar)."""
+    cmd = os.environ.get("KIRTI_BROWSER_LAUNCH", "").split()
+    if not cmd:
+        try:
+            desk = subprocess.run(["xdg-settings", "get", "default-web-browser"], capture_output=True,
+                                  text=True, timeout=10, check=False).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            desk = ""
+        cmd = ["gtk-launch", desk] if desk else ["xdg-open", "about:blank"]
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as e:
+        raise SutraError(f"no browser is connected to sutradhar, and opening one failed: {e}") from None
+
+
+def ensure_browser(wait=BROWSER_WAIT, log=lambda s: None):
+    """A browser connected to sutradhar: when none is, the default browser is opened and given `wait`
+    seconds. Raises SutraError when none connects (the caller retries later)."""
+    if browser_connected() is not False:
+        return
+    log("no browser connected to sutradhar: opening the default browser")
+    _launch_browser()
+    end = time.monotonic() + wait
+    while time.monotonic() < end:
+        time.sleep(0 if os.environ.get("KIRTI_NO_WAIT") else 3)
+        if browser_connected() is not False:
+            return
+        if os.environ.get("KIRTI_NO_WAIT"):
+            break
+    raise SutraError("no browser connected to sutradhar, even after opening the default browser "
+                     "(is its sutradhar extension on?)")
+
+
 class Browser:
     def __init__(self, why=WHY, log=None, deadline=None):
         """deadline (time.monotonic()): calls stop CLOSE_MARGIN s before it (SutraError, the session
@@ -59,6 +128,7 @@ class Browser:
         self.stop()
 
     def start(self):
+        ensure_browser(log=self.log)
         try:
             self._p = subprocess.Popen(_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        stderr=subprocess.DEVNULL, text=True, bufsize=1)

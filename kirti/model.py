@@ -92,14 +92,14 @@ def vstate(p, now=None):
 
 
 def x_by_hand():
-    """X's posting recipe is off until it's fixed (KIRTI_X_ENABLED turns it on): X goes out by hand."""
-    return not os.environ.get("KIRTI_X_ENABLED")
+    """X goes out on its own (publish.x_enabled); KIRTI_X_ENABLED=0 turns that off: then by hand."""
+    return os.environ.get("KIRTI_X_ENABLED", "1") == "0"
 
 
 def by_hand(p):
-    """An X version you post yourself (`scheduler` 'hand' while X posting is off): no Veto notice,
+    """An X version you post yourself (only while X posting is turned off): no Veto notice,
     a reminder at its slot, then Mark posted."""
-    return bool(p) and p["state"] == "scheduled" and (p["scheduler"] == "hand" or p["site"] == "x" and x_by_hand())
+    return bool(p) and p["state"] == "scheduled" and p["site"] == "x" and x_by_hand()
 
 
 def vword(p, now=None):

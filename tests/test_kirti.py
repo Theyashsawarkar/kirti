@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.parse
 import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
@@ -34,7 +35,7 @@ class Env(unittest.TestCase):
         self.env = {
             "HOME": str(t / "home"), "XDG_DATA_HOME": str(t / "data"), "XDG_CONFIG_HOME": str(t / "config"),
             "KIRTI_SUTRADHAR": f"{sys.executable} {HERE / 'fake_sutradhar.py'}", "FAKE_LOG": str(self.log),
-            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_NO_WAIT": "1", "KIRTI_NO_REAL_LEDGER": "1", "KIRTI_NOTIFY": str(t / "notify"),
+            "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_RETRIES": "0", "KIRTI_NO_WAIT": "1", "KIRTI_NO_REAL_LEDGER": "1", "KIRTI_NOTIFY": str(t / "notify"),
         }
         self.old = {k: os.environ.get(k) for k in [*self.env, "FAKE_GARBLE", "FAKE_FAIL", "FAKE_CHOICE"]}
         os.environ.update(self.env)
@@ -196,19 +197,19 @@ class Publish(Env):
         p = db.post(db.connect(), 1)
         self.assertEqual(p["state"], "posted")
 
-    def test_x_types_lines_and_replies_with_link(self):
+    def test_x_fills_the_text_by_share_link_and_replies_with_link(self):
         db.set_setting(db.connect(), "x_handle", "me")
         out = self.run_cli("add", "--site", "x", "--topic", "t", "--text", "🔐 One\n\nTwo\nhttps://ekatva.example/",
                            "--at", "now")
         self.assertIn("posted https://x.com/me/status/7", out)
-        typed = [s["value"] for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
-                 if s["do"] == "type" and s["value"] != "x"]
-        self.assertEqual(typed[:2], ["🔐 One", "Two"])
-        self.assertIn("https://ekatva.example/", typed)  # the reply
+        acts = [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]]
+        self.assertFalse([s for s in acts if s["do"] in ("type", "press")])   # nothing is typed into X's editor
+        urls = [urllib.parse.parse_qs(urllib.parse.urlsplit(c["args"]["url"]).query)
+                for c in self.calls() if c["tool"] in ("tab_open", "navigate") and "/intent/post" in c["args"].get("url", "")]
+        self.assertEqual(urls[0]["text"], ["🔐 One\n\nTwo"])
+        self.assertEqual((urls[-1]["text"], urls[-1]["in_reply_to"]), (["https://ekatva.example/"], ["7"]))
         p = db.post(db.connect(), 1)
-        self.assertEqual(p["reply"], "https://ekatva.example/")
-        self.assertTrue(all(s.get("trusted") for c in self.calls() if c["tool"] == "act"
-                            for s in c["args"]["steps"] if s["do"] == "type"))
+        self.assertEqual((p["state"], p["reply"]), ("posted", "https://ekatva.example/"))
 
     def test_x_garbled_text_fails_without_posting(self):
         os.environ["FAKE_GARBLE"] = "1"
@@ -244,6 +245,143 @@ class Publish(Env):
         out = self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "A", "--at", "now")
         self.assertIn("failed", out)
         self.assertEqual(db.post(db.connect(), 1)["state"], "failed")
+
+
+class Retry(Env):
+    def setUp(self):
+        super().setUp()
+        os.environ["KIRTI_RETRIES"] = "3"
+
+    def tearDown(self):
+        os.environ["KIRTI_RETRIES"] = "0"
+        super().tearDown()
+
+    def test_a_failure_before_the_click_tries_again_then_fails_and_says_so(self):
+        os.environ["FAKE_FAIL"] = "tab_open"
+        try:
+            out = self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "A", "--at", "now")
+            self.assertIn("trying again", out)
+            p = db.post(db.connect(), 1)
+            self.assertEqual(p["state"], "scheduled")
+            self.assertGreater(datetime.fromisoformat(p["slot"]), datetime.now() + timedelta(minutes=15))
+            for _ in range(3):
+                self.run_cli("publish", "1", "--force")
+            self.assertEqual(db.post(db.connect(), 1)["state"], "failed")
+            self.assertIn("couldn't post", self.notes.read_text())
+        finally:
+            del os.environ["FAKE_FAIL"]
+        retries = db.connect().execute("SELECT COUNT(*) FROM events WHERE what='retry'").fetchone()[0]
+        self.assertEqual(retries, 3)
+
+    def test_a_retry_that_works_posts_it(self):
+        os.environ["FAKE_FAIL"] = "tab_open"
+        try:
+            self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "A", "--at", "now")
+        finally:
+            del os.environ["FAKE_FAIL"]
+        self.assertIn("posted", self.run_cli("publish", "1", "--force"))
+        self.assertEqual(db.post(db.connect(), 1)["state"], "posted")
+
+
+class XStuck(Env):
+    def test_x_post_that_never_closes_is_unsure_never_posted_twice(self):
+        db.set_setting(db.connect(), "x_handle", "me")
+        os.environ["FAKE_X_STUCK"] = "1"
+        try:
+            out = self.run_cli("add", "--site", "x", "--topic", "t", "--text", "Body", "--at", "now")
+        finally:
+            del os.environ["FAKE_X_STUCK"]
+        self.assertIn("may already be posted", out)
+        self.assertEqual(db.post(db.connect(), 1)["state"], "unsure")
+        clicks = [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
+                  if s["do"] == "click" and "tweetButton" in s.get("selector", "")]
+        self.assertEqual(len(clicks), 1)
+
+    def test_an_unsure_post_found_on_the_profile_is_posted_and_gets_its_reply(self):
+        db.set_setting(db.connect(), "x_handle", "me")
+        os.environ["FAKE_X_STUCK"] = "1"
+        try:
+            self.run_cli("add", "--site", "x", "--topic", "t", "--text", "Body words\nhttps://demo.example/", "--at", "now")
+        finally:
+            del os.environ["FAKE_X_STUCK"]
+        self.assertEqual(cli.finish_posted(db.connect()), 0)   # a new session: the profile doesn't list it
+        os.environ["FAKE_X_FEED"] = "Body words"
+        try:
+            self.assertEqual(cli.finish_posted(db.connect()), 1)
+        finally:
+            del os.environ["FAKE_X_FEED"]
+        p = db.post(db.connect(), 1)
+        self.assertEqual((p["state"], p["url"], p["reply"]), ("posted", "https://x.com/me/status/7", "https://demo.example/"))
+
+
+class LooseEnds(Env):
+    def test_an_x_link_reply_that_failed_is_sent_by_the_next_daily_run(self):
+        db.set_setting(db.connect(), "x_handle", "me")
+        os.environ["FAKE_NO_REPLY"] = "1"
+        try:
+            out = self.run_cli("add", "--site", "x", "--topic", "t", "--text", "Body line\nhttps://demo.example/",
+                               "--at", "now")
+        finally:
+            del os.environ["FAKE_NO_REPLY"]
+        self.assertIn("the daily run tries it again", out)
+        p = db.post(db.connect(), 1)
+        self.assertEqual((p["state"], p["reply"]), ("posted", ""))
+        self.assertIn("link reply", p["error"])
+        self.assertEqual(cli.finish_posted(db.connect()), 1)
+        p = db.post(db.connect(), 1)
+        self.assertEqual((p["reply"], p["error"]), ("https://demo.example/", ""))
+        self.assertEqual(cli.finish_posted(db.connect()), 0)   # done: nothing opens the browser again
+
+    def test_a_linkedin_post_without_its_link_gets_it(self):
+        con = db.connect()
+        db.add_post(con, topic="t", site="linkedin", text="Made-up words", state="posted", scheduler="kirti",
+                    posted_at=db.now())
+        self.assertEqual(cli.finish_posted(con), 0)   # the page doesn't list it yet: it waits
+        os.environ["FAKE_LI_FEED"] = "Made-up words, as LinkedIn shows them"
+        try:
+            self.assertEqual(cli.finish_posted(con), 1)
+        finally:
+            del os.environ["FAKE_LI_FEED"]
+        self.assertEqual(db.post(db.connect(), 1)["url"], "https://www.linkedin.com/feed/update/urn:li:activity:1/")
+
+
+class Browser(unittest.TestCase):
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp())
+        self.flag = self.t / "up"
+        status = self.t / "status"
+        status.write_text(f"#!/bin/sh\necho 'daemon: running'\necho 'browsers: '\n"
+                          f"[ -e {self.flag} ] && echo '  zen: Zen, extension 0.1'\necho 'agents: '\n")
+        launch = self.t / "launch"
+        launch.write_text(f"#!/bin/sh\ntouch {self.flag}\n")
+        status.chmod(0o755)
+        launch.chmod(0o755)
+        self.old = {k: os.environ.get(k) for k in ("KIRTI_SUTRADHAR_STATUS", "KIRTI_BROWSER_LAUNCH", "KIRTI_NO_WAIT")}
+        os.environ.update(KIRTI_SUTRADHAR_STATUS=str(status), KIRTI_BROWSER_LAUNCH=str(launch), KIRTI_NO_WAIT="1")
+
+    def tearDown(self):
+        for k, v in self.old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_no_browser_opens_the_default_one_and_waits_for_it(self):
+        from kirti import sutra
+        self.assertFalse(sutra.browser_connected())
+        import time as _t
+        sutra._launch_browser()
+        for _ in range(50):
+            if self.flag.exists():
+                break
+            _t.sleep(0.05)
+        self.assertTrue(sutra.browser_connected())
+
+    def test_a_browser_that_never_comes_is_an_error_to_retry(self):
+        from kirti import sutra
+        os.environ["KIRTI_BROWSER_LAUNCH"] = "true"
+        with self.assertRaises(sutra.SutraError):
+            sutra.ensure_browser(wait=0)
 
 
 class Notice(Env):
@@ -624,13 +762,16 @@ class Keys(unittest.TestCase):
                            check=False, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    def test_x_is_off_unless_enabled(self):
-        old = os.environ.pop("KIRTI_X_ENABLED", None)
+    def test_x_is_off_when_turned_off(self):
+        old = os.environ.get("KIRTI_X_ENABLED")
+        os.environ["KIRTI_X_ENABLED"] = "0"
         try:
             with self.assertRaises(publish.PublishError):
                 publish.x(None, "hello")
         finally:
-            if old is not None:
+            if old is None:
+                os.environ.pop("KIRTI_X_ENABLED")
+            else:
                 os.environ["KIRTI_X_ENABLED"] = old
 
 

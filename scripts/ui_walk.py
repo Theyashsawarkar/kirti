@@ -316,10 +316,12 @@ def main():
     con.execute("UPDATE posts SET state='failed', scheduler='kirti', error='made-up' WHERE id=?", (xx,))
     con.commit()
     con.close()
+    os.environ["KIRTI_X_ENABLED"] = "0"   # X by hand: a failed X version offers Mark posted too
     fresh("Posts", lambda: (setattr(p, "sheet", ("story", sid)), setattr(p, "site", "linkedin"), setattr(p, "scope", "both")))
     n = len(LOG)
     p.v_mark(1, "posted")
     asked = [line for line in LOG[n:] if "confirm:" in line]
+    os.environ.pop("KIRTI_X_ENABLED")
     note("  Mark both posted (unsure + failed):", asked)
     if not asked or "failed" not in asked[0] or "may be posted" not in asked[0]:
         ERRORS.append(f"Mark both posted on a failed and an unsure version didn't ask first: {asked}")

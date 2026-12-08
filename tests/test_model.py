@@ -100,10 +100,15 @@ class Round2(unittest.TestCase):
         self.assertIn("✕ on a pill", M.no_match("posts", "", "", ["on X"]))
 
     def test_by_hand_and_time_choices(self):
+        os.environ["KIRTI_X_ENABLED"] = "0"   # X posted by hand (turned off)
+        self.addCleanup(os.environ.pop, "KIRTI_X_ENABLED")
         x = {**post(1, "x", "scheduled", slot="2026-12-30T20:00"), "scheduler": "hand"}
         self.assertTrue(M.by_hand(x))
         self.assertEqual(M.vword(x), "Post by hand")
         self.assertFalse(M.by_hand(post(2, state="scheduled", slot="2026-12-30T09:00")))
+        os.environ.pop("KIRTI_X_ENABLED")
+        self.assertFalse(M.by_hand(x))   # X posting on (the default): it goes out on its own
+        os.environ["KIRTI_X_ENABLED"] = "0"
         self.assertEqual(M.choices(M.LI_SLOTS, "07:30")[0], "07:30")
         self.assertEqual(M.choices(M.LI_SLOTS, "09:00"), M.LI_SLOTS)
         f = {key: args for key, _kind, args in M.fields(1, val=lambda key: "07:30" if key == "slot.x" else "")}
@@ -129,6 +134,8 @@ class Round2(unittest.TestCase):
 
 class Round3(unittest.TestCase):
     def test_both_versions_offer_only_what_both_can_do_and_each_key_once(self):
+        os.environ["KIRTI_X_ENABLED"] = "0"   # X posted by hand (turned off): the X version offers Post by hand
+        self.addCleanup(os.environ.pop, "KIRTI_X_ENABLED")
         li = {**post(1, state="unsure"), "scheduler": "kirti"}
         x = {**post(2, "x", "failed", story=1), "scheduler": "kirti"}
         # only what both can do: mark them posted (Post again and Post by hand differ: Tab picks one)

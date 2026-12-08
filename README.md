@@ -27,10 +27,10 @@ and opens each one.
 
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
-**Status: 0.6.** Scheduling, blog-first publishing, LinkedIn, the writer, the reach
-tracker, the network board and the window work. X publishing is off until its
-recipe is fixed (post on X by hand); the phone (ekatva) and the bar capsule
-come next: see the [roadmap](#roadmap).
+**Status: 0.7.** Scheduling, blog-first publishing on LinkedIn and X (X through its
+share link, nothing typed, the blog link as a reply), retries, the writer, the
+reach tracker, the network board and the window work; the phone (ekatva) and
+the bar capsule come next: see the [roadmap](#roadmap).
 
 ## Contents
 
@@ -64,7 +64,8 @@ come next: see the [roadmap](#roadmap).
   setting): the whole story, with the problem, the fix and the code. When the
   story's first post is due, Kīrti commits and pushes the blog post, waits
   until its page answers, and only then posts on LinkedIn and X, which stay
-  short and direct and end with its link. A blog post that won't go live holds
+  short and direct and carry its link (on X, as a reply under the post: links
+  in a post cut its reach). A blog post that won't go live holds
   the post and tells you. `kirti blog ID` shows it; `--body FILE` replaces it.
 - **The network.** The people you reached on LinkedIn and X, who accepted,
   and who to say hello to (you write that message yourself; Kīrti never does).
@@ -123,9 +124,9 @@ one or both.
   this version or both: Approve, Post now, Next slot, Skip, Edit. A failed
   version offers **Try again** (the next free slot); one that may have gone
   out (the run stopped after its Post click) offers **It went out** and
-  **Post again** (asks first). While X's posting recipe is off, an X version
-  offers **Post on X by hand** (the text is copied and X opens) and **Mark
-  posted**.
+  **Post again** (asks first). If X posting is turned off
+  (`KIRTI_X_ENABLED=0`), an X version offers **Post on X by hand** (the text is
+  copied and X opens) and **Mark posted**.
 - **Network**: a pipeline board, left to right as a connection moves:
   Waiting, Accepted, Say hello (founders and recruiters who accepted: you
   write it; Kīrti never messages anyone), Said hello. Today's and this week's
@@ -248,6 +249,20 @@ kirti doctor                      # check what Kīrti needs (the window's Settin
 | `full` | Posted with no notice. |
 
 Whatever the level, a post the privacy check flags is held for you.
+
+When something goes wrong, Kīrti handles it itself where it safely can:
+
+- **No browser open:** it opens your default browser and waits for sutradhar to connect.
+- **A failure before Post is pressed** (a slow page, a hiccup, no browser): the post is tried again
+  after 20, 40 and 60 minutes; only then is it failed and you told.
+- **Post pressed but not confirmed:** it's marked "may have gone out" and never posted twice; the
+  daily run looks for it on your profile and marks it posted when it's there.
+- **X's link reply didn't go out, or a post's own link wasn't found:** the daily run finishes it.
+- **The laptop was off at a slot:** it posts within `late_grace_hours`, else moves to the next slot.
+- **The blog post won't go live:** the version is held and you're told; nothing links a missing page.
+- **claude isn't working** (signed out, offline): the daily run tells you; `claude setup-token` makes
+  a long-lived sign-in for unattended runs.
+- **Timers** find sutradhar, claude and gh even with systemd's bare PATH.
 
 ## Files
 

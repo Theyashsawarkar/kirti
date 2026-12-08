@@ -5,8 +5,10 @@ week"): controls are found by name, never by remembered refs or pixels, and
 the text is checked in the page before the final click. dry_run does every
 step but the last click, then discards the draft.
 """
+import json
 import os
 import re
+import urllib.parse
 
 from .sutra import Browser, Stopped, SutraError
 
@@ -122,7 +124,7 @@ def linkedin(b: Browser, text, image="", dry_run=False, before_click=None):
     url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
                "return a?a.href:''})()") or ""
     if not url:
-        url = _latest_linkedin(b)
+        url = _latest_linkedin(b, text.splitlines()[0] if text else "")
     return {"url": url if isinstance(url, str) else ""}
 
 
@@ -136,12 +138,27 @@ def _discard_linkedin(b):
         pass
 
 
-def _latest_linkedin(b):
-    b.navigate("https://www.linkedin.com/in/me/recent-activity/all/")
-    b.wait(3500)
-    v = b.js("(()=>{const a=[...document.querySelectorAll('a[href*=\"/feed/update/urn\"]')][0];"
-             "return a?a.href.split('?')[0]:''})()")
-    return v if isinstance(v, str) else ""
+def _latest_linkedin(b, text=""):
+    """The post's own link, from the activity page: each post there has an analytics link with its
+    activity id beside its text. The newest one whose text starts like ours (any, without a text)."""
+    want = _norm(text)[:60]
+    for _ in range(3):   # the page can be slow to list a post made a moment ago
+        b.navigate("https://www.linkedin.com/in/me/recent-activity/all/")
+        b.wait(4000)
+        v = b.js("JSON.stringify((()=>{const out=[];for(const a of document.querySelectorAll('a[href*=\"urn:li:activity:\"]')){"
+                 "const m=a.href.match(/urn:li:activity:\\d+/);if(!m||out.some(o=>o.urn===m[0]))continue;let p=a;"
+                 "for(let i=0;i<15&&p&&!/Feed post/.test(p.innerText||'');i++)p=p.parentElement;"
+                 "out.push({urn:m[0],text:p?p.innerText:''})}return out})())")
+        posts = v if isinstance(v, list) else []
+        if isinstance(v, str):
+            try:
+                posts = json.loads(v)
+            except ValueError:
+                posts = []
+        for post in posts if isinstance(posts, list) else []:
+            if not want or want in _norm(post.get("text", "")):
+                return f"https://www.linkedin.com/feed/update/{post['urn']}/"
+    return ""
 
 
 # ───────────────────────── X ─────────────────────────
@@ -149,84 +166,163 @@ def _latest_linkedin(b):
 TEXTAREA = '[data-testid="tweetTextarea_0"]'
 
 
-def _type_x(b: Browser, text):
-    """X's editor drops the first keys and garbles fast typing: wake it with
-    one key, then type line by line with real keys and short pauses."""
-    b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 15000},
-           {"do": "click", "selector": TEXTAREA, "trusted": True},
-           {"do": "press", "keys": "Control+a", "trusted": True},
-           {"do": "press", "keys": "Backspace", "trusted": True},
-           {"do": "wait", "ms": 600},
-           {"do": "type", "selector": TEXTAREA, "trusted": True, "value": "x"},
-           {"do": "wait", "ms": 1500},
-           {"do": "press", "keys": "Backspace", "trusted": True},
-           {"do": "wait", "ms": 600}])
-    steps = []
-    lines = text.split("\n")
-    for i, line in enumerate(lines):
-        if line:
-            steps += [{"do": "type", "selector": TEXTAREA, "trusted": True, "value": line}, {"do": "wait", "ms": 400}]
-        if i < len(lines) - 1:
-            steps += [{"do": "press", "keys": "Enter", "trusted": True}, {"do": "wait", "ms": 250}]
-    b.act(steps)
+X_FILE = "input[data-testid=fileInput]"
+X_POST = '[data-testid="tweetButton"]'
+INTENT = "https://x.com/intent/post"
+
+
+def _js_value(b, code, kind):
+    """b.js already decodes a JSON.stringify'd answer; take it whichever way it came, as `kind`."""
+    v = b.js(code)
+    if isinstance(v, str) and kind is not str:
+        try:
+            v = json.loads(v)
+        except ValueError:
+            return kind()
+    return v if isinstance(v, kind) else kind()
 
 
 def _x_text(b):
-    v = b.js(f"JSON.stringify(document.querySelector('{TEXTAREA}')?.innerText||'')")
-    return v if isinstance(v, str) else ""
+    return _js_value(b, f"JSON.stringify(document.querySelector('{TEXTAREA}')?.innerText||'')", str)
 
 
-def _type_x_checked(b, text, tries=2):
-    for _ in range(tries):
-        _type_x(b, text)
+def _x_compose(b, text, reply_to=""):
+    """X's own share link opens the composer with the text already in it: nothing is typed (typing into
+    X's editor garbled posts and once sent a stray key, 2026-12-02). Read back before anything else."""
+    q = {"text": text}
+    if reply_to:
+        q["in_reply_to"] = reply_to
+    url = INTENT + "?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
+    for _ in range(3):
+        b.open(url)
+        try:
+            b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 20000}, {"do": "wait", "ms": 1500}])
+        except SutraError:
+            continue
         if _norm(_x_text(b)) == _norm(text):
             return
-    raise PublishError(f"X: the editor shows {_x_text(b)[:80]!r} instead of the post's text")
+    raise PublishError(f"X: the composer shows {_x_text(b)[:80]!r} instead of the post's text (signed out?)")
 
 
-X_BROKEN = ("X publishing is off: on 2026-12-02 /compose/post opened the home page's inline composer, typing after "
-            "Enter garbled the text and a stray warm-up key went out. Post on X by hand until the recipe is fixed.")
+def _x_ready(b, image):
+    """True when the Post button can be pressed (an image: attached and uploaded)."""
+    v = b.js("JSON.stringify((()=>{const p=document.querySelector('" + X_POST.replace("'", "\\'") + "');"
+             "return {post:!!p&&!p.disabled&&p.getAttribute('aria-disabled')!=='true',"
+             "att:document.querySelectorAll('[data-testid=attachments] img').length,"
+             "busy:!!document.querySelector('[data-testid=attachments] [role=progressbar]')}})())")
+    st = v if isinstance(v, dict) else {}
+    if isinstance(v, str):
+        try:
+            st = json.loads(v)
+        except ValueError:
+            st = {}
+    if not isinstance(st, dict):
+        return False
+    return bool(st.get("post")) and (not image or (st.get("att", 0) > 0 and not st.get("busy")))
+
+
+def _x_attach(b, image):
+    for _ in range(3):
+        b.act([{"do": "upload", "selector": X_FILE, "force": True, "paths": [str(image)]}, {"do": "wait", "ms": 3000}])
+        for _ in range(20):   # the upload: up to a minute
+            if _x_ready(b, image):
+                return
+            b.wait(3000)
+    raise PublishError("X: the image didn't attach")
+
+
+def _x_sent(b):
+    """The post went through: X leaves the share page (for the home page, which has a composer of its
+    own, empty) or empties the composer."""
+    return b.js("(()=>{const t=document.querySelector('" + TEXTAREA + "');"
+                "return !/\\/intent\\//.test(location.pathname)||!t||!t.innerText.trim()})()") is True
+
+
+def _x_send(b, before_click=None):
+    """Press Post, then see it go through (up to 30 s). PublishError if it never does: after the
+    click that is 'unsure' (checked by hand, never posted twice)."""
+    steps = [{"do": "click", "selector": X_POST}, {"do": "wait", "ms": 2000}]
+    if before_click:
+        _final_click(b, steps, before_click)
+    else:
+        b.act(steps)
+    for _ in range(14):
+        if _x_sent(b):
+            return
+        b.wait(2000)
+    raise PublishError("X: Post was pressed but the composer never closed")
 
 
 def x_enabled():
-    """X publishing is off until its recipe is fixed (tests set KIRTI_X_ENABLED): X versions are posted
-    by hand, and their timer only reminds the user."""
-    return bool(os.environ.get("KIRTI_X_ENABLED"))
+    """X posts go out on their own (the share-link recipe, 2026-12-08). KIRTI_X_ENABLED=0 turns that
+    off: X versions are then posted by hand, and their timer only reminds the user."""
+    return os.environ.get("KIRTI_X_ENABLED", "1") != "0"
+
+
+X_OFF = "X publishing is off (KIRTI_X_ENABLED=0): post it on X by hand"
 
 
 def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None):
     if not x_enabled():
-        raise PublishError(X_BROKEN)
+        raise PublishError(X_OFF)
     body, link = split_link(text)
-    b.open("https://x.com/compose/post")
-    b.wait(2500)
+    _x_compose(b, body)
     if image:
-        b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 15000},
-               {"do": "upload", "selector": "[role=dialog] input[type=file]", "paths": [str(image)]},
-               {"do": "wait", "ms": 3000}])
-    _type_x_checked(b, body)
+        _x_attach(b, image)
+    elif not _x_ready(b, ""):
+        raise PublishError("X: the Post button stays disabled")
     if dry_run:
         _discard_x(b)
         return {"url": "", "dry_run": True, "reply": link}
-    _final_click(b, [{"do": "click", "selector": '[data-testid="tweetButton"]'}, {"do": "wait", "ms": 4000}],
-                 before_click)
-    url = _latest_x(b, handle) if handle else ""
-    if link and url:
-        b.navigate(url)
-        b.wait(3000)
-        _type_x_checked(b, link, tries=3)
-        b.act([{"do": "click", "selector": '[data-testid="tweetButtonInline"]'}, {"do": "wait", "ms": 3000}])
-    return {"url": url, "reply": link}
+    _x_send(b, before_click)
+    url = _latest_x(b, handle, body) if handle else ""
+    res = {"url": url, "reply": ""}
+    if link:
+        try:
+            res["reply"] = reply_x(b, url, link)
+        except (PublishError, SutraError) as e:   # the post is out: the daily run tries the reply again
+            res["reply_error"] = str(e)
+    return res
 
 
-def _latest_x(b, handle):
-    b.navigate(f"https://x.com/{handle}")
-    b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000}])
-    v = b.js("(()=>{const arts=[...document.querySelectorAll('article[data-testid=\"tweet\"]')]"
-             ".filter(a=>!/Pinned/.test(a.innerText));let best='',t=0;for(const a of arts){const tm=a.querySelector('time');"
-             "const l=tm&&tm.parentElement.getAttribute('href');const d=tm?Date.parse(tm.getAttribute('datetime')):0;"
-             "if(l&&d>t){t=d;best='https://x.com'+l.split('?')[0]}}return best})()")
-    return v if isinstance(v, str) else ""
+def reply_x(b: Browser, url, link):
+    """The link, as a reply under the post (links in the post itself cut its reach). Returns the link."""
+    m = re.search(r"/status/(\d+)", url or "")
+    if not m:
+        raise PublishError("X: the post's own link wasn't found, so the link reply waits")
+    _x_compose(b, link, reply_to=m.group(1))
+    if not _x_ready(b, ""):
+        b.wait(2000)
+    _x_send(b)
+    return link
+
+
+def _latest_x(b, handle, text=""):
+    """The newest post on the profile whose text starts like ours (X can be slow to list it)."""
+    want = _norm(text)[:50]
+    for _ in range(4):
+        b.navigate(f"https://x.com/{handle}")
+        try:
+            b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000}])
+        except SutraError:
+            continue
+        v = b.js("JSON.stringify([...document.querySelectorAll('article[data-testid=\"tweet\"]')]"
+                 ".filter(a=>!/Pinned/.test(a.innerText)).map(a=>{const tm=a.querySelector('time');"
+                 "const l=tm&&tm.parentElement.getAttribute('href');const tx=a.querySelector('[data-testid=tweetText]');"
+                 "return {url:l?'https://x.com'+l.split('?')[0]:'',t:tm?Date.parse(tm.getAttribute('datetime')):0,"
+                 "text:tx?tx.innerText:''}}).filter(p=>p.url).sort((p,q)=>q.t-p.t))")
+        posts = v if isinstance(v, list) else []
+        if isinstance(v, str):
+            try:
+                posts = json.loads(v)
+            except ValueError:
+                posts = []
+        for p in posts if isinstance(posts, list) else []:
+            seen = _norm(p.get("text", ""))
+            if not want or (seen and (want in seen or seen[:40] in want)):
+                return p["url"]
+        b.wait(4000)
+    return ""
 
 
 SITES = {"linkedin": linkedin, "x": x}

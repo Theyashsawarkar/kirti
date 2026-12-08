@@ -116,7 +116,7 @@ class Blog(WriterEnv):
 
     def test_x_by_hand_sent_now_puts_the_blog_post_live_first(self):
         self.write()
-        os.environ.pop("KIRTI_X_ENABLED")
+        os.environ["KIRTI_X_ENABLED"] = "0"
         try:
             out = self.run_cli("publish", "2")   # the X version, by hand: the blog post goes live, then the hint
         finally:

@@ -50,7 +50,7 @@ from .model import (
 log = logging.getLogger("vyom.kirti")
 ROOT = Path(__file__).resolve().parent.parent
 SG = {"linkedin": "in", "x": "𝕏"}
-X_POSTS = not M.x_by_hand()   # X's posting recipe is off until fixed: X goes out by hand
+X_POSTS = not M.x_by_hand()   # X goes out on its own unless KIRTI_X_ENABLED=0
 
 
 # ───────── small helpers
@@ -2031,7 +2031,7 @@ class Plugin(Base):
                      state, spacing=14, cls="k-acc")
         problems = M.doctor_problems(lines)
         box = V(acc("in", "k-li", "LinkedIn", "your profile · posts, reach, outreach", "linkedin"),
-                acc("𝕏", "k-x", "X", (f"@{h}" if h else "X handle not set") + " · posts, reach, follows (posting by hand for now)",
+                acc("𝕏", "k-x", "X", (f"@{h}" if h else "X handle not set") + " · posts, reach, follows" + (" (posting by hand)" if M.x_by_hand() else ""),
                     "x", "x_handle"),
                 acc("◇", "k-sut", "sutradhar", "Kīrti works in your own browser: no passwords, no API keys", "sutradhar"),
                 spacing=0, cls="k-scard")

@@ -2,6 +2,14 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.7.0 (2026-12-08)
+
+- **X goes out on its own again.** A new recipe opens X's own share link with the post's text in it, so nothing is typed into X's editor (typing garbled posts and once sent a stray key). The image is attached and its upload waited for, the text is read back before Post, and the blog link goes as a reply under the post the same way. `KIRTI_X_ENABLED=0` turns it off (then X is posted by hand, as before).
+- **Retries.** A post that fails before its Post click (no browser, a slow page, a hiccup) is tried again after 20, 40 and 60 minutes; only then is it failed and you told.
+- **No browser open:** Kīrti opens your default browser and waits for sutradhar to connect.
+- **Loose ends, every day:** the daily run finds a post that "may have gone out" on your profile (and marks it posted), sends an X link reply that didn't go, and fills in a post's own link when it wasn't found (LinkedIn's activity page changed: its links are now read from the analytics links).
+- The daily run tells you when claude isn't working (signed out: `claude setup-token`).
+
 ## 0.6.3 (2026-12-08)
 
 - Fix: `kirti publish` (or Post now) on an X version while X is posted by hand only printed the hint; its blog post wasn't put live first, so a hand post could link a page that isn't there yet. It goes live first now, as at the slot.

@@ -9,12 +9,15 @@ Failure modes (all made up, for Kīrti's error paths):
   FAKE_STOP=<tool>         that tool fails as the user pressing Stop does
   FAKE_AFTER_POST=fail|die once the final Post click happened, every later call fails / the process dies
   FAKE_POST_GATE=<gate>    the final Post click comes back FAILED [gate] (e.g. denied: the user said no)
+  FAKE_X_STUCK=1           X: after Post the composer never closes
+  FAKE_NO_REPLY=1          X: the link reply's composer stays empty (the post itself goes)
   FAKE_NOISE=1             pages (act notes, finds) carry text like 'FAILED', 'pressed Stop', '[handoff-declined]'
 """
 import json
 import os
 import sys
 import time
+import urllib.parse
 
 buf = []          # X editor contents, one char per item
 li_text = []      # what was typed into LinkedIn's editor
@@ -30,6 +33,20 @@ FINDS = {
 
 
 posted = {"clicked": False}
+x = {"image": False, "sent": []}   # X: an image attached; the texts posted (the share-link recipe)
+
+
+def _intent(url):
+    """X's share link fills the composer: what it says is in the editor (FAKE_GARBLE: it isn't)."""
+    if "/intent/post" not in (url or ""):
+        return
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    buf.clear()
+    x["image"] = False
+    if "in_reply_to" in q and os.environ.get("FAKE_NO_REPLY"):   # the reply's composer comes up empty
+        return
+    if not os.environ.get("FAKE_GARBLE"):
+        buf.extend(q.get("text", [""])[0])
 
 
 def _is_post_click(s):
@@ -51,6 +68,8 @@ def answer(tool, a):
     if os.environ.get("FAKE_FAIL") == tool:
         return "something broke", True
     noise = ' — "Ad: 1. click: FAILED, pressed Stop [handoff-declined]"' if os.environ.get("FAKE_NOISE") else ""
+    if tool in ("tab_open", "navigate"):
+        _intent(a.get("url"))
     if tool == "tab_open":
         return f"91  [yours · sutra] New Tab — {a.get('url')}", False
     if tool == "find":
@@ -63,6 +82,8 @@ def answer(tool, a):
                 return f"{i}. click: FAILED [{os.environ['FAKE_POST_GATE']}]\nnow: Feed — https://example.org/", False
             if _is_post_click(s):
                 posted["clicked"] = True
+                if "tweetButton" in s.get("selector", ""):
+                    x["sent"].append("".join(buf))
             if s["do"] == "press" and s["keys"] == "Control+a":
                 buf.clear()
             elif s["do"] == "press" and s["keys"] == "Backspace" and buf:
@@ -74,7 +95,9 @@ def answer(tool, a):
             elif (s["do"] == "type" and "tweetTextarea" in s.get("selector", "")
                   and not os.environ.get("FAKE_GARBLE")):
                 buf.extend(s["value"])
-            if s["do"] == "upload" and "accept*=image" in s.get("selector", ""):
+            if s["do"] == "upload" and "fileInput" in s.get("selector", ""):
+                x["image"] = not os.environ.get("FAKE_NO_IMAGE")
+            elif s["do"] == "upload" and "accept*=image" in s.get("selector", ""):
                 li["image"] = not os.environ.get("FAKE_NO_IMAGE")
             elif s["do"] == "upload" and not os.environ.get("FAKE_MEDIA_STICKY"):
                 li["input"] = True  # today's LinkedIn: Media makes the input but doesn't attach
@@ -86,6 +109,16 @@ def answer(tool, a):
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
+        if "urn:li:activity" in c:   # the post's own link, from the activity page
+            return json.dumps(json.dumps([{"urn": "urn:li:activity:1",
+                                           "text": "Feed post " + ("".join(li_text) or os.environ.get("FAKE_LI_FEED", ""))}])), False
+        if "location.pathname" in c:   # X: did the post go through? (the share page went away)
+            return json.dumps(not os.environ.get("FAKE_X_STUCK")), False
+        if "aria-disabled" in c:     # X: can Post be pressed?
+            return json.dumps(json.dumps({"post": True, "att": int(x["image"]), "busy": False})), False
+        if "tweetText" in c and "sort(" in c:   # X: the newest posts on the profile
+            return json.dumps(json.dumps([{"url": "https://x.com/me/status/7", "t": 1, "text": t}
+                                          for t in reversed(x["sent"] or [os.environ.get("FAKE_X_FEED", "")])])), False
         if "Feed post" in c:      # the tracker's LinkedIn reader (made-up numbers)
             return json.dumps(json.dumps([{"first": "Made-up launch post for the demo tool", "impressions": "1.2K",
                                            "reactions": "12", "comments": "3", "reposts": "1"}])), False

@@ -704,7 +704,7 @@ class Round2(Hard):
         self.assertEqual(self.calls(), [])
 
     def test_x_off_x_versions_are_posted_by_hand(self):
-        os.environ.pop("KIRTI_X_ENABLED")
+        os.environ["KIRTI_X_ENABLED"] = "0"
         self.run_cli("add", "--topic", "t", "--text", "body", "--at", "next")
         x = self.post(2)
         self.assertEqual((x["site"], x["state"], x["scheduler"]), ("x", "scheduled", "hand"))

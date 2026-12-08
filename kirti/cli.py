@@ -33,6 +33,7 @@ from . import (
     tracker,
     writer,
 )
+from . import publish as publish_mod
 from .model import short
 from .netcfg import NET_KEYS, NET_ORDER, NET_RANGES
 from .publish import SITES, PublishError, x_enabled
@@ -860,8 +861,10 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
             # Not conditional on the claim: the click happened, so it is out, whoever holds the
             # row now; storing 'posted' also stops any run that took it over from clicking again.
             db.update_post(con, pid, state="posted", url=res.get("url", ""), reply=res.get("reply", ""),
-                           posted_at=db.now(), error="")
+                           posted_at=db.now(), error=("link reply: " + res["reply_error"]) if res.get("reply_error") else "")
             stored.append(True)
+            if res.get("reply_error"):
+                _warn(f"#{pid}: posted, but the link reply didn't go ({res['reply_error']}); the daily run tries it again")
     except BaseException as e:
         if stored:
             raise
@@ -905,12 +908,42 @@ def _publish_stopped(con, p, e, clicked):
         elif isinstance(e, Stopped):
             db.update_post(con, pid, state="held", held_reason=why, error="")
             print(f"#{pid}: held: {why}")
+        elif isinstance(e, (SutraError, PublishError)) and _retry_later(con, p, why):
+            pass
         else:
             db.update_post(con, pid, state="failed", error=why)
             _tell_outcome(p, "failed", why)
             print(f"kirti: #{pid} failed: {why}", file=sys.stderr)
     except Exception as err:  # noqa: BLE001 - the original error is the one to report
         print(f"kirti: #{pid}: couldn't store what happened ({err}); it's fixed on the next run", file=sys.stderr)
+
+
+RETRIES = 3          # a post that failed before its click is tried again this many times…
+RETRY_MIN = 20       # …after 20, 40 and 60 minutes; then it's failed and the user told
+
+
+def _retry_later(con, p, why):
+    """A failure before the click (no browser, a slow page, X or LinkedIn hiccuping): the post gets a
+    new slot a little later, a few times a day. Returns False when it has had its tries."""
+    pid = p["id"]
+    if p["site"] not in SITES:
+        return False
+    since = (datetime.now() - timedelta(hours=12)).isoformat(timespec="seconds")
+    tries = con.execute("SELECT COUNT(*) FROM events WHERE kind='post' AND ref=? AND what='retry' AND ts>=?",
+                        (str(pid), since)).fetchone()[0]
+    retries = int(os.environ.get("KIRTI_RETRIES", RETRIES))   # tests: 0 (each failure path on its own)
+    if tries >= retries:
+        return False
+    when = (datetime.now() + timedelta(minutes=RETRY_MIN * (tries + 1))).replace(second=0, microsecond=0)
+    try:
+        _schedule(con, pid, when, error=why)
+    except ScheduleError:
+        return False
+    db.event(con, "post", pid, "retry", why=why[:300], at=when.isoformat(timespec="minutes"))
+    con.commit()
+    print(f"kirti: #{pid} didn't go out ({why}); trying again at {slots.fmt(when)} "
+          f"(try {tries + 2} of {retries + 1})", file=sys.stderr)
+    return True
 
 
 def _catch_sigterm():
@@ -1430,10 +1463,66 @@ def cmd_auto(a):
         _restore_sigterm(old_term)
 
 
+def finish_posted(con):
+    """Loose ends of posts that went out (last 7 days): an X post's link reply that didn't go, and a
+    post whose own link wasn't found (the reach check needs it). One browser session; what still
+    fails waits for the next daily run."""
+    since = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
+    todo = []
+    for p in con.execute("SELECT * FROM posts WHERE ((state='posted' AND posted_at>=?) OR (state='unsure' AND updated>=?))"
+                         " AND scheduler IN ('kirti','','hand')", (since, since)).fetchall():
+        if p["state"] == "unsure":
+            todo.append((p, *publish_mod.split_link(p["text"])) if p["site"] == "x" else (p, p["text"], ""))
+            continue
+        body, link = publish_mod.split_link(p["text"])
+        if p["site"] == "x" and ((link and not p["reply"]) or not p["url"]):
+            todo.append((p, body, link))
+        elif p["site"] == "linkedin" and not p["url"]:
+            todo.append((p, p["text"], ""))
+    if not todo:
+        return 0
+    handle, done = db.setting(con, "x_handle"), 0
+    try:
+        with Browser() as b:
+            for p, body, link in todo:
+                try:
+                    if p["state"] == "unsure":   # clicked, never confirmed: posted only if it's really there
+                        first = body.splitlines()[0] if body else ""
+                        url = (publish_mod._latest_linkedin(b, first) if p["site"] == "linkedin"
+                               else publish_mod._latest_x(b, handle, body) if handle else "")
+                        if not url:
+                            _warn(f"#{p['id']}: still unsure (not found on your profile): check it, then "
+                                  f"`kirti mark-posted {p['id']}` or `kirti move {p['id']} --again`")
+                            continue
+                        db.update_post(con, p["id"], state="posted", url=url, posted_at=db.now(), error="")
+                        print(f"#{p['id']}: found on your profile: posted ({url})")
+                        p = db.post(con, p["id"])
+                    if p["site"] == "linkedin":
+                        url = publish_mod._latest_linkedin(b, body.splitlines()[0] if body else "")
+                        if url:
+                            db.update_post(con, p["id"], url=url)
+                            done += 1
+                        continue
+                    url = p["url"] or (publish_mod._latest_x(b, handle, body) if handle else "")
+                    if url and url != p["url"]:
+                        db.update_post(con, p["id"], url=url)
+                    if link and not p["reply"]:
+                        publish_mod.reply_x(b, url, link)
+                        db.update_post(con, p["id"], reply=link, error="")
+                        print(f"#{p['id']}: the link reply went out")
+                    done += 1
+                except (PublishError, SutraError) as e:
+                    _warn(f"#{p['id']}: {e}; the next daily run tries again")
+    except SutraError as e:
+        _warn(f"posted posts' loose ends wait: {e}")
+    return done
+
+
 def _auto(a, deadline):
     con = _con()
     recover_stale(con)
     sweep_missed(con)
+    finish_posted(con)
     level = db.setting(con, "auto_level")
     made = harvest.harvest(con)
     print(f"harvest: {len(made)} new idea(s)")
@@ -1501,6 +1590,10 @@ def _write_best(con, level, deadline):
                 _put_off(con, idea["id"], f"claude timed out on it twice ({e})", now)
             except (ClaudeDown, ScheduleError) as e:   # claude or the timers, not the idea: stop, put nothing off
                 con.rollback()
+                if isinstance(e, ClaudeDown):
+                    _notify("Kīrti couldn't write today: claude isn't working",
+                            f"{str(e)[:200]}. If it's signed out, run `claude setup-token` (made for unattended runs).",
+                            urgent=True)
                 _die(f"not written: {e}; nothing was put off, the next run tries again")
             except (SystemExit, WriteError) as e:     # the idea's own trouble (no repo, private, unusable answer)
                 msg = str(e.code if isinstance(e, SystemExit) else e)
