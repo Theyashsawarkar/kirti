@@ -98,6 +98,7 @@ DEFAULTS = {
     "tool_gap_days": "14",         # days between two posts about one tool
     "tools_off": "",               # tools Kīrti doesn't post about (comma-separated)
     "blog_repo": "~/personal/vanmaya",   # each story's blog post goes here first ('' = no blog posts)
+    "site_repo": "Theyashsawarkar/theyashsawarkar.dev",   # its site-aws.yml runs as each blog post goes live
 }
 
 

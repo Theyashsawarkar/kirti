@@ -54,7 +54,8 @@ class Blog(WriterEnv):
         g("push", "-q", "origin", "main")
         g("branch", "--set-upstream-to=origin/main")
         self.drafts.write_text(json.dumps([BLOGGED]))
-        more = {"KIRTI_BLOG_REPO": str(self.blog), "KIRTI_BLOG_LIVE": "1", "KIRTI_BLOG_WAIT": "0.01"}
+        more = {"KIRTI_BLOG_REPO": str(self.blog), "KIRTI_BLOG_LIVE": "1", "KIRTI_BLOG_WAIT": "0.01",
+                "KIRTI_SITE_REPO": "Demo/demo-site"}
         self.old.update({k: os.environ.get(k) for k in more})
         os.environ.update(more)
 
@@ -85,6 +86,11 @@ class Blog(WriterEnv):
         self.assertIn('title = "How demo stopped breaking"', self.run_cli("blog", "1"))
 
     def test_publishing_puts_the_blog_post_live_first_once(self):
+        ghlog = self.t / "gh.log"
+        gh = self.t / "gh-site"
+        gh.write_text(f"#!/bin/sh\necho \"$@\" >> {ghlog}\ncase \"$1\" in auth) echo tok;; *) echo PUBLIC;; esac\n")
+        gh.chmod(0o755)
+        os.environ["KIRTI_GH"] = str(gh)
         self.write()
         out = self.run_cli("publish", "1")
         self.assertIn("blog: live at https://blogs.example.dev/p/how-demo-stopped-breaking/", out)
@@ -96,8 +102,10 @@ class Blog(WriterEnv):
         self.assertTrue((self.blog / "posts" / "media" / "how-demo-stopped-breaking.png").exists())
         self.assertIn("how-demo-stopped-breaking", (self.blog / "docs" / "index.html").read_text())
         self.assertEqual(blog.get(db.connect(), 1)["state"], "live")
+        self.assertIn("workflow run site-aws.yml -R Demo/demo-site", ghlog.read_text())   # the website rebuilds
         self.run_cli("publish", "2")   # the X version: the post is already live, nothing pushed again
         self.assertEqual(self.remote_log().count("Post:"), 1)
+        self.assertEqual(ghlog.read_text().count("workflow run"), 1)
 
     def test_a_blog_post_that_wont_go_live_holds_the_version_and_clicks_nothing(self):
         self.write()

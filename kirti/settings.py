@@ -75,6 +75,7 @@ SETTINGS = {s.key: s for s in (
     Setting("github_owner", "text", "Set the GitHub owner whose public repos are harvested"),
     Setting("repos", "list", "List the repo paths harvest reads (default: every public tool repo)"),
     Setting("blog_repo", "text", "Set the blog repo each story's blog post goes to first (empty: no blog posts)"),
+    Setting("site_repo", "text", "Set the website repo (owner/name) rebuilt as each blog post goes live (empty: none)"),
 )}
 
 

@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.7.2 (2026-12-08)
+
+- As each blog post goes live, Kīrti starts your website's deploy (`site_repo`, default Theyashsawarkar/theyashsawarkar.dev, its site-aws.yml), so its Blog page lists the post within minutes; the site also rebuilds hourly. Empty `site_repo` turns it off; a failure never holds the post.
+
 ## 0.7.1 (2026-12-08)
 
 - Fix: a post the daily run found on your profile (it "may have gone out") kept its old slot's timer; the timer is taken down now.

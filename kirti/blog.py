@@ -254,6 +254,7 @@ def ensure_live(con, story, wait=LIVE_WAIT, say=print):
         db.event(con, "blog", story, "live", url=link)
         con.commit()
         say(f"blog: live at {link}")
+        refresh_site(con, say)
         return link
     except BlogError as e:
         con.execute("UPDATE blogs SET error=?, updated=? WHERE story=?", (str(e)[:500], db.now(), story))
@@ -262,6 +263,38 @@ def ensure_live(con, story, wait=LIVE_WAIT, say=print):
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+SITE_WORKFLOW = "site-aws.yml"
+
+
+def refresh_site(con, say=print):
+    """Starts the website's deploy (its Blog page lists the newest posts), so a new post shows there in
+    minutes, not at its hourly rebuild. Never fails the post: it's live either way."""
+    site = os.environ.get("KIRTI_SITE_REPO")
+    if site is None:
+        site = db.setting(con, "site_repo") or ""
+    site = site.strip()
+    if not site:
+        return False
+    gh = os.environ.get("KIRTI_GH", "gh")
+    env = dict(os.environ)
+    owner = site.split("/")[0]
+    tok = _run([gh, "auth", "token", "--user", owner], None, 20)
+    if tok.returncode == 0 and tok.stdout.strip():
+        env["GH_TOKEN"] = tok.stdout.strip()
+    try:
+        r = subprocess.run([gh, "workflow", "run", SITE_WORKFLOW, "-R", site], capture_output=True, text=True,
+                           timeout=60, check=False, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        say(f"blog: the website's deploy didn't start ({e}); its hourly rebuild lists the post")
+        return False
+    if r.returncode != 0:
+        say(f"blog: the website's deploy didn't start ({(r.stderr or r.stdout).strip()[:200]}); "
+            "its hourly rebuild lists the post")
+        return False
+    say(f"blog: {site} is rebuilding, so its Blog page lists the post")
+    return True
 
 
 def _write_and_push(r, b, say):

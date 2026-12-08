@@ -66,7 +66,8 @@ the bar capsule come next: see the [roadmap](#roadmap).
   until its page answers, and only then posts on LinkedIn and X, which stay
   short and direct and carry its link (on X, as a reply under the post: links
   in a post cut its reach). A blog post that won't go live holds
-  the post and tells you. `kirti blog ID` shows it; `--body FILE` replaces it.
+  the post and tells you. Once it's live, your website (`site_repo`) rebuilds,
+  so its Blog page lists it within minutes. `kirti blog ID` shows it; `--body FILE` replaces it.
 - **The network.** The people you reached on LinkedIn and X, who accepted,
   and who to say hello to (you write that message yourself; Kīrti never does).
   `kirti outreach --install` runs the network skill every day at 11:30, aiming
