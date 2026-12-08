@@ -1495,6 +1495,7 @@ def finish_posted(con):
                                   f"`kirti mark-posted {p['id']}` or `kirti move {p['id']} --again`")
                             continue
                         db.update_post(con, p["id"], state="posted", url=url, posted_at=db.now(), error="")
+                        _disarm(p["id"])   # its old slot's timer, if any, has nothing left to do
                         print(f"#{p['id']}: found on your profile: posted ({url})")
                         p = db.post(con, p["id"])
                     if p["site"] == "linkedin":

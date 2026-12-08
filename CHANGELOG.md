@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.7.1 (2026-12-08)
+
+- Fix: a post the daily run found on your profile (it "may have gone out") kept its old slot's timer; the timer is taken down now.
+
 ## 0.7.0 (2026-12-08)
 
 - **X goes out on its own again.** A new recipe opens X's own share link with the post's text in it, so nothing is typed into X's editor (typing garbled posts and once sent a stray key). The image is attached and its upload waited for, the text is read back before Post, and the blog link goes as a reply under the post the same way. `KIRTI_X_ENABLED=0` turns it off (then X is posted by hand, as before).
