@@ -31,3 +31,12 @@ def units_dir():
 
 def cache_dir():
     return Path(os.environ.get("KIRTI_CACHE") or _xdg("XDG_CACHE_HOME", ".cache") / "kirti")
+
+
+def user_bin_on_path():
+    """systemd timers run with a bare PATH (no ~/.local/bin), where sutradhar and claude live:
+    add it at the end, so anything already on PATH still comes first."""
+    bin_ = str(Path.home() / ".local" / "bin")
+    parts = os.environ.get("PATH", "").split(os.pathsep)
+    if bin_ not in parts:
+        os.environ["PATH"] = os.pathsep.join([*filter(None, parts), bin_])

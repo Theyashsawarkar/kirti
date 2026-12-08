@@ -2083,6 +2083,7 @@ def cmd_doctor(a):
 
 
 def main(argv=None):
+    paths.user_bin_on_path()
     raw = argparse.RawDescriptionHelpFormatter
     groups = {}   # group → [(command, what it does)], in the order shown by `kirti --help`
 

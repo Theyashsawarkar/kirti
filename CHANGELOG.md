@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.6.1 (2026-12-08)
+
+- Fix: the daily timers couldn't find sutradhar (and on some machines claude): systemd runs them with a PATH that has no ~/.local/bin, so a timed post, the reach check and outreach would fail with "sutradhar isn't installed". Kīrti now adds ~/.local/bin to the end of its PATH when it starts.
+
 ## 0.6.0 (2026-12-08)
 
 - **Blog first.** The writer drafts a blog post with every story (500 to 1500 words, a category of the blog's, links only to the tool and your repos), and the LinkedIn and X posts become short and direct (LinkedIn under 1200 characters) and end with the blog post's link. When the story's first version is due, Kīrti writes the post into the blog repo (`blog_repo`, default ~/personal/vanmaya), builds it, commits, pushes, and waits until its page answers; only then is anything clicked. A blog post that won't go live holds that version and tells you; the other version finds it live and doesn't push again. A post the blog's builder refuses is held when it's written. `kirti blog ID` shows it, `--body FILE` replaces it while it's a draft; `kirti show` names it. Stories without a blog repo work as before.
