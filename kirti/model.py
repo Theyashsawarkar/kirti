@@ -21,7 +21,7 @@ IDEA_KINDS = ("release", "feature", "lesson", "work")
 IDEA_KIND_LABEL = {"release": "Releases", "feature": "Features", "lesson": "Lessons", "work": "Work"}
 CATS = ("founder", "recruiter", "engineer", "community")
 CAT_NAME = {"founder": "Founders", "recruiter": "Recruiters", "engineer": "Engineers", "community": "Builders"}
-NET_DEFAULTS = {"linkedin_per_day": 20, "linkedin_per_week": 80, "linkedin_per_run": 15, "x_per_day": 25,
+NET_DEFAULTS = {"linkedin_per_day": 15, "linkedin_per_week": 100, "linkedin_per_run": 15, "x_per_day": 15, "x_per_week": 100,
                 "notes_per_month": 5, "min_score": 55}
 # The same names as `kirti list --sort` (name, name-desc), plus what fits each page.
 SORTS = {"Posts": (("smart", "Needs you first"), ("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"),
@@ -548,7 +548,7 @@ def idea_list(ideas, filt="waiting", kind="all", query="", sort="score"):
 LI_SLOTS = ("08:00", "09:00", "10:00", "12:30")
 X_SLOTS = ("12:00", "18:00", "20:00", "21:30")
 # A number setting's range comes from kirti/settings.py; only its step lives here.
-STEP = {"write_min_score": 5, "net.linkedin_per_week": 5, "net.min_score": 5}
+STEP = {"write_min_score": 5, "net.linkedin_per_week": 5, "net.x_per_week": 5, "net.min_score": 5}
 # The network skill's limits aren't Kīrti settings (`kirti net-set` writes its network.toml): their ranges.
 NET_RANGES = {f"net.{key}": (lo, hi) for key, (lo, hi, _default) in CLI_NET_RANGES.items()}
 
@@ -575,7 +575,7 @@ def fields(sec, tools=(), val=lambda _key: ""):
          2: [("write_min_score", *step("write_min_score")), ("tool_gap_days", *step("tool_gap_days")),
              ("harvest_days", *step("harvest_days")), ("voice", "open", ()), ("tools_off", "set", tuple(tools))],
          3: [*[(f"net.{key}", *step(f"net.{key}")) for key in ("linkedin_per_day", "linkedin_per_week", "linkedin_per_run",
-                                                                 "x_per_day", "notes_per_month", "min_score")],
+                                                                 "x_per_day", "x_per_week", "notes_per_month", "min_score")],
              ("net.categories", "set", CATS)],
          4: [("private", "open", ())],
          5: [("x_handle", "text", ())]}

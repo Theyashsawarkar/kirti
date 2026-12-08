@@ -151,7 +151,7 @@ class Home(unittest.TestCase):
         people = [person("linkedin:a", "accepted"), person("linkedin:b"), person("linkedin:c", "hello", "recruiter")]
         st = M.stats([], people, [], {"linkedin_per_week": "bad"}, now=NOW)
         self.assertEqual(st["rate"], "67%")
-        self.assertEqual(st["cap"]["linkedin_per_week"], 80)
+        self.assertEqual(st["cap"]["linkedin_per_week"], 100)
         self.assertEqual([p["key"] for p in st["hello"]], ["linkedin:a"])
 
     def test_reach_series_spreads_readings_over_days(self):

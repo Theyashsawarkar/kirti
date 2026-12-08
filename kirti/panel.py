@@ -84,6 +84,35 @@ def spacer():
     return grow(Gtk.Box())
 
 
+class Fill(Gtk.Widget):
+    """A picture that fills the room it is given and never asks for its image's own size.
+
+    A Gtk.Picture's natural width is its image's width (can_shrink only lowers the minimum),
+    so a 2000 px cover made Home 6800 px wide: wider than the panel, which sway then can't show
+    (only the blur behind it). Height comes from set_size_request or the parent."""
+
+    __gtype_name__ = "KirtiFill"
+
+    def __init__(self, image, fit=Gtk.ContentFit.COVER):
+        super().__init__()
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self.pic = Gtk.Picture.new_for_filename(image)
+        self.pic.set_content_fit(fit)
+        self.pic.set_can_shrink(True)
+        self.pic.set_parent(self)
+
+    def do_measure(self, orientation, for_size):
+        return 0, 0, -1, -1
+
+    def do_size_allocate(self, width, height, baseline):
+        self.pic.allocate(width, height, baseline, None)
+
+    def do_dispose(self):
+        if self.pic is not None:
+            self.pic.unparent()
+            self.pic = None
+
+
 def click(w, fn):
     g = Gtk.GestureClick()
     g.connect("released", lambda *_a: fn())
@@ -577,10 +606,7 @@ class Plugin(Base):
         base.set_size_request(-1, height)
         base.set_overflow(Gtk.Overflow.HIDDEN)
         if image:
-            pic = Gtk.Picture.new_for_filename(image)
-            pic.set_content_fit(Gtk.ContentFit.COVER)
-            pic.set_can_shrink(True)
-            grow(pic, True, True)
+            pic = grow(Fill(image), True, True)
             base.append(pic)
             o.set_child(base)
             shade = Gtk.Box()
@@ -843,6 +869,7 @@ class Plugin(Base):
         for s in best:
             cov = self._cover(s.tool, 34, s.image, glyph=20, cls=("mini",))
             cov.set_size_request(34, 34)
+            cov.set_valign(Gtk.Align.CENTER)   # a 34 px square, never stretched to the row's height
             row = H(cov, grow(V(L(s.topic, "k-rowt", ellipsize=Pango.EllipsizeMode.END, max_width_chars=24),
                                 L(f"{s.tool} · {fmt_day(s.when())}", "k-tiny"), spacing=0)), L(k(s.reach()), "k-num"),
                     spacing=10, cls="k-bestrow")
@@ -1108,8 +1135,7 @@ class Plugin(Base):
         else:
             box.append(W(text, "k-ptext", chars=50))
         if s.image:
-            pic = Gtk.Picture.new_for_filename(s.image)
-            pic.set_content_fit(Gtk.ContentFit.CONTAIN)
+            pic = grow(Fill(s.image, Gtk.ContentFit.CONTAIN), True, False)
             pic.set_size_request(-1, 180)
             pic.add_css_class("k-img")
             box.append(pic)
@@ -1939,9 +1965,10 @@ class Plugin(Base):
     def _s_network(self):
         rows = [self._row(f"net.{key}", a, b, self._stepper(f"net.{key}", unit)) for key, a, b, unit in (
             ("linkedin_per_day", "LinkedIn requests a day", "a safe pace", "a day"),
-            ("linkedin_per_week", "LinkedIn requests a week", "LinkedIn warns near 100", "a week"),
+            ("linkedin_per_week", "LinkedIn requests a week", "the target: 100; LinkedIn warns past it", "a week"),
             ("linkedin_per_run", "LinkedIn requests a run", "one sitting of the network skill", "a run"),
-            ("x_per_day", "X follows a day", "", "a day"),
+            ("x_per_day", "X follows a day", "a safe pace", "a day"),
+            ("x_per_week", "X follows a week", "the target: 100", "a week"),
             ("notes_per_month", "Notes a month", "your plan's personalised invitations", "a month"),
             ("min_score", "Reach people scoring at least", "how well they fit your direction", ""))]
         cats = [c for c in self._val("net.categories").split(",") if c]

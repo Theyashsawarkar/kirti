@@ -4,7 +4,7 @@ The package is both the `kirti` command (kirti.cli) and a Vyom tool: Vyom
 imports this package and takes `Plugin`, which needs Vyom and GTK, so it is
 only defined when Vyom is the one loading it.
 """
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 try:  # Vyom is loading us
     import vyom as _vyom

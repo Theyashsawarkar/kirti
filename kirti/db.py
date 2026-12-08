@@ -67,6 +67,22 @@ CREATE TABLE IF NOT EXISTS ideas (
   created TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS blogs (
+  story        INTEGER PRIMARY KEY,       -- the story (posts.story) it's the long version of
+  slug         TEXT NOT NULL UNIQUE,      -- its page: <blog>/p/<slug>/
+  title        TEXT NOT NULL,
+  summary      TEXT NOT NULL,
+  category     TEXT NOT NULL,
+  tool         TEXT NOT NULL DEFAULT '',
+  body         TEXT NOT NULL,             -- Markdown
+  cover        TEXT NOT NULL DEFAULT '',  -- the story's image, copied in as its cover
+  state        TEXT NOT NULL DEFAULT 'draft', -- draft pushed live
+  url          TEXT NOT NULL DEFAULT '',
+  error        TEXT NOT NULL DEFAULT '',
+  published_at TEXT NOT NULL DEFAULT '',
+  created      TEXT NOT NULL,
+  updated      TEXT NOT NULL
+);
 """
 
 DEFAULTS = {
@@ -81,6 +97,7 @@ DEFAULTS = {
     "write_min_score": "60",       # the daily run writes only ideas scoring this or more
     "tool_gap_days": "14",         # days between two posts about one tool
     "tools_off": "",               # tools Kīrti doesn't post about (comma-separated)
+    "blog_repo": "~/personal/vanmaya",   # each story's blog post goes here first ('' = no blog posts)
 }
 
 
@@ -146,7 +163,7 @@ def _busy(fn, budget=None):
         pause = min(pause * 2, 0.5)
 
 
-VERSION = 2   # PRAGMA user_version once the schema and every migration below are in
+VERSION = 3   # PRAGMA user_version once the schema and every migration below are in
 
 COLUMNS = (   # added after the first release: (table, column, definition)
     ("posts", "story", "INTEGER NOT NULL DEFAULT 0"),             # 2026-12-02: stories

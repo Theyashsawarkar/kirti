@@ -27,7 +27,7 @@ and opens each one.
 
 > *Kīrti* (कीर्ति) is Sanskrit for renown: a good name, what people hear of you.
 
-**Status: 0.4.** Scheduling, publishing to LinkedIn, the writer, the reach
+**Status: 0.6.** Scheduling, blog-first publishing, LinkedIn, the writer, the reach
 tracker, the network board and the window work. X publishing is off until its
 recipe is fixed (post on X by hand); the phone (ekatva) and the bar capsule
 come next: see the [roadmap](#roadmap).
@@ -59,8 +59,17 @@ come next: see the [roadmap](#roadmap).
   link comes out of the post and goes in a reply under it.
 - **A slot the laptop slept through** isn't posted late at night: Kīrti
   moves it to the next free slot and tells you.
+- **Blog first.** Every story is also a blog post on your blog
+  ([Vāṅmaya](https://github.com/Theyashsawarkar/vanmaya), the `blog_repo`
+  setting): the whole story, with the problem, the fix and the code. When the
+  story's first post is due, Kīrti commits and pushes the blog post, waits
+  until its page answers, and only then posts on LinkedIn and X, which stay
+  short and direct and end with its link. A blog post that won't go live holds
+  the post and tells you. `kirti blog ID` shows it; `--body FILE` replaces it.
 - **The network.** The people you reached on LinkedIn and X, who accepted,
   and who to say hello to (you write that message yourself; Kīrti never does).
+  `kirti outreach --install` runs the network skill every day at 11:30, aiming
+  at about 100 new people a week on each site (15 a day).
 - **It writes them.** `kirti harvest` reads your public tool repos (new tags,
   the CHANGELOG's Unreleased notes, commits with a `Lesson:` line) and turns
   them into scored ideas, one per tool. `kirti write ID` has Claude Code
@@ -215,16 +224,17 @@ kirti ideas [words] [--state waiting|held|writing|written|dropped|all] [--sort s
 kirti drop ID… | kirti later ID… | kirti restore ID…   # restore checks a held idea again
 kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
 kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
-kirti outreach                    # today's outreach: the network skill in your browser, within your limits
+kirti blog ID [--body FILE]       # the story's blog post (it goes live before the story is posted); replace it
+kirti outreach [--install|--uninstall] # today's outreach: the network skill in your browser, within your limits
 kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
-                                  # x_per_day, notes_per_month, min_score, categories
+                                  # x_per_day, x_per_week, notes_per_month, min_score, categories
 kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
 kirti import [--network CSV]      # the network skill's ledger (contacted.csv)
 kirti import --folder DIR [--topic T] [--tool T] [--kind K] [--linkedin STATE@WHEN[@sched]] [--x STATE@WHEN[@sched]]
                                   # a post made by hand before Kīrti (linkedin.txt / x.txt and its image)
 kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, late_grace_hours,
                                   # harvest_days, write_min_score, tool_gap_days, tools_off, x_handle, github_owner,
-                                  # repos (`kirti set --help` lists each one's range)
+                                  # repos, blog_repo (`kirti set --help` lists each one's range)
 kirti doctor                      # check what Kīrti needs (the window's Settings → Accounts reads it)
 ```
 

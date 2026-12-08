@@ -314,6 +314,34 @@ def auto_timer(install=True):
         print("the daily run is off")
 
 
+OUTREACH_AT = "11:30"         # the daily outreach, after the daily run (10:30) has written
+OUTREACH_TIMEOUT_MIN = 200    # cmd_outreach stops claude at 3 h; the unit only stops a run that hung past that
+
+
+def outreach_timer(install=True):
+    """kirti-outreach.timer: the network skill every day (or when the laptop wakes after its time), within
+    network.toml's limits, so about a day's share of the week's target goes out daily."""
+    u = paths.units_dir()
+    if install:
+        _write(u / "kirti-outreach.service",
+               "[Unit]\nDescription=Kīrti: today's outreach (the network skill, within your limits)\n\n"
+               f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} outreach\nTimeoutStartSec={OUTREACH_TIMEOUT_MIN}min\n")
+        _write(u / "kirti-outreach.timer", "[Unit]\nDescription=Kīrti: the daily outreach\n\n[Timer]\n"
+               f"OnCalendar=*-*-* {OUTREACH_AT}:00\nPersistent=true\nRandomizedDelaySec=20min\n\n"
+               "[Install]\nWantedBy=timers.target\n")
+        _systemctl("daemon-reload")
+        r = _systemctl("enable", "--now", "kirti-outreach.timer")
+        if r.returncode != 0:
+            raise ArmError(f"systemctl couldn't start the daily outreach: {(r.stderr or '').strip()}")
+        print(f"the daily outreach is on ({OUTREACH_AT})")
+    else:
+        _systemctl("disable", "--now", "kirti-outreach.timer")
+        for n in ("kirti-outreach.timer", "kirti-outreach.service"):
+            (u / n).unlink(missing_ok=True)
+        _systemctl("daemon-reload")
+        print("the daily outreach is off")
+
+
 def disarm(pid, kinds=("publish", "notice")):
     """Stop and remove this post's timers (or only those `kinds`). Raises DisarmError when systemctl
     fails (the unit files are removed anyway, so the timer won't come back after a reboot)."""

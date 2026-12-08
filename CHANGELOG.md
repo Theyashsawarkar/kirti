@@ -2,6 +2,15 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.6.0 (2026-12-08)
+
+- **Blog first.** The writer drafts a blog post with every story (500 to 1500 words, a category of the blog's, links only to the tool and your repos), and the LinkedIn and X posts become short and direct (LinkedIn under 1200 characters) and end with the blog post's link. When the story's first version is due, Kīrti writes the post into the blog repo (`blog_repo`, default ~/personal/vanmaya), builds it, commits, pushes, and waits until its page answers; only then is anything clicked. A blog post that won't go live holds that version and tells you; the other version finds it live and doesn't push again. A post the blog's builder refuses is held when it's written. `kirti blog ID` shows it, `--body FILE` replaces it while it's a draft; `kirti show` names it. Stories without a blog repo work as before.
+- **The network grows every day.** `kirti outreach --install`: the network skill daily at 11:30 (a systemd timer), told to use the day's whole allowance on LinkedIn and X. New limits: about 100 new people a week on each site, 15 a day (`linkedin_per_week` 100, `linkedin_per_day` 15, new `x_per_week` 100, `x_per_day` 15), editable in Settings.
+
+## 0.5.1 (2026-12-07)
+
+- Fix: the window opened as a blank blur when a post had a real-size cover. A picture asked for its image's own width (2000 px), Home grew to 6800 px, wider than the panel, and sway showed nothing. Covers now fill the room they're given (`Fill`), the Best posts thumbnail stays a small square, and the demo store makes a full-size cover so `scripts/ui_walk.sh` measures one.
+
 ## 0.5.0 (2026-12-07)
 
 An agni-pariksha (four perfectionist reviewers: UI/UX, code, robustness, security, then a tester who tried to break it) ran ten rounds until all five signed off on one commit: 186 problems fixed, with tests (47 → 264).

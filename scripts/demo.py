@@ -18,7 +18,26 @@ if paths.data_dir().resolve() == real.resolve():
     sys.exit("demo.py: set XDG_DATA_HOME to a throwaway folder first (and KIRTI_NO_REAL_LEDGER=1)")
 
 con = db.connect()
-img = os.environ.get("DEMO_IMAGE", "")
+
+
+def big_cover():
+    """A made-up 2000 x 1047 cover (a plain gradient), the size real covers are: the window must
+    fit it, not grow to it (a real cover once made Home 6800 px wide and the panel blank)."""
+    import struct
+    import zlib
+    w, h = 2000, 1047
+    rows = b"".join(b"\0" + bytes(v for x in range(w) for v in (40 + x * 60 // w, 44 + y * 30 // h, 70 + x * 80 // w))
+                    for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + \
+        chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b"")
+    out = paths.data_dir() / "demo-cover.png"
+    out.write_bytes(png)
+    return str(out)
+
+
+img = os.environ.get("DEMO_IMAGE") or big_cover()
 now = datetime.now().replace(minute=0, second=0, microsecond=0)
 
 
@@ -62,7 +81,7 @@ story("Panels that never cover each other", "vyom", "release",
       "🪟 Vyom 0.13: a panel you open keeps the keyboard, however slow its first frame.", "posted", "posted",
       at(-1, 9), at(-1, 20),
       reach=((1210, 39, 5, 2, [[1, 260], [24, 1210]]), (640, 21, 2, 3, [[1, 300], [20, 640]])),
-      source={"repo": "vyom", "tag": "v0.13.0"})
+      image=img, source={"repo": "vyom", "tag": "v0.13.0"})
 story("Root and secrets from the phone", "ekatva", "release",
       "🔐 My AI agent asked for root while I was away from my laptop. I approved it from my phone, with my fingerprint.\n\n"
       "That's ekatva 1.0 nightly: the open-source link between my Linux laptop and my Android phone, built so AI agents can "

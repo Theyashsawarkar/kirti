@@ -16,7 +16,7 @@ echo '["Made-up answer: nothing was sent."]' > "$FAKE_DRAFT"
 mkdir -p "$t/bin" "$t/units" "$t/network"
 # a made-up network config and ledger: never the user's own
 export KIRTI_NETWORK_TOML=$t/network.toml
-printf 'data_dir = "%s/network"\ninterests = ["Node.js", "System design"]\ncategories = ["founder", "recruiter", "engineer", "community"]\nlinkedin_per_day = 20\nlinkedin_per_week = 80\nmin_score = 55\n' "$t" > "$KIRTI_NETWORK_TOML"
+printf 'data_dir = "%s/network"\ninterests = ["Node.js", "System design"]\ncategories = ["founder", "recruiter", "engineer", "community"]\nlinkedin_per_day = 15\nlinkedin_per_week = 100\nmin_score = 55\n' "$t" > "$KIRTI_NETWORK_TOML"
 printf 'ts,platform,key,profile,name,headline,company,category,score,action,note,status,why\n2026-12-03T10:00:00,linkedin,linkedin:zara-made-up,https://www.linkedin.com/in/zara-madeup-000/,Zara Madeup,CTO at a made-up startup,Nowhere,founder,80,connect,,sent,made up\n' > "$t/network/contacted.csv"
 # `kirti` in the window's subprocesses: this checkout, never an installed one
 printf '#!/bin/sh\nexec python3 %s/bin/kirti "$@"\n' "$here" > "$t/bin/kirti"; chmod +x "$t/bin/kirti"
