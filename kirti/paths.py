@@ -34,9 +34,11 @@ def cache_dir():
 
 
 def user_bin_on_path():
-    """systemd timers run with a bare PATH (no ~/.local/bin), where sutradhar and claude live:
-    add it at the end, so anything already on PATH still comes first."""
-    bin_ = str(Path.home() / ".local" / "bin")
-    parts = os.environ.get("PATH", "").split(os.pathsep)
-    if bin_ not in parts:
-        os.environ["PATH"] = os.pathsep.join([*filter(None, parts), bin_])
+    """systemd timers run with a bare PATH: no ~/.local/bin (sutradhar, claude, vishvakarma) and no
+    Homebrew (gh). Add the ones that exist at the end, so anything already on PATH still comes first."""
+    extra = [Path.home() / ".local" / "bin", Path("/home/linuxbrew/.linuxbrew/bin"), Path.home() / ".linuxbrew" / "bin"]
+    parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    for d in extra:
+        if str(d) not in parts and (d.is_dir() or d == extra[0]):
+            parts.append(str(d))
+    os.environ["PATH"] = os.pathsep.join(parts)

@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.6.2 (2026-12-08)
+
+- Fix: the daily run thought every repo was private and wrote nothing, because `gh` lives in Homebrew (/home/linuxbrew/.linuxbrew/bin), also missing from a timer's PATH. Kīrti now adds Homebrew's bin too, when it exists.
+
 ## 0.6.1 (2026-12-08)
 
 - Fix: the daily timers couldn't find sutradhar (and on some machines claude): systemd runs them with a PATH that has no ~/.local/bin, so a timed post, the reach check and outreach would fail with "sutradhar isn't installed". Kīrti now adds ~/.local/bin to the end of its PATH when it starts.
