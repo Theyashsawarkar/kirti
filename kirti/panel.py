@@ -1049,7 +1049,7 @@ class Plugin(Base):
             for m, s in enumerate(lst[a:a + self.per["Posts"]]):
                 grid.attach(self._story_card(s, a + m), m % 3, m // 3, 1, 1)
             fill(grid, len(lst) - a, 3)
-            return self._paged(grid, "Posts", len(lst))
+            return grid
         if lst:
             content = self._listing(cards)
         else:
@@ -1409,8 +1409,6 @@ class Plugin(Base):
         a = self._page_start("Network") if c == self.ncol else 0   # the pages turn in the column you're in
         for m, p in enumerate(people[a:a + self.per["Network"]]):
             col.append(self._bcard(p, c, a + m))
-        if len(people) > self.per["Network"]:
-            col.append(self._pager("Network", len(people), a, c))
         return col
 
     def _board(self, cols, heads):
@@ -1607,7 +1605,7 @@ class Plugin(Base):
             for m, i in enumerate(lst[a:a + self.per["Ideas"]]):
                 grid.attach(self._idea_card(i, a + m), m % 4, m // 4, 1, 1)
             fill(grid, len(lst) - a, 4)
-            return self._paged(grid, "Ideas", len(lst))
+            return grid
         if lst:
             content = self._listing(cards)
         elif self.query["Ideas"]:
@@ -2421,35 +2419,6 @@ class Plugin(Base):
         per = max(1, self.per[tab])
         return self.cur[tab] // per * per
 
-    def _paged(self, grid, tab, total):
-        """A list's page of cards, with the pager under it when there's more than one page."""
-        if total <= self.per[tab]:
-            return grid
-        return V(grid, self._pager(tab, total, self._page_start(tab)), spacing=self.GAPS[tab])
-
-    def _pager(self, tab, total, start, col=None):
-        """Page 2 of 15, with ‹ › (Ctrl+b / Ctrl+f turn the page)."""
-        per = max(1, self.per[tab])
-        page, pages = start // per + 1, (total + per - 1) // per
-        def turn(d):
-            if col is not None and col != self.ncol:
-                self.ncol, self.cur[tab] = col, 0
-            self.v_page(1, "+1" if d > 0 else "-1")
-        prev, nxt = Gtk.Button(label="‹"), Gtk.Button(label="›")
-        prev.connect("clicked", lambda *_a: turn(-1))
-        nxt.connect("clicked", lambda *_a: turn(1))
-        for b in (prev, nxt):
-            b.set_focusable(False)
-            b.set_cursor_from_name("pointer")
-        prev.set_sensitive(page > 1)
-        nxt.set_sensitive(page < pages)
-        prev.set_tooltip_text("The previous page (Ctrl+b)")
-        nxt.set_tooltip_text("The next page (Ctrl+f)")
-        shown = f"{start + 1}–{min(total, start + per)} of {total}"
-        row = H(prev, L(f"Page {page} of {pages}", "k-pagen"), L(shown, "k-tiny"), nxt, spacing=10, cls="k-pager")
-        row.set_halign(Gtk.Align.CENTER)
-        return row
-
     def v_page(self, n, arg):
         """Ctrl+f / Ctrl+b: the next or previous page; the cursor keeps its place on the page."""
         if self.data is None or self.tab not in self.per or self.sheet:
@@ -2494,12 +2463,9 @@ class Plugin(Base):
         # a row's pitch from where the rows really are (a card's frame and margins included), else its height
         pitch = (rows_at[-1] - first) / (len(rows_at) - 1) if len(rows_at) > 1 else max(h for _y, h in tops) + gap
         card = pitch - gap
-        total = len(self._columns()[self.ncol]) if tab == "Network" else len(self._items())
         def fit(space):
             return max(1, int((space - first - card) // pitch) + 1)
         rows = fit(room)
-        if total > rows * cols:   # a pager under the cards takes room of its own
-            rows = fit(room - 44 - gap)
         per = rows * cols
         if per != self.per[tab]:
             self.per[tab] = per

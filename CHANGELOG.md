@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.12.1 (2026-12-10)
+
+- **No pager.** A list is only its cards: the pager under it is gone, and its room goes to one more row of cards. Ctrl+F / Ctrl+B (PgDn / PgUp) still turn the page, and j / k past the last card still go on to the next.
+
 ## 0.12.0 (2026-12-10)
 
 - **Pages that fill the panel.** Posts, Network and Ideas show a page of cards at a time, as many as the panel has room for (measured from the laid-out page, and again when it goes full screen or back), so a full-screen Network column holds 11 people, not 6. Under the cards, a pager says where you are, "Page 2 of 337 · 6–10 of 1681", with ‹ › to turn it. Show more and Show earlier are gone.

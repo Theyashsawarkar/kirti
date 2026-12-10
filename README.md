@@ -207,7 +207,7 @@ the palette).
 | `H` / `L` | The previous / next section of this page, the row under the tabs: Posts' All, Needs you, Coming up, Posted, Skipped; Ideas' filters; Network's kinds; Home's month; Settings' sections; in a post, its LinkedIn and X versions |
 | `v` | Switch LinkedIn / X: a post's other version, or Network's board |
 | `b` | In a post: act on this version or both |
-| `Ctrl+F` / `Ctrl+B` | Show the next / previous page of a list (Posts, Network, Ideas; also `PgDn` / `PgUp`). A page holds as many cards as the panel has room for, and says where you are: Page 2 of 15 |
+| `Ctrl+F` / `Ctrl+B` | Show the next / previous page of a list (Posts, Network, Ideas; also `PgDn` / `PgUp`). A page holds as many cards as the panel has room for |
 | `Esc` | Go back one step: close the sheet (Settings while editing: discard changes), or leave a screen Home opened, back on the same tile; with nowhere to go back to, close the panel |
 | `o`, `Space o o` | Open the post's link or the person's profile (only LinkedIn and X links open); a written idea: its story |
 | `/` | Search this page anew (`Ctrl+U` clears the search while typing; `Esc` keeps it) |
