@@ -22,7 +22,7 @@ import tomllib
 from datetime import date, timedelta
 from pathlib import Path
 
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango
 from vyom import Hint, ui
 from vyom import Plugin as Base
 
@@ -99,13 +99,26 @@ class Fill(Gtk.Widget):
         self.pic = Gtk.Picture.new_for_filename(image)
         self.pic.set_content_fit(fit)
         self.pic.set_can_shrink(True)
+        if fit == Gtk.ContentFit.CONTAIN:
+            self.pic.set_overflow(Gtk.Overflow.HIDDEN)
+            self.pic.add_css_class("k-pic")
         self.pic.set_parent(self)
 
     def do_measure(self, orientation, for_size):
         return 0, 0, -1, -1
 
     def do_size_allocate(self, width, height, baseline):
-        self.pic.allocate(width, height, baseline, None)
+        if self.pic.get_content_fit() != Gtk.ContentFit.CONTAIN:
+            self.pic.allocate(width, height, baseline, None)
+            return
+        # The whole picture: the Picture gets exactly the picture's shape, centred, so its rounded
+        # corners (.k-pic) are the picture's own, not an empty letterbox's.
+        ar = self.pic.get_paintable().get_intrinsic_aspect_ratio() if self.pic.get_paintable() else 0
+        w, h = width, height
+        if ar > 0:
+            w, h = (width, int(width / ar)) if width / ar <= height else (int(height * ar), height)
+        t = Gsk.Transform().translate(Graphene.Point().init((width - w) / 2, (height - h) / 2))
+        self.pic.allocate(max(w, 1), max(h, 1), -1, t)
 
     def do_dispose(self):
         if self.pic is not None:
@@ -595,8 +608,10 @@ class Plugin(Base):
         b.set_tooltip_text(f"{SN[site]}: {WORD.get(st, st)}")
         return b
 
-    def _cover(self, tool, height, image="", glyph=96, cls=()):
-        """A cover: the post's own image if it has one, else the tool's colour with its logo."""
+    def _cover(self, tool, height, image="", glyph=96, cls=(), whole=None):
+        """A cover: the post's own image if it has one, else the tool's colour with its logo.
+        whole=(top, bottom): the whole image is shown (never cropped), between those margins (a card's
+        badges above it and its title below it)."""
         o = Gtk.Overlay()
         base = Gtk.Box()
         base.add_css_class("k-cover")
@@ -606,12 +621,19 @@ class Plugin(Base):
         base.set_size_request(-1, height)
         base.set_overflow(Gtk.Overflow.HIDDEN)
         if image:
-            pic = grow(Fill(image), True, True)
+            pic = grow(Fill(image, Gtk.ContentFit.CONTAIN if whole else Gtk.ContentFit.COVER), True, True)
+            if whole:
+                pic.set_margin_top(whole[0])
+                pic.set_margin_bottom(whole[1])
+                pic.set_margin_start(12)
+                pic.set_margin_end(12)
+                base.add_css_class("pic")   # plain graphite around it: no tool glow, no shade on the picture
             base.append(pic)
             o.set_child(base)
-            shade = Gtk.Box()
-            shade.add_css_class("k-shade")
-            o.add_overlay(shade)
+            if not whole:
+                shade = Gtk.Box()
+                shade.add_css_class("k-shade")
+                o.add_overlay(shade)
         else:
             o.set_child(base)
             _, lg = art.look(tool)
@@ -992,7 +1014,7 @@ class Plugin(Base):
 
     def _story_card(self, s, i):
         st = s.state()
-        cov = self._cover(s.tool, 168, s.image, glyph=86)
+        cov = self._cover(s.tool, 168, s.image, glyph=86, whole=(44, 78))
         top = H(self._badge("linkedin", s.v.get("linkedin")), self._badge("x", s.v.get("x")), spacing=6)
         top.append(spacer())
         top.append(L(s.tool, "k-covertool"))

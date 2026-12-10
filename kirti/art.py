@@ -40,6 +40,7 @@ def css_for(tools):
         c, _ = look(t)
         out.append(f".tc-{cls(t)} {{ background-image: radial-gradient(circle at 0% 0%, alpha({c}, 0.55), transparent 70%),"
                    f" linear-gradient(160deg, alpha({c}, 0.16), #0c0c10); }}")
+    out.append(".k-cover.pic { background-image: none; background-color: #0c0c10; }")   # a whole picture sits on graphite
     return "\n".join(out)
 
 

@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.10.1 (2026-12-10)
+
+- Fix: a post's own picture (a wide 16:9 cover from a brief) was cropped on its card in Posts, and the badges and title covered its edges. Cards now show the whole picture, between the badges and the title, with rounded corners.
+
 ## 0.10.0 (2026-12-10)
 
 - **A hello to everyone who accepts.** Each daily outreach first finds who accepted your requests (your newest LinkedIn connections, matched against the ledger) and sends each one a short, personal message: thanks, and one true line about their post, product or role. Never a job or referral ask, a link or the same text twice; checked by the network skill's `net.py hello` before it's logged; once per person; at most `hellos_per_day` a day (default 10, in Settings → Network and `kirti net-set`). Needs vishvakarma 0.12.0's network skill.
