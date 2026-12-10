@@ -116,7 +116,8 @@ def problems(b, cats):
         errs.append(f"the blog post is {words} words; keep it under {MAX_WORDS}")
     if re.search(r"^\+\+\+\s*$", b["body"], re.MULTILINE):
         errs.append("the blog body can't contain a '+++' line (it ends the front matter)")
-    if re.search(r"^# ", b["body"], re.MULTILINE):
+    prose = re.sub(r"(?ms)^(```|~~~).*?^\1[^\n]*$", "", b["body"])   # a '# ' in a code block is a comment
+    if re.search(r"^# ", prose, re.MULTILINE):
         errs.append("the blog body has no '# ' title line: the title is shown above it; use '## ' for sections")
     return errs
 

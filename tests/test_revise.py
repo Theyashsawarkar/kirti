@@ -2,7 +2,7 @@
 Made-up words only; the blog is test_blog's made-up repo with a bare remote."""
 import json
 
-from test_blog import BLOGGED, BlogEnv
+from test_blog import BLOGGED, BODY, BlogEnv
 
 from kirti import blog, db
 
@@ -92,3 +92,13 @@ class Revise(BlogEnv):
         self.assertIn("What really broke", b["body"])
         text = (self.blog / "posts" / "how-demo-stopped-breaking.md").read_text()
         self.assertIn("date = 2026-01-02", text)
+
+
+class TitleLine(BlogEnv):
+    def test_a_comment_in_a_code_block_isnt_a_title(self):
+        ok = BODY + "\n```sh\n# start the socket\ndemo --switch\n```\n"
+        self.assertEqual(blog.problems({"title": "T", "summary": "S", "category": "linux", "body": ok},
+                                       {"linux": ""}), [])
+        bad = "# A title\n\n" + BODY
+        self.assertTrue(any("title line" in e for e in blog.problems(
+            {"title": "T", "summary": "S", "category": "linux", "body": bad}, {"linux": ""})))

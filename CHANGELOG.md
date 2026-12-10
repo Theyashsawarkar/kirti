@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.9.1 (2026-12-10)
+
+- Fix: a `# ` comment in a blog post's code block (a shell comment) was taken for a title line, and the story was held.
+
 ## 0.9.0 (2026-12-10)
 
 - **Changes in words.** `kirti revise ID "what to change"`: Kīrti's writer changes only what you ask, reading the story's own brief or repo and its facts, and every text goes through the same checks as a new story (links, lengths, the private list, the blog build). A scheduled version keeps its slot; a skipped, held, failed or draft one is scheduled again, so a veto plus a change request is one step (`--keep` leaves it as it is). `--blog` lets it change the blog post too: one that's already out is updated in place, with the same link and its first date.
