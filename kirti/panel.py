@@ -839,9 +839,16 @@ class Plugin(Base):
         return self._door(box, lambda: self._drill("Posts", filt="posted", sort="reach"), 1,
                           "Posted, by reach (a day on the chart opens that day's posts)")
 
+    def _ask(self, question, action, **kw):
+        """Vyom's confirm dialog, with its button's name and tone; an older Vyom takes only the question."""
+        try:
+            self.confirm(question, action, **kw)
+        except TypeError:
+            self.confirm(question, action)
+
     def _track(self):
-        self.confirm("Read reach now? Kīrti opens your own LinkedIn and X pages in your browser, read-only.",
-                     lambda: self._do("track"))
+        self._ask("Read reach now? Kīrti opens your own LinkedIn and X pages in your browser, read-only.",
+                  lambda: self._do("track"), yes="Read reach")
 
     def _funnel_card(self, st):
         since = dt(st["since"]).strftime("%-d %b") if st["since"] else ""
@@ -1207,16 +1214,18 @@ class Plugin(Base):
         tg = self._targets(s)
         ids = [p["id"] for p in tg]
         names = " and ".join(SN[p["site"]] for p in tg)
+        topic = s.topic if len(s.topic) <= 90 else s.topic[:88].rstrip() + "…"
         if what == "approve":
             self._do("approve", *ids)
         elif what == "move":
             for i in ids:
                 self._do("move", i, "--at", "next")
         elif what == "now":
-            self.confirm(f"Post {names} now?", lambda: [self._do("publish", i, "--force") for i in ids])
+            self._ask(f"Post it on {names} now?", lambda: [self._do("publish", i, "--force") for i in ids], yes="Post now",
+                      detail=f"“{topic}” goes out in your browser right away, instead of at its slot.")
         elif what == "again":
-            self.confirm(f"Post {names} again? Look on the site first: if it went out, this posts it twice.",
-                         lambda: [self._do("publish", i, "--again") for i in ids])
+            self._ask(f"Post {names} again? Look on the site first: if it went out, this posts it twice.",
+                      lambda: [self._do("publish", i, "--again") for i in ids], yes="Post again", danger=True)
         elif what == "byhand":
             p = next((p for p in tg if p["site"] == "x"), None)
             if p:
@@ -1228,12 +1237,13 @@ class Plugin(Base):
             if odd:   # it may not be out: say each version's state before marking it
                 states = " and ".join(f"{SN[p['site']]} ({'may be posted' if p['state'] == 'unsure' else p['state']})"
                                       for p in tg)
-                self.confirm(f"Mark {states} as posted? Only if {'they are' if len(tg) > 1 else 'it is'} on your "
-                             "profile.", lambda: self._do("mark-posted", *ids))
+                self._ask(f"Mark {states} as posted? Only if {'they are' if len(tg) > 1 else 'it is'} on your "
+                          "profile.", lambda: self._do("mark-posted", *ids), yes="Mark posted")
             else:
                 self._do("mark-posted", *ids)
         elif what == "skip":
-            self.confirm(f"Skip {names}? {'Neither will' if len(ids) > 1 else 'It won’t'} go out.", lambda: self._do("skip", *ids))
+            self._ask(f"Skip it on {names}?", lambda: self._do("skip", *ids), yes="Skip", danger=True,
+                      detail=f"“{topic}” won’t go out there. You can bring it back from Skipped.")
         elif what == "restore":
             for i in ids:
                 self._do("move", i, "--at", "draft")
@@ -1440,8 +1450,8 @@ class Plugin(Base):
         if not left:
             self._say("Nothing left to send: today's or this week's limit is used up", "bad", 5)
             return
-        self.confirm(f"Run today's outreach? Up to {left} LinkedIn requests in your browser, and X follows.",
-                     lambda: self._do("outreach"))
+        self._ask(f"Run today's outreach? Up to {left} LinkedIn requests in your browser, X follows, and a hello "
+                  "to who accepted.", lambda: self._do("outreach"), yes="Run outreach")
 
     def v_outreach(self, _n, _a):
         self._outreach()
@@ -2323,12 +2333,13 @@ class Plugin(Base):
     def _edit_held(self, res, pid, text):
         """Saved but held (the check found something private or secret): you may say it's fine."""
         if not isinstance(res, Exception) and res.returncode == 1 and "and held" in (res.stdout or ""):
-            self.confirm(f"#{pid} was saved but held: the check found something private or secret. Save it anyway "
-                         "(you looked: it's fine)?", lambda: self._do("edit", pid, "--text", "-", "--force", stdin=text))
+            self._ask(f"Save #{pid} anyway?", lambda: self._do("edit", pid, "--text", "-", "--force", stdin=text),
+                      detail="It was saved but held: the check found something private or secret. Only if you looked "
+                             "and it's fine.", yes="Save anyway", danger=True)
 
     def _edit_discard(self):
         if self._edit_changed():
-            self.confirm("Discard your changes to the text?", self._edit_close)
+            self._ask("Discard your changes to the text?", self._edit_close, yes="Discard", danger=True)
         else:
             self._edit_close()
 

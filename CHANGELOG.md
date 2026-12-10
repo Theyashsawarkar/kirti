@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.10.3 (2026-12-10)
+
+- Every question the window asks before acting (Post now, Skip, Post again, Mark posted, Read reach, Run outreach, Save anyway, Discard) is Vyom 0.14's dialog in the middle of the panel, with the post named and its button saying what it does; Skip, Post again, Save anyway and Discard are red. With an older Vyom it asks as before.
+
 ## 0.10.2 (2026-12-10)
 
 - Fix: while a post was being published (Post now, or its slot), the Posts page went blank: there was no icon for "posting". It has one now, and a state without an icon shows a plain dot instead of breaking the page.
