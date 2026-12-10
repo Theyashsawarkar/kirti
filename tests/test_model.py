@@ -278,3 +278,19 @@ class Icons(unittest.TestCase):
         for st in ("draft", "held", "scheduled", "posting", "posted", "failed", "skipped", "unsure"):
             self.assertIn(st, icons.P, st)
         self.assertIn("<circle", icons._file("some-new-state", "text").read_text())
+
+
+class When(unittest.TestCase):
+    def test_a_slot_said_as_a_person_says_it(self):
+        now = datetime(2026, 12, 10, 16, 0)   # a Thursday
+        cases = {datetime(2026, 12, 10, 20, 0): "today, in 4 h",
+                 datetime(2026, 12, 11, 9, 0): "tomorrow",
+                 datetime(2026, 12, 13, 9, 0): "in 3 days, this week",
+                 datetime(2026, 12, 15, 9, 0): "in 5 days, next week",
+                 datetime(2026, 12, 23, 9, 0): "in 13 days",
+                 datetime(2027, 1, 5, 9, 0): "next month, in 26 days",
+                 datetime(2026, 12, 9, 9, 0): ""}
+        for d, want in cases.items():
+            self.assertEqual(M.when_words(d, now), want, d)
+        self.assertEqual(M.when_line(datetime(2026, 12, 15, 9, 0), now), "in 5 days, next week · Tue 15 Dec")
+        self.assertEqual(M.slot_short(datetime(2026, 12, 15, 9, 0)), "Tue 15 Dec 09:00")

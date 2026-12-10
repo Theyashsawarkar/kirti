@@ -41,7 +41,6 @@ from .model import (
     dt,
     fmt_day,
     fmt_when,
-    in_h,
     k,
     metrics,
     vstate,
@@ -590,7 +589,7 @@ class Plugin(Base):
             box.append(row)
         return box
 
-    def _badge(self, site, p, compact=False):
+    def _badge(self, site, p, compact=False, time_only=False):
         """A version as a small pill: its site, a state icon, and its time or reach."""
         b = Gtk.Box(spacing=4)
         b.add_css_class("k-vb")
@@ -603,7 +602,8 @@ class Plugin(Base):
         b.append(icon(st, 13))
         m = metrics(p)
         text = k(m["views"]) if m.get("views") is not None and p["state"] == "posted" else \
-            (dt(p["slot"]).strftime("%a %H:%M") if st in ("soon", "scheduled") and p["slot"] and not compact else "")
+            ((f"{dt(p['slot']):%H:%M}" if time_only else M.slot_pill(dt(p["slot"])))
+             if st in ("soon", "scheduled") and p["slot"] and not compact else "")
         if text:
             b.append(L(text, "k-vbt"))
         b.set_tooltip_text(f"{SN[site]}: {WORD.get(st, st)}")
@@ -1025,14 +1025,18 @@ class Plugin(Base):
 
     def _story_card(self, s, i):
         st = s.state()
-        # Every card the same height, a third of the page: never stretched by a picture (a lone row once
-        # grew one card to the whole page) nor squeezed so the picture is a sliver.
-        h = max(200, int(self.height * self.scale - 104 - 64) // 3 - 12)
+        # Every card the same height, from its width (a third of the page's): never stretched by a picture
+        # (a lone row once grew one card to the whole page) nor squeezed so the picture is a sliver.
+        h = max(200, int((self.width * self.scale - 48 - 24) / 3 * 0.6))   # from the card's width: the picture stays big
         cov = self._cover(s.tool, h, s.image, glyph=86, whole=(44, 78))
         cov.set_vexpand(False)
-        top = H(self._badge("linkedin", s.v.get("linkedin")), self._badge("x", s.v.get("x")), spacing=6)
+        li, x = s.v.get("linkedin"), s.v.get("x")
+        waiting = ("soon", "scheduled")   # both pills show a time: the second says only its hour on the same day
+        same = bool(li and x and vstate(li) in waiting and vstate(x) in waiting and li["slot"] and x["slot"]
+                    and li["slot"][:10] == x["slot"][:10])
+        top = H(self._badge("linkedin", li), self._badge("x", x, time_only=same), spacing=6)
         top.append(spacer())
-        top.append(L(s.tool, "k-covertool"))
+        top.append(L(s.tool, "k-covertool", ellipsize=Pango.EllipsizeMode.END, max_width_chars=14))
         top.set_valign(Gtk.Align.START)
         top.set_margin_top(10)
         top.set_margin_start(10)
@@ -1042,7 +1046,7 @@ class Plugin(Base):
         sub = s.needs_line()
         line = H(icon(sub[0], 12), L(sub[1], "k-coversub", ellipsize=Pango.EllipsizeMode.END), spacing=5) if sub else \
             H(icon("eye", 12, "text"), L(f"{k(reach)} reach", "k-coversub"), spacing=5) if reach else \
-            L(s.outside_line() or (f"next {in_h(s.next_at())}" if s.next_at() else ""), "k-coversub")
+            L(s.outside_line() or M.when_line(s.next_at()), "k-coversub")
         bottom = V(L(s.topic, "k-covertitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30),
                    line, spacing=4)
         bottom.set_valign(Gtk.Align.END)
@@ -1072,8 +1076,8 @@ class Plugin(Base):
         for x in SITES:
             p = s.v.get(x)
             sub = (k(metrics(p).get("views")) + " reach" if p and metrics(p).get("views") else
-                   "by hand · " + dt(p["slot"]).strftime("%a %H:%M") if M.by_hand(p) and p["slot"] else
-                   dt(p["slot"]).strftime("%a %H:%M") if p and p["slot"] and p["state"] != "posted" else
+                   "by hand · " + M.slot_short(dt(p["slot"])) if M.by_hand(p) and p["slot"] else
+                   M.slot_short(dt(p["slot"])) if p and p["slot"] and p["state"] != "posted" else
                    WORD.get(vstate(p), "").split(":")[0] if p else "no version")
             mark = L(SG[x], "k-sm", "big", f"k-{'li' if x == 'linkedin' else 'x'}", xalign=0.5)
             mark.set_valign(Gtk.Align.CENTER)

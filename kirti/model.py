@@ -65,6 +65,47 @@ def in_h(d, now=None):
     return f"in {round(h)} h" if h < 24 else f"in {round(h / 24)} d"
 
 
+def slot_short(d):
+    """A slot as a pill says it: "Tue 15 Dec 09:00" (the day, the date and the time)."""
+    return f"{d:%a %-d %b %H:%M}" if d else ""
+
+
+def slot_pill(d):
+    """A slot on a card's small pill: "16 Dec 09:00" (the card's line gives the weekday)."""
+    return f"{d:%-d %b %H:%M}" if d else ""
+
+
+def when_words(d, now=None):
+    """When a slot comes, as a person says it: "today, in 3 h", "tomorrow", "in 4 days, this week",
+    "in 5 days, next week", "in 13 days", "next month, in 23 days". "" once it's past."""
+    if not d:
+        return ""
+    now = now or datetime.now()
+    n = (d.date() - now.date()).days
+    if n < 0 or (n == 0 and d < now):
+        return ""
+    if n == 0:
+        h = (d - now).total_seconds() / 3600
+        return "today, within the hour" if h < 1 else f"today, in {round(h)} h"
+    if n == 1:
+        return "tomorrow"
+    week, this = d.isocalendar()[:2], now.isocalendar()[:2]
+    if week == this:
+        return f"in {n} days, this week"
+    if (d - timedelta(days=7)).isocalendar()[:2] == this:
+        return f"in {n} days, next week"
+    nxt = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+    if (d.year, d.month) == nxt and n >= 14:
+        return f"next month, in {n} days"
+    return f"in {n} days"
+
+
+def when_line(d, now=None):
+    """A card's line for its next slot: "in 5 days, next week · Tue 15 Dec"."""
+    w = when_words(d, now)
+    return f"{w} · {fmt_day(d)}" if w else ""
+
+
 def ago(d, now=None):
     if not d:
         return ""
@@ -228,7 +269,7 @@ class Story:
         if p is None:
             return ""
         where = "in LinkedIn's scheduler" if p["scheduler"] == "linkedin" else "yours to post"
-        return f"{where} · {dt(p['slot']):%a %H:%M}"
+        return f"{where} · {slot_short(dt(p['slot']))}"
 
     def subtitle(self):
         """'vyom · v0.13.1', never 'work · work': empty and repeated parts left out."""

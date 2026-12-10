@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.11.1 (2026-12-10)
+
+- **When, said plainly.** A post card's line says when its next version goes out the way a person says it, with the date: "tomorrow · Fri 11 Dec", "in 3 days, this week · Sun 13 Dec", "in 5 days, next week · Tue 15 Dec", "in 13 days · Wed 23 Dec", "next month · …". Its pills carry the date too ("16 Dec 09:00"; the second version on the same day shows only its hour), and so do a post's LinkedIn / X tabs ("Tue 15 Dec 09:00").
+- Post cards take their height from their width, so a picture stays big at any panel size; a long tool name is cut with … instead of pushing past the card.
+
 ## 0.11.0 (2026-12-10)
 
 - **Keys, made plain.** `Tab` / `Shift+Tab` switch the pages (Home, Posts, Network, Ideas, Settings); `H` / `L` step through the page's own sections, the row under the tabs: Posts' All, Needs you, Coming up, Posted and Skipped; Ideas' filters; Network's kinds; Home's month; Settings' sections; in an open post, its LinkedIn and X versions. `h j k l` move as before. `f`, `[` and `]` still work, unlisted. The footer says `Tab tabs` and each page's `H L`. Needs Vyom 0.14.1 for the footer.
