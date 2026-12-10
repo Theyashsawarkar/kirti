@@ -498,6 +498,54 @@ def home_move(doors, hcur, arg, n=1):
     return r, c
 
 
+def spatial_move(rects, cur, arg, n=1):
+    """Home's keyboard by what the eye sees: `rects` maps each door to its (x, y, w, h) on screen.
+    h j k l go to the nearest door that way (overlapping ones first, then the closest edge, then the
+    closest centre), so a card's own rows are walked with j / k and the card beside with h / l.
+    Returns None when there's nothing to go by (the page isn't laid out yet)."""
+    if not rects or cur not in rects:
+        return None
+    if arg in ("first", "last"):
+        order = sorted(rects, key=lambda key: (rects[key][1], rects[key][0]))
+        return order[0] if arg == "first" else max(rects, key=lambda key: (rects[key][1] + rects[key][3], -rects[key][0]))
+    d = {"+1": "down", "-1": "up", "+5": "down", "-5": "up", "+r": "right", "-r": "left"}.get(arg)
+    if d is None:
+        return cur
+    steps = max(1, n) * (2 if arg in ("+5", "-5") else 1)
+    for _ in range(steps):
+        nxt = _nearest(rects, cur, d)
+        if nxt is None:
+            break
+        cur = nxt
+    return cur
+
+
+def _nearest(rects, cur, d):
+    x, y, w, h = rects[cur]
+    cx, cy = x + w / 2, y + h / 2
+    best, score = None, None
+    for key, (a, b, c, e) in rects.items():
+        if key == cur:
+            continue
+        ca, cb = a + c / 2, b + e / 2
+        if d in ("down", "up"):
+            gap = (b - (y + h)) if d == "down" else (y - (b + e))
+            ahead = (cb > cy + 1) if d == "down" else (cb < cy - 1)
+            side = max(0, max(x, a) - min(x + w, a + c))          # 0 when they overlap across
+            off = abs(ca - cx)
+        else:
+            gap = (a - (x + w)) if d == "right" else (x - (a + c))
+            ahead = (ca > cx + 1) if d == "right" else (ca < cx - 1)
+            side = max(0, max(y, b) - min(y + h, b + e))
+            off = abs(cb - cy)
+        if not ahead or gap < -min(h if d in ("down", "up") else w, e if d in ("down", "up") else c) / 2:
+            continue
+        s = (side > 0, max(0, gap) + 2 * side, off)
+        if score is None or s < score:
+            best, score = key, s
+    return best
+
+
 # ───────── Network
 def hello_worthy(p):
     return p["status"] == "accepted" and p["platform"] == "linkedin"   # the next outreach greets each one

@@ -182,6 +182,32 @@ class Home(unittest.TestCase):
         self.assertEqual(M.home_move([], (0, 0), "+1"), (0, 0))
 
 
+    def test_spatial_move_walks_what_the_eye_sees(self):
+        # Home's shape: six KPIs; the chart and the calendar; then three cards side by side:
+        # three funnel stages, four bars stacked, three best posts stacked
+        r = {(0, c): (c * 200, 0, 190, 80) for c in range(6)}
+        r[(1, 0)], r[(1, 1)] = (0, 100, 760, 300), (770, 100, 430, 300)
+        r.update({(2, c): (c * 130, 440, 120, 70) for c in range(3)})
+        r.update({(2, 3 + i): (410, 440 + i * 40, 380, 34) for i in range(4)})
+        r.update({(2, 7 + i): (810, 440 + i * 60, 390, 54) for i in range(3)})
+        mv = M.spatial_move
+        self.assertEqual(mv(r, (2, 3), "+r"), (2, 7))      # l from the first bar: the first best post
+        self.assertEqual(mv(r, (2, 3), "+1"), (2, 4))      # j walks the bars
+        self.assertEqual(mv(r, (2, 4), "+r"), (2, 7))      # l from the second bar: the nearest best post
+        self.assertEqual(mv(r, (2, 5), "+r"), (2, 8))
+        self.assertEqual(mv(r, (1, 1), "+1"), (2, 7))      # j from the calendar: the first best post, not the last
+        self.assertEqual(mv(r, (2, 7), "+1"), (2, 8))
+        self.assertEqual(mv(r, (2, 7), "+1", 5), (2, 9))   # stops at the bottom
+        self.assertEqual(mv(r, (2, 9), "-1"), (2, 8))
+        self.assertEqual(mv(r, (2, 7), "-1"), (1, 1))
+        self.assertEqual(mv(r, (2, 8), "-r"), (2, 5))      # h back to the bar beside it
+        self.assertEqual(mv(r, (2, 3), "-r"), (2, 2))      # h from the bars: the funnel
+        self.assertEqual(mv(r, (2, 0), "-1"), (1, 0))
+        self.assertEqual(mv(r, (0, 5), "+r"), (0, 5))      # nothing further right: stay
+        self.assertEqual(mv(r, (0, 0), "+r", 3), (0, 3))
+        self.assertEqual(mv(r, (2, 9), "first"), (0, 0))
+        self.assertIsNone(mv({}, (0, 0), "+1"))
+
 class Network(unittest.TestCase):
     def test_board_columns_kind_search_and_sort(self):
         people = [person("linkedin:zed", name="Zed Madeup"), person("linkedin:amy", "accepted", "engineer", name="Amy Sample"),

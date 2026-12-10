@@ -2598,9 +2598,23 @@ class Plugin(Base):
 
     def _home_move(self, arg, n):
         if self._doors:
-            self.hcur = M.home_move([(r, c) for r, c, _fn in self._doors], self.hcur, arg, n)
+            keys = [(r, c) for r, c, _fn in self._doors]
+            nxt = M.spatial_move(self._door_rects(keys), self.hcur, arg, n)
+            self.hcur = nxt if nxt is not None else M.home_move(keys, self.hcur, arg, n)
             if not self._mark(self.hcur):
                 self._rebuild()
+
+    def _door_rects(self, keys):
+        """Where each Home door is on screen, {(row, col): (x, y, w, h)}; {} before it's laid out."""
+        out = {}
+        for key in keys:
+            w = self._cards.get(key)
+            if w is None or w.get_root() is None or not w.get_mapped():
+                continue
+            ok, b = w.compute_bounds(w.get_root())
+            if ok and b.get_width() > 0:
+                out[key] = (b.get_x(), b.get_y(), b.get_width(), b.get_height())
+        return out if len(out) == len(keys) else {}
 
     def v_pick(self, n, arg):
         if self.data is None:

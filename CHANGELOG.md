@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.11.3 (2026-12-10)
+
+- **Home's keys go where you look.** h j k l now move to the nearest thing that way on screen. Before, every tile of the bottom cards counted as one row, so l walked down the Who Says Yes bars like j, and j from the calendar jumped to the last best post. Now j and k walk a card's own rows (bars, best posts), h and l cross to the card beside, landing on the row level with you, and j from the calendar lands on the first best post.
+
 ## 0.11.2 (2026-12-10)
 
 - **Calmer post cards.** Each card is its picture in a 2:1 frame (whole, never cropped, sized from the card's real width, so it stays big on a full-screen panel), then a quiet line (the tool, and when it goes out or its reach), the title in a softer off-white at a lighter weight with room between lines, and a soft pill per version. Nothing sits on the picture any more; cards are soft glass, and the one you're on is brighter glass instead of a hard white ring.
