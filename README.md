@@ -86,6 +86,22 @@ the bar capsule come next: see the [roadmap](#roadmap).
   out, so the notice always comes first.
 - **Ideas.** Note a lesson from work or anything worth a post. A work idea
   that names anything on your private list is held, never posted.
+- **Stories from your work (briefs).** Hand Kīrti what happened and the
+  files that show it: `kirti idea "What happened" --file report.html --image
+  chart.png` (you, or any agent that finished the work). The files are copied
+  into a private folder; the writer reads only that folder and tells the story
+  the way you'd tell it at a meetup: the problem, how it was found, the fix,
+  the real numbers, never the employer, client, product, repo, IDs or internal
+  URLs. Every public text is checked against your private list before it can
+  be posted. The image you give (cleaned of names and IDs) is the story's
+  picture and the blog post's cover. Briefs score high, so the daily run
+  writes them first; `kirti blog ID --live` puts the blog post up at once,
+  while the posts keep their slots.
+- **Wins.** Every story leaves its wins behind: the achievements and the real
+  numbers in it, as private notes for your résumé and profiles (they may name
+  your employer; they are never posted). `kirti wins` searches and sorts
+  them, `kirti wins --export md` prints them for a résumé, `kirti win "…"`
+  notes one by hand.
 
 ## Install
 
@@ -222,11 +238,17 @@ kirti track                       # read each posted version's reach from your o
 kirti harvest [repo…]             # new tags, changelog notes and lessons, as ideas
 kirti write ID [--at draft]       # draft an idea's posts (both versions), then follow the auto level
 kirti idea "Lesson: …"            # something to post about later
+kirti idea "What happened" --file report.html [--file notes.md] [--image chart.png]
+                                  # a brief: a story from your work, told from these files (kept private)
 kirti ideas [words] [--state waiting|held|writing|written|dropped|all] [--sort score|newest|oldest|name|name-desc]
 kirti drop ID… | kirti later ID… | kirti restore ID…   # restore checks a held idea again
 kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
 kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
-kirti blog ID [--body FILE]       # the story's blog post (it goes live before the story is posted); replace it
+kirti blog ID [--body FILE] [--live]  # the story's blog post (it goes live before the story is posted); replace it;
+                                  # --live puts it up now (the posts keep their slots)
+kirti wins [--search W] [--tag T] [--sort newest|oldest|title|title-desc] [--export md|json]
+                                  # your wins: achievements and the numbers behind them (private)
+kirti win "…" [--metric M]… [--tag T]… [--day D] | kirti win-drop ID…   # note or drop one by hand
 kirti outreach [--install|--uninstall] # today's outreach: the network skill in your browser, within your limits
 kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
                                   # x_per_day, x_per_week, notes_per_month, min_score, categories
@@ -267,7 +289,8 @@ When something goes wrong, Kīrti handles it itself where it safely can:
 
 ## Files
 
-- `~/.local/share/kirti/kirti.db`: posts, people, ideas, settings (SQLite).
+- `~/.local/share/kirti/kirti.db`: posts, people, ideas, wins, settings (SQLite).
+- `~/.local/share/kirti/briefs/idea<N>/`: a brief's files (private, 0700); the writer reads only these.
 - `~/.config/kirti/voice.md`: how you write; the writer follows it (made on first use).
 - `~/.config/kirti/private.txt`: words a work post must never carry (one per
   line); `~/.config/git/private-patterns` is read too.

@@ -83,6 +83,18 @@ CREATE TABLE IF NOT EXISTS blogs (
   created      TEXT NOT NULL,
   updated      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS wins (
+  id       INTEGER PRIMARY KEY,
+  day      TEXT NOT NULL,              -- when it happened (YYYY-MM-DD)
+  title    TEXT NOT NULL,              -- the achievement, one line (private: may name the employer)
+  detail   TEXT NOT NULL DEFAULT '',
+  metrics  TEXT NOT NULL DEFAULT '[]', -- json: ["merge to live 41 min -> 8 min", ...]
+  tags     TEXT NOT NULL DEFAULT '[]', -- json: ["CI/CD", "AWS"]
+  origin   TEXT NOT NULL DEFAULT '',   -- where it came from: "idea 12", "by hand"
+  idea     INTEGER NOT NULL DEFAULT 0,
+  story    INTEGER NOT NULL DEFAULT 0,
+  created  TEXT NOT NULL
+);
 """
 
 DEFAULTS = {

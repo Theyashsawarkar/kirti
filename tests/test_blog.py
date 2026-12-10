@@ -31,7 +31,9 @@ out = pathlib.Path(a.out); out.mkdir(parents=True, exist_ok=True)
 '''
 
 
-class Blog(WriterEnv):
+class BlogEnv(WriterEnv):
+    """A made-up blog repo with a bare remote, and the writer answering with a blog post (no tests here)."""
+
     def setUp(self):
         super().setUp()
         self.blog = self.t / "blog"
@@ -59,14 +61,16 @@ class Blog(WriterEnv):
         self.old.update({k: os.environ.get(k) for k in more})
         os.environ.update(more)
 
+    def remote_log(self):
+        return subprocess.run(["git", "-C", str(self.remote), "log", "--format=%s", "main"], capture_output=True,
+                              text=True, check=True).stdout
+
+
+class Blog(BlogEnv):
     def write(self):
         self.run_cli("harvest")
         iid = db.connect().execute("SELECT id FROM ideas WHERE kind='release'").fetchone()[0]
         return self.run_cli("write", str(iid), "--at", "draft")
-
-    def remote_log(self):
-        return subprocess.run(["git", "-C", str(self.remote), "log", "--format=%s", "main"], capture_output=True,
-                              text=True, check=True).stdout
 
     def test_the_story_gets_a_blog_post_and_its_posts_link_it(self):
         self.write()

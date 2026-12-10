@@ -22,6 +22,7 @@ from pathlib import Path
 from . import (
     __version__,
     blog,
+    brief,
     db,
     harvest,
     importer,
@@ -31,6 +32,7 @@ from . import (
     settings,
     slots,
     tracker,
+    wins,
     writer,
 )
 from . import publish as publish_mod
@@ -302,6 +304,13 @@ def cmd_blog(a):
     b = blog.get(con, p["story"])
     if not b:
         _die(f"#{a.id}'s story has no blog post")
+    if getattr(a, "live", False):
+        try:
+            link = blog.ensure_live(con, p["story"])
+        except blog.BlogError as e:
+            _die(f"its blog post didn't go live: {e}")
+        print(f"#{a.id}: blog post live at {link}; the posts go out at their own slots")
+        return
     if a.body:
         if b["state"] != "draft":
             _die(f"its blog post is already {b['state']} ({b['url']}): change it in the blog repo")
@@ -1134,16 +1143,27 @@ def cmd_idea(a):
     if not text:
         _die("an idea needs some words")
     title, _, detail = text.partition("\n")
-    hits = privacy.matches(text, generic=a.kind == "work")
+    files, image = getattr(a, "file", None) or [], getattr(a, "image", None)
+    is_brief = bool(files or image)
+    # A brief's words are the writer's input, never posted (its output is checked): only a plain idea is held.
+    hits = [] if is_brief else privacy.matches(text, generic=a.kind == "work")
+    score = 70 if is_brief else 50 if a.kind == "work" else 60
     cur = con.execute("INSERT INTO ideas(title,detail,kind,tool,score,state,created) VALUES(?,?,?,?,?,?,?)",
-                      (title[:140], detail, a.kind, a.tool, 50 if a.kind == "work" else 60,
-                       "held" if hits else "waiting", db.now()))
-    db.event(con, "idea", cur.lastrowid, "added", idea_kind=a.kind, held=len(hits))
+                      (title[:140], detail, a.kind, a.tool, score, "held" if hits else "waiting", db.now()))
+    if is_brief:
+        try:
+            src = brief.make(cur.lastrowid, files, image)
+        except (brief.BriefError, OSError) as e:
+            con.rollback()
+            _die(str(e))
+        con.execute("UPDATE ideas SET source=? WHERE id=?", (json.dumps(src), cur.lastrowid))
+    db.event(con, "idea", cur.lastrowid, "added", idea_kind=a.kind, held=len(hits), brief=is_brief)
     con.commit()
     if hits:  # never echo the private word itself: say how many
         print(f"idea #{cur.lastrowid} held: it names something private ({_matches(len(hits))})")
     else:
-        print(f"idea #{cur.lastrowid} added")
+        print(f"idea #{cur.lastrowid} added" + (f" with a brief ({len(files)} file(s)"
+                                                  + (", an image" if image else "") + ")" if is_brief else ""))
 
 
 def _matches(n):
@@ -1233,8 +1253,9 @@ def write_idea(con, iid, at=None, deadline=None):
     idea = con.execute("SELECT * FROM ideas WHERE id=?", (iid,)).fetchone()
     if not idea:
         raise WriteError(f"no idea {iid}")
-    if idea["kind"] == "work":
-        raise WriteError("a work lesson is written by hand for now (kirti add); the writer only writes about tools")
+    if idea["kind"] == "work" and brief.folder_of(idea) is None:
+        raise WriteError("a work idea needs a brief to be written from (kirti idea --file …); "
+                         "or write it by hand (kirti add)")
     if at and at != "draft":   # a time that can't be used is said now, not after minutes of claude
         try:
             when = slots.parse_when(at)
@@ -1283,12 +1304,13 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
     writing again can't schedule a second copy). If this run's claim was taken over meanwhile (it
     looked dead), the idea isn't marked again and both versions are held: never two stories out."""
     iid = idea["id"]
-    repo = _repo_for(con, idea)
+    is_brief = brief.folder_of(idea) is not None
+    repo = brief.folder_of(idea) if is_brief else _repo_for(con, idea)
     if not repo or not repo.exists():
-        raise WriteError(f"idea {iid} has no repo to read")
-    if not harvest.is_public(con, repo, fresh=True):   # asked again now: a repo can turn private
+        raise WriteError(f"idea {iid} has no {'brief' if is_brief else 'repo'} to read")
+    if not is_brief and not harvest.is_public(con, repo, fresh=True):   # asked again now: a repo can turn private
         raise WriteError(f"{repo.name} isn't a public repo (or GitHub didn't answer); Kīrti doesn't post about it")
-    print(f"idea #{iid}: writing ({repo.name})…", flush=True)
+    print(f"idea #{iid}: writing ({'its brief' if is_brief else repo.name})…", flush=True)
     blog_repo = blog.repo(con)
     draft, problems = writer.write(dict(idea), repo, budget=budget, blog_repo=blog_repo)
     post_blog = None
@@ -1332,7 +1354,7 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
             state, why = "held", f"not scheduled: {e}"
     source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
               "guesses": draft.get("guesses", [])}
-    made = []
+    made, noted = [], []
     try:   # the idea first: this takes the write lock, so the claim check and the posts are one step
         mine = con.execute(f"UPDATE ideas SET state='written' WHERE id=? AND state='writing' AND {MINE}",
                            (iid, f"writing.{iid}", *me)).rowcount == 1
@@ -1347,8 +1369,9 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
             if state == "held":
                 db.update_post(con, pid, state="held", held_reason=why, commit=False)
         if post_blog:
-            blog.save(con, made[0], post_blog[0], post_blog[1], tool=writer.site_info(repo).get("name", idea["tool"]),
-                      cover=image, commit=False)
+            blog.save(con, made[0], post_blog[0], post_blog[1],
+                      tool="" if is_brief else writer.site_info(repo).get("name", idea["tool"]), cover=image, commit=False)
+        noted = wins.from_draft(con, draft, idea=iid, story=made[0])   # private notes, never posted
         db.event(con, "idea", iid, "written" if mine else "written again (held)", posts=made, state=state)
         con.commit()
     except BaseException:
@@ -1356,6 +1379,8 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
         raise
     if not mine:
         _warn(f"idea #{iid}: {why}")
+    if noted:
+        print(f"idea #{iid}: {len(noted)} win(s) noted (kirti wins)")
     if state != "scheduled":
         for site, pid in zip(sites, made):
             print(f"#{pid} {site}: held: {why}" if state == "held"
@@ -1410,6 +1435,40 @@ def _schedule_written(con, pid, site, at=None, **extra):
     when = _slot_for(con, site, at, ignore=pid)
     _schedule(con, pid, when, **extra)
     print(f"#{pid} {site}: scheduled for {slots.fmt(when)}")
+
+
+def cmd_wins(a):
+    ws = wins.rows(_con(), a.search, a.tag, a.sort)
+    if a.export == "json":
+        return print(json.dumps(ws, indent=2, ensure_ascii=False))
+    if a.export == "md":
+        return print(wins.markdown(ws), end="")
+    if not ws:
+        what = " and ".join(x for x in (a.search and f"“{a.search}”", a.tag and f"the tag {a.tag}") if x)
+        return print(f"No wins with {what}." if what else "No wins yet: Kīrti notes them as it writes stories "
+                     "(or `kirti win`).")
+    print(f"{len(ws)} win(s), {wins.SORTS[a.sort]}:")
+    for w in ws:
+        tags = f"  [{', '.join(w['tags'])}]" if w["tags"] else ""
+        print(f"#{w['id']:<4} {w['day']}  {w['title']}{tags}")
+        for m in w["metrics"]:
+            print(f"        · {m}")
+
+
+def cmd_win(a):
+    try:
+        wid = wins.add(_con(), a.title, a.detail, a.metric, a.tag, day=a.day)
+    except ValueError as e:
+        _die(str(e))
+    print(f"win #{wid} noted")
+
+
+def cmd_win_drop(a):
+    con = _con()
+    for i in a.ids:
+        n = con.execute("DELETE FROM wins WHERE id=?", (i,)).rowcount
+        print(f"win #{i} dropped" if n else f"no win #{i}")
+    con.commit()
 
 
 def cmd_write(a):
@@ -1562,8 +1621,9 @@ def _write_best(con, level, deadline):
     # A tool posted about (or planned) in the last two weeks waits its turn; so does an idea put off (Later).
     recent = (now - timedelta(days=int(slots._get(con, "tool_gap_days")))).isoformat(timespec="minutes")
     off = [t.strip() for t in db.setting(con, "tools_off").split(",") if t.strip()]
-    sql = ("SELECT * FROM ideas WHERE state='waiting' AND kind!='work' AND score>=? "
-           "AND (tool!='' OR json_extract(source,'$.repo') IS NOT NULL) "       # the writer needs a repo to read
+    sql = ("SELECT * FROM ideas WHERE state='waiting' AND score>=? "
+           "AND (json_extract(source,'$.brief') IS NOT NULL "                     # a brief is read from its folder
+           "OR (kind!='work' AND (tool!='' OR json_extract(source,'$.repo') IS NOT NULL))) "   # else a repo
            "AND (not_before='' OR not_before<=?) "
            "AND tool NOT IN (SELECT tool FROM posts WHERE tool!='' AND state NOT IN ('skipped','failed') "
            "AND (slot>=? OR created>=?))")
@@ -2221,9 +2281,11 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="Print them as JSON")
 
     s = cmd("Posts", "blog", "Show a story's blog post (it goes live before the story is posted), or replace it",
-            cmd_blog, ["kirti blog 12", "kirti blog 12 --body post.md"])
+            cmd_blog, ["kirti blog 12", "kirti blog 12 --body post.md", "kirti blog 12 --live"])
     s.add_argument("id", type=int, help="A post of the story")
     s.add_argument("--body", help="A Markdown file (or text) to replace the blog post's body, while it's a draft")
+    s.add_argument("--live", action="store_true",
+                   help="Put the blog post live now (pushed and seen answering); the posts keep their slots")
 
     s = cmd("Posts", "show", "Show one post in full", cmd_show, ["kirti show 12", "kirti show 12 --json"])
     s.add_argument("id", type=int, metavar="ID", help="The post's id (from kirti list)")
@@ -2320,11 +2382,15 @@ def main(argv=None):
 
     s = cmd("Ideas", "idea", "Note an idea to post about later", cmd_idea,
             ["kirti idea 'Lesson: measure before caching'",
-             "kirti idea 'demo has a new switch' --kind feature --tool demo"])
+             "kirti idea 'demo has a new switch' --kind feature --tool demo",
+             "kirti idea $'CI is 5x faster\\nmerge to live 41 -> 8 min' --file report.html --image chart.png"])
     s.add_argument("text", help="Say the idea: its first line is the title")
     s.add_argument("--kind", default="work", choices=["work", "lesson", "feature", "fix", "release", "manual"],
                    help="Say what kind of idea it is (default work)")
     s.add_argument("--tool", default="", help="Name the tool it's about")
+    s.add_argument("--file", action="append", metavar="FILE",
+                   help="A brief: a report or notes the writer reads (repeat it); copied, kept private")
+    s.add_argument("--image", metavar="IMAGE", help="The story's picture and blog cover (clean: no names, IDs, URLs)")
 
     s = cmd("Ideas", "harvest", "Harvest new tags, changelog notes and lessons from your public repos as ideas",
             cmd_harvest, ["kirti harvest", "kirti harvest demo"])
@@ -2347,6 +2413,27 @@ def main(argv=None):
     s.add_argument("--install", action="store_true", help="Run it every day at 10:30 (a systemd user timer)")
     s.add_argument("--uninstall", action="store_true", help="Stop running it every day")
     s.add_argument("--no-track", dest="track", action="store_false", help="Skip reading reach")
+
+    # ── Wins
+    s = cmd("Wins", "wins", "List your wins (achievements and key facts, for your résumé): searched and sorted",
+            cmd_wins, ["kirti wins", "kirti wins --search 'ci aws'", "kirti wins --sort oldest",
+                       "kirti wins --export md > wins.md"])
+    s.add_argument("--search", default="", help="Show wins with every word (any order, any case)")
+    s.add_argument("--tag", default="", help="Show wins with this tag")
+    s.add_argument("--sort", choices=list(wins.SORTS), default="newest", help="Sort them (default newest)")
+    s.add_argument("--export", choices=["md", "json"], help="Print them as Markdown or JSON")
+
+    s = cmd("Wins", "win", "Note a win by hand (Kīrti notes each story's wins on its own)", cmd_win,
+            ["kirti win 'Cut CI merge-to-live from 41 to 8 min' --metric '41 -> 8 min' --tag CI/CD",
+             "kirti win 'Shipped the app' --day 2026-11-30"])
+    s.add_argument("title", help="The win, one line")
+    s.add_argument("--detail", default="", help="A sentence or two of context")
+    s.add_argument("--metric", action="append", default=[], help="A number behind it, before -> after (repeat it)")
+    s.add_argument("--tag", action="append", default=[], help="A skill it shows (repeat it)")
+    s.add_argument("--day", help="When it happened (YYYY-MM-DD, default today)")
+
+    s = cmd("Wins", "win-drop", "Drop wins", cmd_win_drop, ["kirti win-drop 3 4"])
+    s.add_argument("ids", type=int, nargs="+", metavar="ID", help="The wins' ids")
 
     # ── Network
     s = cmd("Network", "outreach", "Run today's outreach: the network skill in your browser, within your limits",

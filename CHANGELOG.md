@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.8.0 (2026-12-10)
+
+- **Stories from your work.** `kirti idea "What happened" --file report.html --image chart.png` hands Kīrti a brief: the files are copied into a private folder (an HTML report also as plain text), and the writer reads only that folder and tells the story blog first, never naming the employer, client, product, repo, IDs or internal URLs. Every public text is still checked against your private list. Briefs score 70, so the daily run writes them first. A work idea without a brief is still written by hand.
+- **Wins.** Each story the writer drafts leaves its achievements and their real numbers as private notes for your résumé and profiles: `kirti wins` (search, tag, sort, `--export md|json`), `kirti win` to note one by hand, `kirti win-drop`.
+- `kirti blog ID --live` puts a story's blog post up now; its LinkedIn and X posts keep their slots.
+
 ## 0.7.2 (2026-12-08)
 
 - As each blog post goes live, Kīrti starts your website's deploy (`site_repo`, default Theyashsawarkar/theyashsawarkar.dev, its site-aws.yml), so its Blog page lists the post within minutes; the site also rebuilds hourly. Empty `site_repo` turns it off; a failure never holds the post.
