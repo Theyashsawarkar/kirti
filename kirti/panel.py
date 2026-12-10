@@ -125,6 +125,37 @@ class Fill(Gtk.Widget):
             self.pic = None
 
 
+class Aspect(Gtk.Widget):
+    """Holds one child at a fixed shape: its height is its width times `ratio`, whatever width the
+    layout gives it (a full-screen panel and a small one alike)."""
+
+    __gtype_name__ = "KirtiAspect"
+
+    def __init__(self, child, ratio):
+        super().__init__()
+        self.ratio = ratio
+        self.set_overflow(Gtk.Overflow.HIDDEN)
+        self.child = child
+        child.set_parent(self)
+
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+    def do_measure(self, orientation, for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 0, 0, -1, -1
+        h = int(for_size * self.ratio) if for_size > 0 else 120
+        return h, h, -1, -1
+
+    def do_size_allocate(self, width, height, baseline):
+        self.child.allocate(width, height, baseline, None)
+
+    def do_dispose(self):
+        if self.child is not None:
+            self.child.unparent()
+            self.child = None
+
+
 def click(w, fn):
     g = Gtk.GestureClick()
     g.connect("released", lambda *_a: fn())
@@ -1024,37 +1055,31 @@ class Plugin(Base):
         return V(bar_, scroll(content), spacing=10)
 
     def _story_card(self, s, i):
+        """A post card, calm to read: its picture in a 16:9 frame (whole, never cropped), then one quiet
+        line (the tool, and when it goes out or its reach), the title, and a pill per version."""
         st = s.state()
-        # Every card the same height, from its width (a third of the page's): never stretched by a picture
-        # (a lone row once grew one card to the whole page) nor squeezed so the picture is a sliver.
-        h = max(200, int((self.width * self.scale - 48 - 24) / 3 * 0.6))   # from the card's width: the picture stays big
-        cov = self._cover(s.tool, h, s.image, glyph=86, whole=(44, 78))
-        cov.set_vexpand(False)
+        frame = Aspect(self._cover(s.tool, 0, s.image, glyph=72, cls=("center", "frame"), whole=(10, 10)), 0.5)
+        frame.add_css_class("k-frame")
+        reach, sub = s.reach(), s.needs_line()
+        when = (H(icon(sub[0], 12), L(sub[1], "k-meta", ellipsize=Pango.EllipsizeMode.END), spacing=5) if sub else
+                H(icon("eye", 12, "sub"), L(f"{k(reach)} reach", "k-meta"), spacing=5) if reach else
+                L(s.outside_line() or M.when_line(s.next_at()), "k-meta", ellipsize=Pango.EllipsizeMode.END))
+        meta = H(L(s.tool, "k-metatool", ellipsize=Pango.EllipsizeMode.END, max_width_chars=14),
+                 L("·", "k-metadot"), when, spacing=7)
+        title = L(s.topic, "k-ctitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, xalign=0,
+                  max_width_chars=30)
+        title.set_valign(Gtk.Align.START)
         li, x = s.v.get("linkedin"), s.v.get("x")
         waiting = ("soon", "scheduled")   # both pills show a time: the second says only its hour on the same day
         same = bool(li and x and vstate(li) in waiting and vstate(x) in waiting and li["slot"] and x["slot"]
                     and li["slot"][:10] == x["slot"][:10])
-        top = H(self._badge("linkedin", li), self._badge("x", x, time_only=same), spacing=6)
-        top.append(spacer())
-        top.append(L(s.tool, "k-covertool", ellipsize=Pango.EllipsizeMode.END, max_width_chars=14))
-        top.set_valign(Gtk.Align.START)
-        top.set_margin_top(10)
-        top.set_margin_start(10)
-        top.set_margin_end(12)
-        cov.add_overlay(top)
-        reach = s.reach()
-        sub = s.needs_line()
-        line = H(icon(sub[0], 12), L(sub[1], "k-coversub", ellipsize=Pango.EllipsizeMode.END), spacing=5) if sub else \
-            H(icon("eye", 12, "text"), L(f"{k(reach)} reach", "k-coversub"), spacing=5) if reach else \
-            L(s.outside_line() or M.when_line(s.next_at()), "k-coversub")
-        bottom = V(L(s.topic, "k-covertitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=30),
-                   line, spacing=4)
-        bottom.set_valign(Gtk.Align.END)
-        bottom.set_margin_start(14)
-        bottom.set_margin_end(14)
-        bottom.set_margin_bottom(12)
-        cov.add_overlay(bottom)
-        card = V(cov, spacing=0, cls="k-card")
+        pills = H(self._badge("linkedin", li), self._badge("x", x, time_only=same), spacing=6)
+        text = V(meta, title, pills, spacing=8)
+        text.set_margin_start(6)
+        text.set_margin_end(6)
+        text.set_margin_bottom(4)
+        card = V(frame, text, spacing=12, cls="k-card")
+        card.add_css_class("calm")
         card.set_vexpand(False)
         card.set_valign(Gtk.Align.START)
         if s.needs_you():

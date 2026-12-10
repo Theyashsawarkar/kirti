@@ -299,3 +299,19 @@ progressbar.k-mbar.over progress { background: @yellow; }
 
 /* Vyom's key strip over Kīrti's busy pages: opaque enough to read */
 .vk-which.plugin-kirti { background: @crust; }
+
+/* Post cards, calm (0.11.2): a framed picture, then quiet text. Easy on the eyes: off-white titles at a
+   lighter weight with room between lines, grey meta, soft pills, and where you are as brighter glass. */
+.k-card.calm { padding: 10px; border-radius: 26px; background: alpha(white, 0.035); border: 1px solid alpha(white, 0.06);
+  transition: background-color 400ms cubic-bezier(.65,0,.35,1), border-color 400ms cubic-bezier(.65,0,.35,1); }
+.k-card.calm:hover { background: alpha(white, 0.055); }
+.k-card.calm.cur { background: alpha(white, 0.075); border-color: alpha(white, 0.42); box-shadow: none; }
+.k-card.calm.needs { border-color: alpha(@peach, 0.45); }
+.k-card.calm.needs.cur { border-color: alpha(@peach, 0.8); }
+.k-frame, .k-frame .k-coverwrap, .k-frame .k-cover { border-radius: 18px; }
+.k-metatool { font-size: 11.5px; font-weight: 600; color: alpha(white, 0.62); }
+.k-metadot { font-size: 11.5px; color: alpha(white, 0.25); }
+.k-meta { font-size: 11.5px; color: alpha(white, 0.5); }
+.k-ctitle { font-size: 14.5px; font-weight: 560; color: alpha(white, 0.88); line-height: 1.35; }
+.k-card.calm .k-vb { background: alpha(white, 0.05); border: 1px solid alpha(white, 0.05); }
+.k-card.calm .k-vbt { font-weight: 600; color: alpha(white, 0.78); }

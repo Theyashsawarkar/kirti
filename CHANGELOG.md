@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.11.2 (2026-12-10)
+
+- **Calmer post cards.** Each card is its picture in a 2:1 frame (whole, never cropped, sized from the card's real width, so it stays big on a full-screen panel), then a quiet line (the tool, and when it goes out or its reach), the title in a softer off-white at a lighter weight with room between lines, and a soft pill per version. Nothing sits on the picture any more; cards are soft glass, and the one you're on is brighter glass instead of a hard white ring.
+- The window walk-through's stand-in for Vyom takes the confirm dialog's new arguments.
+
 ## 0.11.1 (2026-12-10)
 
 - **When, said plainly.** A post card's line says when its next version goes out the way a person says it, with the date: "tomorrow · Fri 11 Dec", "in 3 days, this week · Sun 13 Dec", "in 5 days, next week · Tue 15 Dec", "in 13 days · Wed 23 Dec", "next month · …". Its pills carry the date too ("16 Dec 09:00"; the second version on the same day shows only its hour), and so do a post's LinkedIn / X tabs ("Tue 15 Dec 09:00").

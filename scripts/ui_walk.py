@@ -42,7 +42,7 @@ def note(*a):
 class FakeVim:
     mode = "normal"
 
-    def confirm(self, q, action):
+    def confirm(self, q, action, **_kw):   # Vyom 0.14's dialog: detail, yes, danger
         note("    confirm:", q, "→ yes")
         action()
 
