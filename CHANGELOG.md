@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.10.0 (2026-12-10)
+
+- **A hello to everyone who accepts.** Each daily outreach first finds who accepted your requests (your newest LinkedIn connections, matched against the ledger) and sends each one a short, personal message: thanks, and one true line about their post, product or role. Never a job or referral ask, a link or the same text twice; checked by the network skill's `net.py hello` before it's logged; once per person; at most `hellos_per_day` a day (default 10, in Settings → Network and `kirti net-set`). Needs vishvakarma 0.12.0's network skill.
+- The Network board's Accepted and Say hello columns are one: **Accepted: hello next**.
+
 ## 0.9.1 (2026-12-10)
 
 - Fix: a `# ` comment in a blog post's code block (a shell comment) was taken for a title line, and the story was held.

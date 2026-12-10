@@ -30,7 +30,7 @@ SORTS = {"Posts": (("smart", "Needs you first"), ("newest", "Newest"), ("oldest"
          "Ideas": (("score", "Best first"), ("newest", "Newest"), ("oldest", "Oldest"), ("name", "A–Z"), ("name-desc", "Z–A"))}
 POST_FILTERS = (("all", "All"), ("need", "Needs you"), ("up", "Coming up"), ("posted", "Posted"), ("skipped", "Skipped"))
 IDEA_FILTERS = (("waiting", "Waiting"), ("written", "Written"), ("held", "Held"), ("dropped", "Dropped"))
-COLS = (("sent", "Waiting"), ("accepted", "Accepted"), ("hello", "Say hello"), ("said", "Said hello"))
+COLS = (("sent", "Waiting"), ("hello", "Accepted: hello next"), ("said", "Said hello"))
 NEEDS_YOU = ("failed", "unsure", "held", "draft")
 # Smart order: what needs you first (failed, unsure, held, draft), then what's coming, then what went out.
 WORDS = {"posted": "posted", "scheduled": "scheduled", "soon": "soon", "posting": "posting", "skipped": "skipped"}
@@ -459,7 +459,7 @@ def home_move(doors, hcur, arg, n=1):
 
 # ───────── Network
 def hello_worthy(p):
-    return p["status"] == "accepted" and p["category"] in ("founder", "recruiter")
+    return p["status"] == "accepted" and p["platform"] == "linkedin"   # the next outreach greets each one
 
 
 def col_of(p):
@@ -467,9 +467,9 @@ def col_of(p):
     if st == "sent":
         return 0
     if st == "accepted":
-        return 2 if hello_worthy(p) else 1
+        return 1 if hello_worthy(p) else None
     if st == "hello":
-        return 3
+        return 2
     return None
 
 

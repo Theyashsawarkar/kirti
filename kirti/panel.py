@@ -742,8 +742,8 @@ class Plugin(Base):
                      lambda: self._drill("Network", col=0, week=True)),
                  kpi("Accept rate", st["rate"], f"{len(st['acc'])} of {len(st['reqs'])} said yes" if st["reqs"] else "no requests yet",
                      lambda: self._drill("Network", col=1)),
-                 kpi("Say hello", str(len(st["hello"])), "accepted, worth a hello" if st["hello"] else "no one waiting",
-                     lambda: self._drill("Network", col=2), vtone="peach" if st["hello"] else ""),
+                 kpi("Hello next", str(len(st["hello"])), "accepted; the next outreach greets them" if st["hello"]
+                     else "no one waiting", lambda: self._drill("Network", col=1), vtone="peach" if st["hello"] else ""),
                  spacing=10)
         kpis.set_homogeneous(True)
         reach = grow(self._reach_card(st["out"]))   # left first: doors are walked in the order they're made
@@ -825,7 +825,7 @@ class Plugin(Base):
         since = dt(st["since"]).strftime("%-d %b") if st["since"] else ""
         stages = H(spacing=6)
         stages.set_homogeneous(True)
-        rows = (("Sent", len(st["reqs"]), "requests", 0), ("Accepted", len(st["acc"]), "", 1), ("Said hello", len(st["said"]), "", 3))
+        rows = (("Sent", len(st["reqs"]), "requests", 0), ("Accepted", len(st["acc"]), "", 1), ("Said hello", len(st["said"]), "", 2))
         for n, (name, v, sub, col) in enumerate(rows):
             if n:
                 base = rows[n - 1][1]
@@ -1367,8 +1367,8 @@ class Plugin(Base):
             return f"No one in {col} for {', '.join(bits)}."
         return {"sent": "No one waiting. Space r runs today's outreach.",
                 "accepted": "No one has accepted yet.",
-                "hello": "No one to greet yet: founders and recruiters who accept land here.",
-                "said": "No hellos yet. On a person, Space m h marks one.",
+                "hello": "No one to greet: who accepts lands here, and the next outreach says hello.",
+                "said": "No hellos yet: the daily outreach sends them.",
                 "followed": "No X follows yet. Space r runs today's outreach."}.get(key, f"No one in {col}.")
 
     def _bcard(self, p, c, i):
@@ -1468,7 +1468,7 @@ class Plugin(Base):
             tl.append(H(icon("hello", 15), grow(L("You said hello")), spacing=8, cls="k-wrow"))
         right = V(tl, spacing=10)
         if M.hello_worthy(p):
-            right.append(H(icon("hello", 14), W("Accepted and worth a short hello. You write it; then Space m h marks it.",
+            right.append(H(icon("hello", 14), W("Accepted: the next outreach sends them a short, personal hello. Said it yourself? Space m h marks it.",
                                                 "k-notet", chars=40), spacing=8, cls="k-note-peach"))
         right.append(grow(L(""), False, True))
         acts = [("Open profile", lambda: self._open_link(p["profile"]), "primary", "o")]
@@ -1970,6 +1970,7 @@ class Plugin(Base):
             ("x_per_day", "X follows a day", "a safe pace", "a day"),
             ("x_per_week", "X follows a week", "the target: 100", "a week"),
             ("notes_per_month", "Notes a month", "your plan's personalised invitations", "a month"),
+            ("hellos_per_day", "Hellos a day", "a short message to each person who accepted", "a day"),
             ("min_score", "Reach people scoring at least", "how well they fit your direction", ""))]
         cats = [c for c in self._val("net.categories").split(",") if c]
         kinds = H(spacing=8)

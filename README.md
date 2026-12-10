@@ -74,7 +74,9 @@ the bar capsule come next: see the [roadmap](#roadmap).
   the post and tells you. Once it's live, your website (`site_repo`) rebuilds,
   so its Blog page lists it within minutes. `kirti blog ID` shows it; `--body FILE` replaces it.
 - **The network.** The people you reached on LinkedIn and X, who accepted,
-  and who to say hello to (you write that message yourself; Kīrti never does).
+  and a hello to each one who accepts: the daily outreach sends them a short,
+  personal LinkedIn message (about their post, product or role; never an ask,
+  a link or a template), once, at most `hellos_per_day` a day (default 10).
   `kirti outreach --install` runs the network skill every day at 11:30, aiming
   at about 100 new people a week on each site (15 a day).
 - **It writes them.** `kirti harvest` reads your public tool repos (new tags,
@@ -150,8 +152,7 @@ one or both.
   (`KIRTI_X_ENABLED=0`), an X version offers **Post on X by hand** (the text is
   copied and X opens) and **Mark posted**.
 - **Network**: a pipeline board, left to right as a connection moves:
-  Waiting, Accepted, Say hello (founders and recruiters who accepted: you
-  write it; Kīrti never messages anyone), Said hello. Today's and this week's
+  Waiting, Accepted: hello next (the next outreach greets them), Said hello. Today's and this week's
   requests against your limits, **Run today's outreach** (the network skill
   in your browser, within those limits; it asks first), LinkedIn or X (`v`),
   a kind filter (`f` or `t`), search and sort. A sheet per person with why Kīrti picked
@@ -182,7 +183,7 @@ Hover any icon for its word.
   <img alt="A story open on its LinkedIn version: the post as LinkedIn shows it, the When and Checks sections, and 'LinkedIn only / Both versions' above the actions" src="assets/screenshots/sheet.png" width="49%">
 </p>
 <p align="center">
-  <img alt="Network: the week's requests against the limits and Run today's outreach, then a board with four columns, Waiting, Accepted, Say hello and Said hello, a card per person" src="assets/screenshots/network.png" width="49%">
+  <img alt="Network: the week's requests against the limits and Run today's outreach, then a board with three columns, Waiting, Accepted: hello next and Said hello, a card per person" src="assets/screenshots/network.png" width="49%">
   <img alt="Ideas: small cards with each tool's logo, a kind icon and a short title" src="assets/screenshots/ideas.png" width="49%">
 </p>
 <p align="center">
@@ -247,7 +248,7 @@ kirti idea "What happened" --file report.html [--file notes.md] [--image chart.p
                                   # a brief: a story from your work, told from these files (kept private)
 kirti ideas [words] [--state waiting|held|writing|written|dropped|all] [--sort score|newest|oldest|name|name-desc]
 kirti drop ID… | kirti later ID… | kirti restore ID…   # restore checks a held idea again
-kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
+kirti hello linkedin:<slug>       # mark that you said hello yourself (the outreach greets the rest)
 kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
 kirti revise ID "what to change" [--blog] [--keep]
                                   # the writer changes the story as you say; checked again, a skipped
@@ -259,7 +260,7 @@ kirti wins [--search W] [--tag T] [--sort newest|oldest|title|title-desc] [--exp
 kirti win "…" [--metric M]… [--tag T]… [--day D] | kirti win-drop ID…   # note or drop one by hand
 kirti outreach [--install|--uninstall] # today's outreach: the network skill in your browser, within your limits
 kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
-                                  # x_per_day, x_per_week, notes_per_month, min_score, categories
+                                  # x_per_day, x_per_week, notes_per_month, hellos_per_day, min_score, categories
 kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
 kirti import [--network CSV]      # the network skill's ledger (contacted.csv)
 kirti import --folder DIR [--topic T] [--tool T] [--kind K] [--linkedin STATE@WHEN[@sched]] [--x STATE@WHEN[@sched]]

@@ -192,7 +192,7 @@ class Network(unittest.TestCase):
         self.assertEqual(M.net_people(people, sort="name-desc")[0]["key"], "linkedin:zed")
         cols = M.columns(lst)
         self.assertEqual([[p["key"] for p in c] for c in cols],
-                         [["linkedin:zed"], ["linkedin:amy"], ["linkedin:bo"], ["linkedin:cy"]])
+                         [["linkedin:zed"], ["linkedin:amy", "linkedin:bo"], ["linkedin:cy"]])
         self.assertEqual([p["key"] for p in M.net_people(people, kind="engineer")], ["linkedin:amy"])
         self.assertEqual([p["key"] for p in M.net_people(people, query="example BO")], ["linkedin:bo"])
         self.assertEqual(len(M.columns(M.net_people(people, "x"), "x")), 1)
