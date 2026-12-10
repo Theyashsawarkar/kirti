@@ -58,6 +58,8 @@ P = {
     "followed": '<circle cx="9" cy="8" r="4"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M19 8v6M16 11h6"/>',
     "hello": '<path d="M5 18l-1 3 4-2h9a3 3 0 0 0 3-3V8a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v7a3 3 0 0 0 1 3z"/><path d="M9 11h6"/>',
     "withdrawn": '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5M4 4v4.5h4.5"/>',
+    "posting": '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+    "dot": '<circle cx="12" cy="12" r="3"/>',
     "founder": '<path d="M12 3c3 2 5 6 5 10l-2 3H9l-2-3c0-4 2-8 5-10z"/><circle cx="12" cy="10" r="1.6"/>',
     "recruiter": '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2M3 13h18"/>',
     "engineer": '<path d="m8 8-5 4 5 4M16 8l5 4-5 4M14 5l-4 14"/>',
@@ -87,6 +89,8 @@ STATE_COLOR = {"posted": "green", "scheduled": "set", "soon": "yellow", "draft":
 
 
 def _file(name, color):
+    if name not in P:   # a state with no icon of its own (a new one) never blanks the page: a plain dot
+        name = "dot"
     hexc = C.get(color, color)
     d = paths.cache_dir() / "icons"
     f = d / f"{name}-{hashlib.md5(hexc.encode()).hexdigest()[:6]}.svg"

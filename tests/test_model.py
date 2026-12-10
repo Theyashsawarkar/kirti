@@ -270,3 +270,11 @@ class Links(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Icons(unittest.TestCase):
+    def test_every_post_state_has_an_icon_and_an_unknown_one_never_breaks_the_page(self):
+        from kirti import icons
+        for st in ("draft", "held", "scheduled", "posting", "posted", "failed", "skipped", "unsure"):
+            self.assertIn(st, icons.P, st)
+        self.assertIn("<circle", icons._file("some-new-state", "text").read_text())

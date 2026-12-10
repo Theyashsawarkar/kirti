@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.10.2 (2026-12-10)
+
+- Fix: while a post was being published (Post now, or its slot), the Posts page went blank: there was no icon for "posting". It has one now, and a state without an icon shows a plain dot instead of breaking the page.
+
 ## 0.10.1 (2026-12-10)
 
 - Fix: a post's own picture (a wide 16:9 cover from a brief) was cropped on its card in Posts, and the badges and title covered its edges. Cards now show the whole picture, between the badges and the title, with rounded corners.
