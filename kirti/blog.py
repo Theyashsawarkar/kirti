@@ -136,6 +136,14 @@ def save(con, story, slug, b, tool="", cover="", commit=True):
         con.commit()
 
 
+def reopen(con, story, commit=True):
+    """A changed post that was out goes out again (same slug and first date) at the next ensure_live."""
+    con.execute("UPDATE blogs SET state='draft', updated=? WHERE story=? AND state IN ('pushed','live')",
+                (db.now(), story))
+    if commit:
+        con.commit()
+
+
 def get(con, story):
     return con.execute("SELECT * FROM blogs WHERE story=?", (story,)).fetchone()
 
@@ -249,7 +257,8 @@ def ensure_live(con, story, wait=LIVE_WAIT, say=print):
             if time.monotonic() >= end:
                 raise BlogError(f"pushed, but {link} didn't answer within {int(wait // 60)} min (the blog's deploy?)")
             time.sleep(LIVE_POLL)
-        con.execute("UPDATE blogs SET state='live', published_at=?, error='', updated=? WHERE story=?",
+        con.execute("UPDATE blogs SET state='live', published_at=COALESCE(NULLIF(published_at,''),?), error='', "
+                    "updated=? WHERE story=?",
                     (db.now(), db.now(), story))
         db.event(con, "blog", story, "live", url=link)
         con.commit()
@@ -303,7 +312,9 @@ def _write_and_push(r, b, say):
     _git(r, "pull", "--ff-only", "-q")
     post = r / "posts" / f"{b['slug']}.md"
     post.parent.mkdir(exist_ok=True)
-    post.write_text(markdown(b))
+    again = post.exists()   # a revised post keeps its first date
+    first = (b["published_at"] or "")[:10]
+    post.write_text(markdown(b, day=date.fromisoformat(first) if first else None))
     files = [post]
     if b["cover"]:
         src = Path(b["cover"])
@@ -318,6 +329,6 @@ def _write_and_push(r, b, say):
         raise BlogError(f"the blog didn't build: {(res.stderr or res.stdout).strip()[-300:]}")
     rel = [str(f.relative_to(r)) for f in files]
     _git(r, "add", "--", *rel, "docs")
-    _git(r, "commit", "-q", "-m", f"Post: {b['title']}", "--", *rel, "docs")
+    _git(r, "commit", "-q", "-m", f"{'Update' if again else 'Post'}: {b['title']}", "--", *rel, "docs")
     say(f"blog: committed {rel[0]}; pushing…")
     _git(r, "push", "-q", "origin", "HEAD:main")

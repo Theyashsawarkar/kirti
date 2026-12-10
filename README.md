@@ -52,6 +52,11 @@ the bar capsule come next: see the [roadmap](#roadmap).
   three a week per site, one per day. `kirti slots` shows the next free ones.
 - **Veto by default.** A notice 12 hours ahead says what goes out and when,
   with Skip on it. Do nothing and it goes.
+- **Changes in words.** `kirti revise ID 'make the hook sharper'` (or ask
+  any agent to): the writer changes only that, from the story's own files
+  and facts, every text is checked again, and a scheduled post keeps its
+  slot; a skipped one is scheduled again. `--blog` changes the blog post too,
+  even one that's out (same link, same date).
 - **Your own browser.** Posts go out through sutradhar in the browser you're
   signed in to: no API keys, no paid API, nothing logging in as you. The
   text is checked in the page before the last click.
@@ -244,6 +249,9 @@ kirti ideas [words] [--state waiting|held|writing|written|dropped|all] [--sort s
 kirti drop ID… | kirti later ID… | kirti restore ID…   # restore checks a held idea again
 kirti hello linkedin:<slug>       # mark that you said hello to someone who accepted
 kirti mark-posted ID… [--url URL] # you posted it yourself (X by hand)
+kirti revise ID "what to change" [--blog] [--keep]
+                                  # the writer changes the story as you say; checked again, a skipped
+                                  # version scheduled again (--keep leaves it), --blog the blog post too
 kirti blog ID [--body FILE] [--live]  # the story's blog post (it goes live before the story is posted); replace it;
                                   # --live puts it up now (the posts keep their slots)
 kirti wins [--search W] [--tag T] [--sort newest|oldest|title|title-desc] [--export md|json]

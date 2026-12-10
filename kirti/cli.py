@@ -653,6 +653,104 @@ def cmd_edit(a):
         sys.exit(1)
 
 
+def cmd_revise(a):
+    """Change a story the way the user asked, in words: Kīrti's writer changes only that, from the story's
+    own files and facts, and every text is checked again. A scheduled version keeps its slot; a skipped,
+    held, failed or draft one is scheduled again (the user's veto, answered). A blog post that's out goes
+    out again with the change (same link, same date) before the next version posts."""
+    con = _con()
+    recover_stale(con)
+    p = db.post(con, a.id)
+    if not p:
+        _die(f"no post {a.id}")
+    ask = a.ask.strip()
+    if not ask:
+        _die("say what to change")
+    story = db.story_posts(con, p["story"])
+    open_ = [v for v in story if v["state"] not in ("posted", "posting", "unsure")]
+    if not open_:
+        _die(f"#{a.id}'s story is already out: Kīrti can't change a post that's posted")
+    for v in open_:
+        if _outside(v):
+            _die(f"#{v['id']} is scheduled {_where(v)}: change it there")
+    src = json.loads(p["source"] or "{}")
+    idea = con.execute("SELECT * FROM ideas WHERE id=?", (src.get("idea") or 0,)).fetchone()
+    folder = (brief.folder_of(idea) or _repo_for(con, idea)) if idea else None
+    if not folder or not Path(folder).exists():
+        _die(f"#{a.id}'s story has no brief or repo left to read: change it by hand (kirti edit)")
+    b = blog.get(con, p["story"])
+    if a.blog and not b:
+        _die(f"#{a.id}'s story has no blog post")
+    r = blog.repo(con)
+    if b and not r:
+        _die("the blog repo isn't there (blog_repo setting)")
+    by = {v["site"]: v for v in story}
+    texts = {"topic": p["topic"], "facts": src.get("facts", []),
+             **{site: (by[site]["text"] if site in by else "") for site in ("linkedin", "x")}}
+    info = None
+    if b:
+        texts["blog"] = {k: b[k] for k in ("title", "summary", "category", "body")}
+        info = {**writer.blog_info(folder, r, brief=brief.folder_of(idea) is not None), "cats": blog.categories(r)}
+    link = blog.url(r, b["slug"]) if b else writer.site_url(folder)
+    print(f"#{a.id}: revising ({'the posts and the blog post' if a.blog else 'the posts'})…", flush=True)
+    try:
+        draft, problems = writer.revise(texts, ask, folder, link, blog=info, with_blog=a.blog)
+    except WriteError as e:
+        _die(f"#{a.id} wasn't changed: {e}")
+    if b and a.blog:
+        nb = draft["blog"]
+        problems += blog.problems(nb, blog.categories(r))
+        if not problems:
+            err = blog.check_builds(r, {**dict(b), **nb, "cover": ""})
+            if err:
+                problems.append(f"the blog post doesn't build: {err}")
+    if problems:
+        _die(f"#{a.id} wasn't changed: " + "; ".join(problems))
+    changed = []
+    for v in open_:
+        new = draft[v["site"]].strip()
+        if new != v["text"]:
+            db.update_post(con, v["id"], text=new, commit=False)
+            changed.append(v["id"])
+        db.event(con, "post", v["id"], "revised", ask=ask[:500], change=str(draft.get("changed", ""))[:300])
+    ids = {v["id"] for v in open_}
+    for v in story:
+        if v["id"] not in ids and draft[v["site"]].strip() != v["text"]:
+            _warn(f"#{v['id']} ({v['site']}) is already posted: its change isn't used")
+    if b and a.blog:
+        nb = draft["blog"]
+        con.execute("UPDATE blogs SET title=?, summary=?, category=?, body=?, updated=? WHERE story=?",
+                    (nb["title"].strip(), nb["summary"].strip(), nb["category"], nb["body"].strip() + "\n",
+                     db.now(), p["story"]))
+        blog.reopen(con, p["story"], commit=False)
+        db.event(con, "blog", p["story"], "revised", ask=ask[:500])
+    con.commit()
+    if draft.get("changed"):
+        print(f"changed: {draft['changed']}")
+    if b and a.blog and b["state"] in ("pushed", "live"):
+        try:
+            print(f"blog post updated at {blog.ensure_live(con, p['story'])}")
+        except blog.BlogError as e:
+            _warn(f"the blog post's change didn't go live yet ({e}); it goes out before the next version posts")
+    bad = False
+    for v in open_:
+        v = db.post(con, v["id"])
+        if v["state"] == "scheduled":
+            print(f"#{v['id']} {v['site']}: {'changed' if v['id'] in changed else 'unchanged'}, "
+                  f"still scheduled for {slots.fmt(v['slot'])}")
+            continue
+        if a.keep:
+            print(f"#{v['id']} {v['site']}: {'changed' if v['id'] in changed else 'unchanged'}, still {v['state']}")
+            continue
+        try:   # its text passed the check just now; it's checked again when it posts
+            _schedule_written(con, v["id"], v["site"], held_reason="", error="")
+        except ScheduleError as e:
+            _warn(f"#{v['id']}: changed, but not scheduled: {e}")
+            bad = True
+    if bad:
+        sys.exit(1)
+
+
 def cmd_net_set(a):
     """Change one of the network skill's limits in its network.toml (shared with the skill)."""
     if a.key not in NET_KEYS:
@@ -1072,7 +1170,7 @@ def cmd_notice(a):
                          + (" (by hand)" if v["scheduler"] == "hand" or (v["site"] == "x" and not x_enabled()) else "")
                          for v in versions)
     con.commit()   # nothing is held open while the notice waits (it can wait hours)
-    choice = _notify(f"Posting {slots.fmt(p['slot'])}", f"{p['topic']} · {seq}. Do nothing and it goes.",
+    choice = _notify(f"Posting {slots.fmt(p['slot'])}", f"{p['topic']} · {seq}. Do nothing and it goes; to change it, ask any agent (kirti revise {p['id']}).",
                      actions=[("skip", "Skip"), ("open", "Look")])
     if choice == "skip":
         ids = [p["id"]] + [r["id"] for r in con.execute(
@@ -2330,6 +2428,17 @@ def main(argv=None):
     s.add_argument("--both", action="store_true", help="Change every version of its story (LinkedIn and X)")
     s.add_argument("--force", action="store_true",
                    help="Keep it going even if the check finds something private (you looked: it's fine)")
+
+    s = cmd("Posts", "revise", "Have Kīrti change a story the way you say (checked again; scheduled again if skipped)",
+            cmd_revise, ["kirti revise 17 'make the first line sharper'",
+                         "kirti revise 17 'the tests took 35 minutes, not 30' --blog",
+                         "kirti revise 18 'drop the hashtag' --keep"])
+    s.add_argument("id", type=int, metavar="ID", help="A post of the story (LinkedIn or X)")
+    s.add_argument("ask", metavar="WHAT", help="Say what to change, in plain words")
+    s.add_argument("--blog", action="store_true", help="Let it change the blog post too (one that's out is "
+                   "updated: same link, same date)")
+    s.add_argument("--keep", action="store_true", help="Leave a skipped, held or draft version as it is (don't "
+                   "schedule it again)")
 
     s = cmd("Posts", "approve", "Approve drafts, held or failed posts: each gets the next free slot", cmd_approve,
             ["kirti approve 12", "kirti approve 12 13"])
