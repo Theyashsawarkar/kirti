@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.10.4 (2026-12-10)
+
+- Fix: Home's Best posts stretched each post's picture into a long thin strip across the row. Each is a small rounded picture now (64 × 40), the same in every row.
+
 ## 0.10.3 (2026-12-10)
 
 - Every question the window asks before acting (Post now, Skip, Post again, Mark posted, Read reach, Run outreach, Save anyway, Discard) is Vyom 0.14's dialog in the middle of the panel, with the post named and its button saying what it does; Skip, Post again, Save anyway and Discard are red. With an older Vyom it asks as before.

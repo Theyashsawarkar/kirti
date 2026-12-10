@@ -896,9 +896,12 @@ class Plugin(Base):
         best = sorted((s for s in self.data["stories"] if s.reach()), key=lambda s: -s.reach())[:3]
         box = V(L("BEST POSTS", "k-kick"), spacing=2, cls="k-glass")
         for s in best:
-            cov = self._cover(s.tool, 34, s.image, glyph=20, cls=("mini",))
-            cov.set_size_request(34, 34)
-            cov.set_valign(Gtk.Align.CENTER)   # a 34 px square, never stretched to the row's height
+            cov = self._cover(s.tool, 40, s.image, glyph=22, cls=("mini", "center"))
+            cov.set_size_request(64, 40)       # a small picture, 16:10: never stretched to the row's width or height
+            cov.set_hexpand(False)             # (the picture inside asks to grow; the thumbnail doesn't)
+            cov.add_css_class("mini")
+            cov.set_halign(Gtk.Align.START)
+            cov.set_valign(Gtk.Align.CENTER)
             row = H(cov, grow(V(L(s.topic, "k-rowt", ellipsize=Pango.EllipsizeMode.END, max_width_chars=24),
                                 L(f"{s.tool} · {fmt_day(s.when())}", "k-tiny"), spacing=0)), L(k(s.reach()), "k-num"),
                     spacing=10, cls="k-bestrow")

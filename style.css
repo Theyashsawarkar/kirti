@@ -67,6 +67,8 @@ popover.k-pop > contents { border-radius: 18px; padding: 12px; background: alpha
 /* covers (Posts, Ideas) */
 .k-coverwrap { border-radius: 18px; }
 .k-cover { border-radius: 18px; background-color: #121216; }
+.k-cover.mini { border-radius: 10px; }
+.k-coverwrap.mini, .k-coverwrap.mini .k-shade { border-radius: 10px; }
 .k-shade { background-image: linear-gradient(to bottom, alpha(black, 0.35), transparent 35%, alpha(black, 0.65)); border-radius: 18px; }
 .k-pic { border-radius: 12px; }
 .k-glyph { opacity: .92; }
