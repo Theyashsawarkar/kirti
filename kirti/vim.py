@@ -71,7 +71,7 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti leader:normal | Space g i | Go to Ideas
 # keybind: Vyom/kirti leader:normal | Space , | Go to Settings
 # keybind: Vyom/kirti leader:normal | Space e e | Edit the settings (again: save)
-# keybind: Vyom/kirti sheet:normal | Esc | Close the sheet (editing: discard)
+# keybind: Vyom/kirti sheet:normal | Esc | Go back a step (close the sheet; leave what Home opened), else close the panel
 # keybind: Vyom/kirti typing:insert | Enter | Add the idea, or keep the X handle (typing)
 # keybind: Vyom/kirti typing:insert | Shift+Enter | Add a new line (in the add box)
 # keybind: Vyom/kirti typing:insert | Ctrl+u | Clear the search (while typing)
@@ -136,7 +136,7 @@ LEADER = [
 ]
 # Taken by Plugin.key() before Vyom's binds: documented, never bound.
 SHEET = [
-    B("<Esc>", None, "Close the sheet (editing: discard)"),
+    B("<Esc>", None, "Go back a step (close the sheet; leave what Home opened), else close the panel"),
     B("<CR>", None, "Add the idea, or keep the X handle (typing)", mode="insert"),
     B("<S-CR>", None, "Add a new line (in the add box)", mode="insert"),
     B("<C-u>", None, "Clear the search (while typing)", mode="insert"),

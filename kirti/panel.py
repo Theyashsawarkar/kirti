@@ -247,6 +247,8 @@ class Plugin(Base):
         self.hcur = (0, 0)         # Home: the tile the keyboard is on (row, col)
         self._doors = []
         self._drilling = False
+        self._back = []            # where Esc goes back to: (tab, Home's tile, month, opened a post), newest last
+        self._nav = False          # a tab change made by going there or back, not by hand
         self.fcur = self.fsub = 0    # Settings: the field the keyboard is on, and the item inside a set
         self.writing = None
         self._entry = self._idea_box = self._add_box = None
@@ -286,7 +288,9 @@ class Plugin(Base):
         self.shown, self.first = dict(self.PAGES), dict.fromkeys(self.PAGES, 0)
         if not self._drilling:   # a tab chosen by hand opens without Home's filters
             self._clear_home_filters(key)
-        self._drilling = False
+        if not (self._drilling or self._nav):   # a tab chosen by hand: Esc has nowhere to go back to
+            self._back.clear()
+        self._drilling = self._nav = False
         self._rebuild()
 
     def _clear_home_filters(self, tab=None):
@@ -961,6 +965,8 @@ class Plugin(Base):
             self.next_ = {key: f[key] for key in ("week",) if f.get(key)}
             self.nfrom = "col" in f or "kind" in f or "week" in f
             self.cur["Network"] = 0
+        if self.tab != tab:
+            self._back.append((self.tab, self.hcur, self.month, False))
         if self.panel and self.tab != tab:
             self._drilling = True
             self.panel.select_tab(tab)
@@ -981,7 +987,10 @@ class Plugin(Base):
         lst = self._post_list()
         self.cur["Posts"] = next((i for i, s in enumerate(lst) if s.id == sid), 0)
         self.site, self.scope = "linkedin", "this"
+        if self.tab != "Posts":   # Home opened this post: one Esc closes it and goes back
+            self._back.append((self.tab, self.hcur, self.month, True))
         if self.panel and self.tab != "Posts":
+            self._nav = True
             self.panel.select_tab("Posts")
         self._set_sheet(("story", sid))
 
@@ -2550,8 +2559,8 @@ class Plugin(Base):
         if self.data is None:
             return False
         # Typed while a page was building: dropped, not run late. Keys that only change the view (H / L, Tab)
-        # still count: L L must move two sections, never one.
-        if self._busy and self.vim_mode() == "normal" and name not in ("H", "L", "Tab", "ISO_Left_Tab"):
+        # still count: L L must move two sections, never one; and q (close) and Esc (back) always work.
+        if self._busy and self.vim_mode() == "normal" and name not in ("H", "L", "Tab", "ISO_Left_Tab", "q", "Escape"):
             self._say("Busy building the page: that key was dropped", "", 2)
             return True
         if self.sheet and self.sheet[0] == "edit":
@@ -2577,8 +2586,7 @@ class Plugin(Base):
             self._discard()
             return True
         if self.sheet and name == "Escape":
-            self._close_sheet()
-            return True
+            return self.escape()
         if self.tab == "Home" and name in ("bracketleft", "bracketright") and not mods:
             self._months(-1 if name == "bracketleft" else 1)
             return True
@@ -2588,10 +2596,28 @@ class Plugin(Base):
         return False
 
     def escape(self):
+        """Esc goes back one step: closes the sheet, else leaves a screen Home opened (back to the
+        same tile); with nowhere to go back to, Vyom closes the panel (q always closes it)."""
         if self.sheet:
+            if self._back and self._back[-1][3] and self.sheet[0] == "story":
+                self._set_sheet(None, rebuild=False)
+                self._go_back()
+                return True
             self._close_sheet()
             return True
+        if self._back:
+            self._go_back()
+            return True
         return False
+
+    def _go_back(self):
+        tab, self.hcur, self.month, _sheet = self._back.pop()
+        self._clear_home_filters()
+        if self.panel and self.tab != tab:
+            self._nav = True
+            self.panel.select_tab(tab)
+        else:
+            self._rebuild()
 
     def _cols(self):
         return {"Posts": 3, "Network": 1, "Ideas": 4}.get(self.tab, 1)

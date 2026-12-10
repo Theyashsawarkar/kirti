@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.11.4 (2026-12-10)
+
+- **Esc goes back a step.** What Enter opened from Home (a filtered Posts or Network screen, a post), Esc leaves, back on Home with the same tile picked, so Who Says Yes → Founders → Esc lands on Founders again. A post opened from Home goes back in one Esc. With nowhere left to go back to (Home, or a tab you chose yourself), Esc closes the panel; q always closes it.
+- q and Esc are never dropped while a page is still building.
+- The window walk-through presses Esc after every Home tile and checks it comes back to that tile.
+
 ## 0.11.3 (2026-12-10)
 
 - **Home's keys go where you look.** h j k l now move to the nearest thing that way on screen. Before, every tile of the bottom cards counted as one row, so l walked down the Who Says Yes bars like j, and j from the calendar jumped to the last best post. Now j and k walk a card's own rows (bars, best posts), h and l cross to the card beside, landing on the row level with you, and j from the calendar lands on the first best post.

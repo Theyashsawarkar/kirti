@@ -163,6 +163,7 @@ def main():
         p.data = p._load()
         p.tab, p.sheet, p.editing, p.draft = tab, None, False, {}
         p.pext, p.next_, p.nfrom, p.nsite, p.ncol, p.hcur = {}, {}, False, "linkedin", 0, (0, 0)
+        p._back = []
         p.sorts = {"Posts": "smart", "Network": "newest", "Ideas": "score"}
         p.filt = {"Posts": "all", "Network": "all", "Ideas": "waiting"}
         p.kindf = {"Network": "all", "Ideas": "all"}
@@ -405,6 +406,11 @@ def main():
             p.v_enter(1, "")
             note(f"  tile {r},{c} → tab={p.tab} filt={p.filt.get(p.tab)} posts={p.pext} net={p.next_} col={p.ncol} "
                  f"kind={p.kindf.get('Network')} sort={p.sorts.get(p.tab)} sheet={p.sheet}")
+            back = p.escape()      # Esc: one step back, to Home on the same tile
+            if not back or p.tab != "Home" or p.hcur != (r, c) or p.sheet or p.pext or p.nfrom:
+                ERRORS.append(f"Esc after tile {r},{c} left tab={p.tab} tile={p.hcur} sheet={p.sheet} (took it: {back})")
+            elif p.escape():
+                ERRORS.append(f"a second Esc after tile {r},{c} didn't leave the panel to close")
     fresh("Network")
     p.v_pick(1, "+r")
     p.v_pick(1, "+1")
