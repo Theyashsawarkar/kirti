@@ -176,7 +176,7 @@ def _busy(fn, budget=None):
         pause = min(pause * 2, 0.5)
 
 
-VERSION = 3   # PRAGMA user_version once the schema and every migration below are in
+VERSION = 4   # PRAGMA user_version once the schema and every migration below are in
 
 COLUMNS = (   # added after the first release: (table, column, definition)
     ("posts", "story", "INTEGER NOT NULL DEFAULT 0"),             # 2026-12-02: stories

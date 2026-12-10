@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.8.1 (2026-12-10)
+
+- Fix: a store made before 0.8.0 didn't get the wins table, so writing a story failed at its last step (nothing was saved). The store's version is raised, so it's added on the next start.
+
 ## 0.8.0 (2026-12-10)
 
 - **Stories from your work.** `kirti idea "What happened" --file report.html --image chart.png` hands Kīrti a brief: the files are copied into a private folder (an HTML report also as plain text), and the writer reads only that folder and tells the story blog first, never naming the employer, client, product, repo, IDs or internal URLs. Every public text is still checked against your private list. Briefs score 70, so the daily run writes them first. A work idea without a brief is still written by hand.

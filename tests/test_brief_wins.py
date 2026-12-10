@@ -137,3 +137,14 @@ class Wins(BlogEnv):
         self.assertIn("EXIT", self.run_cli("win", "x", "--day", "yesterday"))
         self.assertIn("needs a title", self.run_cli("win", "   "))
         self.assertIn("No wins yet", self.run_cli("wins"))
+
+
+class OldStore(BlogEnv):
+    def test_a_store_from_before_wins_gets_the_table(self):
+        con = db.connect()
+        con.execute("DROP TABLE wins")
+        con.execute("PRAGMA user_version=3")
+        con.commit()
+        con.close()
+        self.run_cli("win", "Made-up win")
+        self.assertIn("Made-up win", self.run_cli("wins"))
