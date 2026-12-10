@@ -203,16 +203,15 @@ the palette).
 | `h` `j` `k` `l` | Move between Home's tiles, covers, cards, the board's columns and people (Settings: sections; editing: `j` `k` field, `h` `l` change) |
 | `gg` / `G`, `Ctrl+d` / `Ctrl+u` | Jump to the first / last, two rows down / up |
 | `Enter` | Open the tile, post, person or idea (Settings: start editing, then toggle; on a number it moves on) |
-| `Tab` / `Shift+Tab` | In a post: switch between its LinkedIn and X versions |
+| `Tab` / `Shift+Tab` | The next / previous page: Home, Posts, Network, Ideas, Settings (`Ctrl+1`…`Ctrl+5` jump) |
+| `H` / `L` | The previous / next section of this page, the row under the tabs: Posts' All, Needs you, Coming up, Posted, Skipped; Ideas' filters; Network's kinds; Home's month; Settings' sections; in a post, its LinkedIn and X versions |
 | `v` | Switch LinkedIn / X: a post's other version, or Network's board |
 | `b` | In a post: act on this version or both |
 | `Esc` | Close the sheet (Settings while editing: discard changes) |
 | `o`, `Space o o` | Open the post's link or the person's profile (only LinkedIn and X links open); a written idea: its story |
 | `/` | Search this page anew (`Ctrl+U` clears the search while typing; `Esc` keeps it) |
-| `f` | The next filter (Posts, Ideas; Network: the next kind) |
 | `t` | The next kind (Network, Ideas) |
 | `s` | The next sort |
-| `[` / `]` | Home: the month before / after; Settings: the section before / after |
 | `R` | Read reach now from your own pages (asks first) |
 | `Space r` | Run today's outreach (asks first) |
 | `Space p a`, `p n`, `p m`, `p s` | Approve (a failed one: try again), post now, next slot, skip (this version or both) |
@@ -226,7 +225,6 @@ the palette).
 | `Space g h`, `g p`, `g n`, `g i`, `Space ,` | Go to Home, Posts, Network, Ideas, Settings |
 | `Space e e` | Edit the settings (again: save) |
 | `Ctrl+S` | Settings: save |
-| `H` / `L` | Previous / next page (Vyom's) |
 | `q` | Close |
 
 ## From the shell

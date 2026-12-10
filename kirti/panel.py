@@ -180,6 +180,7 @@ class Plugin(Base):
             ("Settings", "Settings")]
     tab = "Home"
     modal = True
+    tab_keys = "Tab"   # Tab / Shift+Tab switch the tabs; H / L step through the page's own sections (vim.py)
     start_mode = "normal"
     card_cursor = False      # j / k / h / l move Kīrti's own cursor
     key_groups = vim.GROUPS
@@ -1024,7 +1025,11 @@ class Plugin(Base):
 
     def _story_card(self, s, i):
         st = s.state()
-        cov = self._cover(s.tool, 168, s.image, glyph=86, whole=(44, 78))
+        # Every card the same height, a third of the page: never stretched by a picture (a lone row once
+        # grew one card to the whole page) nor squeezed so the picture is a sliver.
+        h = max(200, int(self.height * self.scale - 104 - 64) // 3 - 12)
+        cov = self._cover(s.tool, h, s.image, glyph=86, whole=(44, 78))
+        cov.set_vexpand(False)
         top = H(self._badge("linkedin", s.v.get("linkedin")), self._badge("x", s.v.get("x")), spacing=6)
         top.append(spacer())
         top.append(L(s.tool, "k-covertool"))
@@ -1046,6 +1051,8 @@ class Plugin(Base):
         bottom.set_margin_bottom(12)
         cov.add_overlay(bottom)
         card = V(cov, spacing=0, cls="k-card")
+        card.set_vexpand(False)
+        card.set_valign(Gtk.Align.START)
         if s.needs_you():
             card.add_css_class("needs")
         if st == "skipped":
@@ -2466,7 +2473,7 @@ class Plugin(Base):
         if self.sheet and self.sheet[0] == "story":
             s = self._current()
             two = s is not None and len(s.v) > 1
-            return ([Hint("Tab", "LinkedIn / X"), Hint("b", "this / both")] if two else []) + \
+            return ([Hint("H L", "LinkedIn / X"), Hint("b", "this / both")] if two else []) + \
                 [Hint("Space p", "act"), Hint("o", "open"), Hint("j k", "next post")]
         if self.sheet and self.sheet[0] == "edit":
             return [Hint("i", "type"), Hint("Ctrl+S", "save"), Hint("Esc", "discard")]
@@ -2483,17 +2490,18 @@ class Plugin(Base):
             return [*acts, Hint("j k", "next idea")]
         if self.sheet:
             return [Hint("Enter", "add"), Hint("Shift+Enter", "new line")]
-        return {"Home": [Hint("h j k l", "tile"), Hint("Enter", "open it"), Hint("[ ]", "month"), Hint("R", "read reach")],
-                "Posts": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("f", "filter"), Hint("/", "search"), Hint("s", "sort")],
-                "Network": [Hint("h l", "column"), Hint("j k", "person"), Hint("Enter", "open"), Hint("v", "LinkedIn / X"),
-                            Hint("t", "kind"), Hint("/", "search"), Hint("s", "sort"), Hint("Space r", "outreach")],
-                "Ideas": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("f", "filter"), Hint("t", "kind"),
+        return {"Home": [Hint("h j k l", "tile"), Hint("Enter", "open it"), Hint("H L", "month"), Hint("R", "read reach")],
+                "Posts": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("H L", "All · Needs you · …"), Hint("/", "search"),
+                          Hint("s", "sort")],
+                "Network": [Hint("h l", "column"), Hint("j k", "person"), Hint("Enter", "open"), Hint("H L", "kind"),
+                            Hint("v", "LinkedIn / X"), Hint("/", "search"), Hint("s", "sort"), Hint("Space r", "outreach")],
+                "Ideas": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("H L", "filter"), Hint("t", "kind"),
                           *{"waiting": [Hint("Space p w", "write"), Hint("Space a i", "add")],
                             "held": [Hint("Space p r", "restore"), Hint("Space p d", "drop")],
                             "dropped": [Hint("Space p r", "restore")], "written": [Hint("o", "its story")]}[self.filt["Ideas"]]],
-                "Settings": ([Hint("j k", "field"), Hint("h l", "change"), Hint("Enter", "toggle"), Hint("[ ]", "section"),
+                "Settings": ([Hint("j k", "field"), Hint("h l", "change"), Hint("Enter", "toggle"), Hint("H L", "section"),
                               Hint("Ctrl+S", "save")] if self.editing else
-                             [Hint("j k", "section"), *([Hint("Enter", "edit")] if self.data and self._fields() else [])])
+                             [Hint("j k", "section"), Hint("H L", "section"), *([Hint("Enter", "edit")] if self.data and self._fields() else [])])
                 }.get(self.tab, [])
 
     def mode_hints(self, mode):
@@ -2509,10 +2517,12 @@ class Plugin(Base):
 
     def key(self, name, row, mods):
         """Keys Kīrti takes before Vyom's (each has a `# keybind:` line in kirti/vim.py, SHEET):
-        the add box's Enter and Esc, a story's Tab, Settings' Esc, and [ ] on Home and Settings."""
+        the add box's Enter and Esc, Settings' Esc, and [ ] on Home and Settings."""
         if self.data is None:
             return False
-        if self._busy and self.vim_mode() == "normal":   # typed while a page was building: dropped, not run late
+        # Typed while a page was building: dropped, not run late. Keys that only change the view (H / L, Tab)
+        # still count: L L must move two sections, never one.
+        if self._busy and self.vim_mode() == "normal" and name not in ("H", "L", "Tab", "ISO_Left_Tab"):
             self._say("Busy building the page: that key was dropped", "", 2)
             return True
         if self.sheet and self.sheet[0] == "edit":
@@ -2536,9 +2546,6 @@ class Plugin(Base):
             return True
         if self.tab == "Settings" and self.editing and name == "Escape":
             self._discard()
-            return True
-        if self.sheet and self.sheet[0] == "story" and not mods - {"shift"} and name in ("Tab", "ISO_Left_Tab"):
-            self.v_version(1, "")
             return True
         if self.sheet and name == "Escape":
             self._close_sheet()
@@ -2669,6 +2676,25 @@ class Plugin(Base):
         if opts:
             keys = [o[0] for o in opts]
             self._filter(self.tab, keys[(keys.index(self.filt[self.tab]) + 1) % len(keys)])
+
+    def v_section(self, n, arg):
+        """H / L: the page's own sections, the row under the tabs. Posts and Ideas: their filters; Network:
+        the kinds of people; Home: the month; Settings: its sections; an open post: LinkedIn / X."""
+        d = int(arg) * max(1, n or 1)
+        if self.sheet:
+            if self.sheet[0] == "story":
+                self.v_version(1, "")
+            return
+        if self.tab == "Home":
+            self._months(d)
+        elif self.tab == "Settings":
+            self._sec(self.cur["Settings"] + d)
+        elif self.tab in ("Posts", "Ideas"):
+            keys = [o[0] for o in {"Posts": M.POST_FILTERS, "Ideas": M.IDEA_FILTERS}[self.tab]]
+            self._filter(self.tab, keys[(keys.index(self.filt[self.tab]) + d) % len(keys)])
+        elif self.tab == "Network":
+            keys = ["all", *CATS]
+            self._kind("Network", keys[(keys.index(self.kindf["Network"]) + d) % len(keys)])
 
     def v_kind(self, _n, _a):
         keys = {"Network": ["all", *CATS], "Ideas": ["all", *M.IDEA_KINDS]}.get(self.tab)

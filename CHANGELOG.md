@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.11.0 (2026-12-10)
+
+- **Keys, made plain.** `Tab` / `Shift+Tab` switch the pages (Home, Posts, Network, Ideas, Settings); `H` / `L` step through the page's own sections, the row under the tabs: Posts' All, Needs you, Coming up, Posted and Skipped; Ideas' filters; Network's kinds; Home's month; Settings' sections; in an open post, its LinkedIn and X versions. `h j k l` move as before. `f`, `[` and `]` still work, unlisted. The footer says `Tab tabs` and each page's `H L`. Needs Vyom 0.14.1 for the footer.
+- Pressing `L` twice quickly moves two sections: keys that only change the view are no longer dropped while a page is still building.
+- Fix: post cards are all one height (a third of the page). A lone row stretched a card with a picture to the whole page.
+
 ## 0.10.4 (2026-12-10)
 
 - Fix: Home's Best posts stretched each post's picture into a long thin strip across the row. Each is a small rounded picture now (64 × 40), the same in every row.

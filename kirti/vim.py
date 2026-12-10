@@ -4,7 +4,10 @@ NORMAL mode: h j k l move the cursor (Home's tiles, the covers, the board's
 people, Settings' fields), gg / G jump to the ends, Enter opens or acts on
 it, / searches the list. Space is the leader: p the picked post or idea
 (this tool's noun), m mark, and the shared groups: a add, o open, y copy,
-g go to, e edit. Tabs are Vyom's own (H / L, Ctrl+1..5).
+g go to, e edit. Tab / Shift+Tab switch the tabs (and Ctrl+1..5); H / L step
+through the page's own sections, the row under the tabs (Posts: All, Needs you,
+Coming up, Posted, Skipped; Ideas: its filters; Network: kinds; Home: months;
+Settings: sections; an open post: LinkedIn / X).
 
 An action "verb:arg" runs Plugin.v_<verb>(count, arg) in kirti/panel.py.
 SHEET lists the keys kirti/panel.py's Plugin.key() takes itself (Tab in a
@@ -35,12 +38,13 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti cursor:normal | Ctrl+u | Move two rows up
 # keybind: Vyom/kirti cursor:normal | Enter | Open the picked one (Settings: edit)
 # keybind: Vyom/kirti cursor:normal | o | Open the post's link or the profile
+# keybind: Vyom/kirti page:normal | Tab | Switch to the next tab (Home, Posts, Network, Ideas, Settings)
+# keybind: Vyom/kirti page:normal | Shift+Tab | Switch to the previous tab
+# keybind: Vyom/kirti page:normal | H | Show the previous section (Posts: All, Needs you…; Home: month; a post: LinkedIn / X)
+# keybind: Vyom/kirti page:normal | L | Show the next section
 # keybind: Vyom/kirti page:normal | / | Search this page anew (any words, any order)
-# keybind: Vyom/kirti page:normal | f | Show the next filter (Network: kind)
 # keybind: Vyom/kirti page:normal | t | Show the next kind (Network, Ideas)
 # keybind: Vyom/kirti page:normal | v | Switch LinkedIn / X (a post, Network)
-# keybind: Vyom/kirti page:normal | [ | Show the month or section before
-# keybind: Vyom/kirti page:normal | ] | Show the month or section after
 # keybind: Vyom/kirti page:normal | b | Toggle this version / both (a post)
 # keybind: Vyom/kirti page:normal | s | Sort by the next order
 # keybind: Vyom/kirti page:normal | R | Update the reach now (asks first)
@@ -67,8 +71,6 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti leader:normal | Space g i | Go to Ideas
 # keybind: Vyom/kirti leader:normal | Space , | Go to Settings
 # keybind: Vyom/kirti leader:normal | Space e e | Edit the settings (again: save)
-# keybind: Vyom/kirti sheet:normal | Tab | Switch LinkedIn / X (in a post)
-# keybind: Vyom/kirti sheet:normal | Shift+Tab | Switch LinkedIn / X back (in a post)
 # keybind: Vyom/kirti sheet:normal | Esc | Close the sheet (editing: discard)
 # keybind: Vyom/kirti typing:insert | Enter | Add the idea, or keep the X handle (typing)
 # keybind: Vyom/kirti typing:insert | Shift+Enter | Add a new line (in the add box)
@@ -93,12 +95,16 @@ CURSOR = [
     B("o", "open", "Open the post's link or the profile"),
 ]
 PAGE = [
+    B("<Tab>", "tab:+1", "Switch to the next tab (Home, Posts, Network, Ideas, Settings)"),
+    B("<S-Tab>", "tab:-1", "Switch to the previous tab"),
+    B("H", "section:-1", "Show the previous section (Posts: All, Needs you…; Home: month; a post: LinkedIn / X)"),
+    B("L", "section:+1", "Show the next section"),
     B("/", "find", "Search this page anew (any words, any order)"),
-    B("f", "filter", "Show the next filter (Network: kind)"),
     B("t", "kind", "Show the next kind (Network, Ideas)"),
     B("v", "version", "Switch LinkedIn / X (a post, Network)"),
-    B("[", "month:-1", "Show the month or section before"),
-    B("]", "month:+1", "Show the month or section after"),
+    B("f", "filter", "", hidden=True),          # the old keys for what H / L do now
+    B("[", "month:-1", "", hidden=True),
+    B("]", "month:+1", "", hidden=True),
     B("b", "scope", "Toggle this version / both (a post)"),
     B("s", "sort", "Sort by the next order"),
     B("R", "track", "Update the reach now (asks first)"),
@@ -130,8 +136,6 @@ LEADER = [
 ]
 # Taken by Plugin.key() before Vyom's binds: documented, never bound.
 SHEET = [
-    B("<Tab>", None, "Switch LinkedIn / X (in a post)"),
-    B("<S-Tab>", None, "Switch LinkedIn / X back (in a post)"),
     B("<Esc>", None, "Close the sheet (editing: discard)"),
     B("<CR>", None, "Add the idea, or keep the X handle (typing)", mode="insert"),
     B("<S-CR>", None, "Add a new line (in the add box)", mode="insert"),
@@ -140,8 +144,8 @@ SHEET = [
 ]
 
 SECTIONS = [("kirti cursor", "normal", "Move and open", CURSOR), ("kirti page", "normal", "This page", PAGE),
-            ("kirti leader", "normal", "Leader (Space)", LEADER), ("kirti sheet", "normal", "In a sheet", SHEET[:3]),
-            ("kirti typing", "insert", "While typing", SHEET[3:])]
+            ("kirti leader", "normal", "Leader (Space)", LEADER), ("kirti sheet", "normal", "In a sheet", SHEET[:1]),
+            ("kirti typing", "insert", "While typing", SHEET[1:])]
 
 
 def keys(_tab):
