@@ -219,8 +219,10 @@ class Plugin(Base):
     POST_FILTERS = M.POST_FILTERS
     IDEA_FILTERS = M.IDEA_FILTERS
     COLS = M.COLS
-    # Cards a list builds at once (a few screens' worth); Show more, or the cursor going past them, builds the next.
-    PAGES = {"Posts": 12, "Ideas": 16, "Network": 6}  # noqa: RUF012   (per column on the board)
+    # A list shows a page of cards at a time: as many as fit the space it has (worked out once it's laid out,
+    # and again when the panel's size changes, _fit); these are the first guess. The page is the cursor's.
+    PAGES = {"Posts": 6, "Ideas": 8, "Network": 8}  # noqa: RUF012   (per column on the board)
+    GAPS = {"Posts": 12, "Ideas": 12, "Network": 7}  # noqa: RUF012   (the space between rows)
     NOTE_H = 30               # the status line's strip under every page
     SECTIONS = (("Automation", "auto"), ("Schedule", "calendar"), ("Writer", "write"), ("Network", "network"),
                 ("Privacy", "lock"), ("Accounts", "key"), ("About", "info"))
@@ -263,8 +265,8 @@ class Plugin(Base):
         self._busy = False
         self._memos = {}
         self.build_ms = 0.0
-        # The window of cards a list builds: from first, shown of them. Never the whole list (G builds the last page).
-        self.shown, self.first = dict(self.PAGES), dict.fromkeys(self.PAGES, 0)
+        self.per = dict(self.PAGES)   # cards per page, fitted to the space (_fit)
+        self._fits, self._surf = 0, None
         self._note_timer = 0
         self._editors, self._edit_orig, self._edit_ids = {}, {}, []   # the editor sheet: post id → its text box
         self._typing = None        # Settings: the text field being typed in (x_handle)
@@ -285,7 +287,6 @@ class Plugin(Base):
 
     def tab_changed(self, key):
         self._set_sheet(None, rebuild=False)
-        self.shown, self.first = dict(self.PAGES), dict.fromkeys(self.PAGES, 0)
         if not self._drilling:   # a tab chosen by hand opens without Home's filters
             self._clear_home_filters(key)
         if not (self._drilling or self._nav):   # a tab chosen by hand: Esc has nowhere to go back to
@@ -446,6 +447,8 @@ class Plugin(Base):
         if self._cursor_w is not None:
             GLib.idle_add(self._reveal, self._cursor_w)
         GLib.idle_add(self._calm_focus)
+        self._fits = 0
+        GLib.timeout_add(60, self._fit)
         self.build_ms = (time.monotonic() - t0) * 1000
         if self.build_ms < 100:   # a quick build: nothing piled up behind it
             self._busy = False
@@ -587,7 +590,6 @@ class Plugin(Base):
             return
         self.query[tab] = text
         self.cur[tab] = 0
-        self._page_reset(tab)
         GLib.timeout_add(150, self._typed_settled, tab, text)
 
     def _typed_settled(self, tab, text):
@@ -1008,7 +1010,6 @@ class Plugin(Base):
             keys = [key for key, _ in M.SORTS[self.tab]]
             cur = self.sorts[self.tab] if self.sorts[self.tab] in keys else keys[0]
             self.sorts[self.tab] = keys[(keys.index(cur) + 1) % len(keys)]
-            self._page_reset(self.tab)
             self.cur[self.tab] = 0
             self._rebuild()
 
@@ -1044,11 +1045,11 @@ class Plugin(Base):
                  self._sortbtn("Posts"), spacing=8)
         def cards():
             grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-            a = self.first["Posts"]
-            for m, s in enumerate(lst[a:a + self.shown["Posts"]]):
+            a = self._page_start("Posts")
+            for m, s in enumerate(lst[a:a + self.per["Posts"]]):
                 grid.attach(self._story_card(s, a + m), m % 3, m // 3, 1, 1)
             fill(grid, len(lst) - a, 3)
-            return self._more(grid, "Posts", len(lst))
+            return self._paged(grid, "Posts", len(lst))
         if lst:
             content = self._listing(cards)
         else:
@@ -1404,14 +1405,12 @@ class Plugin(Base):
         return out
 
     def _column(self, c, people):
-        col = V(spacing=7)
-        a = self.first["Network"] if c == self.ncol else 0   # the window moves in the column you're in
-        if a:
-            col.append(self._earlier_btn("Network", min(a, len(people))))
-        for m, p in enumerate(people[a:a + self.shown["Network"]]):
+        col = V(spacing=self.GAPS["Network"])
+        a = self._page_start("Network") if c == self.ncol else 0   # the pages turn in the column you're in
+        for m, p in enumerate(people[a:a + self.per["Network"]]):
             col.append(self._bcard(p, c, a + m))
-        if len(people) > a + self.shown["Network"]:
-            col.append(self._more_btn("Network", len(people), a))
+        if len(people) > self.per["Network"]:
+            col.append(self._pager("Network", len(people), a, c))
         return col
 
     def _board(self, cols, heads):
@@ -1463,7 +1462,6 @@ class Plugin(Base):
 
     def _pick_col(self, c):
         self.ncol, self.cur["Network"] = c, 0
-        self._page_reset("Network")
         self._rebuild()
 
     def _set_nsite(self, site):
@@ -1605,11 +1603,11 @@ class Plugin(Base):
             auto.add_css_class("held")
         def cards():
             grid = Gtk.Grid(column_spacing=12, row_spacing=12, column_homogeneous=True)
-            a = self.first["Ideas"]
-            for m, i in enumerate(lst[a:a + self.shown["Ideas"]]):
+            a = self._page_start("Ideas")
+            for m, i in enumerate(lst[a:a + self.per["Ideas"]]):
                 grid.attach(self._idea_card(i, a + m), m % 4, m // 4, 1, 1)
             fill(grid, len(lst) - a, 4)
-            return self._more(grid, "Ideas", len(lst))
+            return self._paged(grid, "Ideas", len(lst))
         if lst:
             content = self._listing(cards)
         elif self.query["Ideas"]:
@@ -2418,53 +2416,117 @@ class Plugin(Base):
         if self._cursor_w is not None:   # once it's laid out
             GLib.timeout_add(40, self._reveal, self._cursor_w)
 
-    def _page_reset(self, tab):
-        self.shown[tab], self.first[tab] = self.PAGES[tab], 0
+    def _page_start(self, tab):
+        """The first card of the cursor's page."""
+        per = max(1, self.per[tab])
+        return self.cur[tab] // per * per
 
-    def _window(self, tab, i, total):
-        """Build the page of cards around position i (G: the last page alone), never the whole list."""
-        cols = self._cols()
-        start = max(0, min(i - i % cols - cols, total - self.PAGES[tab]))
-        self.first[tab] = start - start % cols          # rows stay rows: a window starts at a row's start
-        self.shown[tab] = max(self.PAGES[tab], i - self.first[tab] + 1)
+    def _paged(self, grid, tab, total):
+        """A list's page of cards, with the pager under it when there's more than one page."""
+        if total <= self.per[tab]:
+            return grid
+        return V(grid, self._pager(tab, total, self._page_start(tab)), spacing=self.GAPS[tab])
 
-    def _more(self, grid, tab, total):
-        """A list's built cards, with Show earlier above and Show more under them when there are more."""
-        a = self.first[tab]
-        parts = ([self._earlier_btn(tab, a)] if a else []) + [grid] + \
-            ([self._more_btn(tab, total)] if total > a + self.shown[tab] else [])
-        return grid if len(parts) == 1 else V(*parts, spacing=12)
+    def _pager(self, tab, total, start, col=None):
+        """Page 2 of 15, with ‹ › (Ctrl+b / Ctrl+f turn the page)."""
+        per = max(1, self.per[tab])
+        page, pages = start // per + 1, (total + per - 1) // per
+        def turn(d):
+            if col is not None and col != self.ncol:
+                self.ncol, self.cur[tab] = col, 0
+            self.v_page(1, "+1" if d > 0 else "-1")
+        prev, nxt = Gtk.Button(label="‹"), Gtk.Button(label="›")
+        prev.connect("clicked", lambda *_a: turn(-1))
+        nxt.connect("clicked", lambda *_a: turn(1))
+        for b in (prev, nxt):
+            b.set_focusable(False)
+            b.set_cursor_from_name("pointer")
+        prev.set_sensitive(page > 1)
+        nxt.set_sensitive(page < pages)
+        prev.set_tooltip_text("The previous page (Ctrl+b)")
+        nxt.set_tooltip_text("The next page (Ctrl+f)")
+        shown = f"{start + 1}–{min(total, start + per)} of {total}"
+        row = H(prev, L(f"Page {page} of {pages}", "k-pagen"), L(shown, "k-tiny"), nxt, spacing=10, cls="k-pager")
+        row.set_halign(Gtk.Align.CENTER)
+        return row
 
-    def _more_btn(self, tab, total, start=None):
-        left = total - (self.first[tab] if start is None else start) - self.shown[tab]
-        b = self._btn(f"Show {min(left, self.PAGES[tab])} more ({left} left)", lambda: self._show_more(tab))
-        b.set_halign(Gtk.Align.CENTER)
-        return b
-
-    def _earlier_btn(self, tab, before):
-        b = self._btn(f"Show earlier ({before} before)", lambda: self._show_earlier(tab))
-        b.set_tooltip_text("gg goes to the first")
-        b.set_halign(Gtk.Align.CENTER)
-        return b
-
-    def _show_more(self, tab):
-        self.shown[tab] += self.PAGES[tab]
+    def v_page(self, n, arg):
+        """Ctrl+f / Ctrl+b: the next or previous page; the cursor keeps its place on the page."""
+        if self.data is None or self.tab not in self.per or self.sheet:
+            return
+        items = self._items()
+        if not items:
+            return
+        per = max(1, self.per[self.tab])
+        i = self.cur[self.tab]
+        d = max(1, n or 1) * (1 if arg.startswith("+") else -1)
+        last_page = (len(items) - 1) // per
+        page = max(0, min(last_page, i // per + d))
+        if page == i // per:
+            return
+        self.cur[self.tab] = min(len(items) - 1, page * per + i % per)
         self._swap_list()
 
-    def _show_earlier(self, tab):
-        a = self.first[tab]
-        self.first[tab] = max(0, a - self.PAGES[tab])
-        self.shown[tab] += a - self.first[tab]
-        self._swap_list()
+    def _fit(self):
+        """As many cards per page as the list's space holds: worked out from the laid-out page (a card's
+        height and the scroller's), so a full-screen panel shows more. Builds the cards again only if it changed."""
+        tab = self.tab
+        if tab not in self.per or self.data is None or not self._cards:
+            return False
+        self._watch_size()
+        w = self._cursor_w or next(iter(self._cards.values()))
+        sc = w.get_ancestor(Gtk.ScrolledWindow)
+        if sc is None or w.get_root() is None:
+            return False
+        room = sc.get_height()
+        mine = [w for key, w in self._cards.items() if tab != "Network" or (isinstance(key, tuple) and key[0] == self.ncol)]
+        tops = []
+        for c in mine:
+            ok, b = c.compute_bounds(sc)
+            if ok:
+                tops.append((round(b.get_y()), b.get_height()))
+        if room <= 0 or not tops or max(h for _y, h in tops) <= 0:
+            self._fits += 1
+            return self._fits < 20      # not laid out yet: once more, soon
+        gap, cols = self.GAPS[tab], self._cols()
+        rows_at = sorted({y for y, _h in tops})
+        first = rows_at[0]
+        # a row's pitch from where the rows really are (a card's frame and margins included), else its height
+        pitch = (rows_at[-1] - first) / (len(rows_at) - 1) if len(rows_at) > 1 else max(h for _y, h in tops) + gap
+        card = pitch - gap
+        total = len(self._columns()[self.ncol]) if tab == "Network" else len(self._items())
+        def fit(space):
+            return max(1, int((space - first - card) // pitch) + 1)
+        rows = fit(room)
+        if total > rows * cols:   # a pager under the cards takes room of its own
+            rows = fit(room - 44 - gap)
+        per = rows * cols
+        if per != self.per[tab]:
+            self.per[tab] = per
+            if tab == "Network":
+                self._rebuild()    # every column pages the same
+            else:
+                self._swap_list()
+        return False
+
+    def _watch_size(self):
+        """The panel's size changing (full screen and back) fits the pages again."""
+        surf = self.panel.get_surface() if self.panel and hasattr(self.panel, "get_surface") else None
+        if surf is not None and surf is not self._surf:
+            self._surf = surf
+            surf.connect("notify::height", lambda *_a: GLib.timeout_add(120, self._refit))
+
+    def _refit(self):
+        self._fits = 0
+        self._fit()
+        return False
 
     def _filter(self, tab, key):
-        self._page_reset(tab)
         self.filt[tab], self.cur[tab] = key, 0
         self._rebuild()
         self._hints_changed()   # Ideas' keys follow the filter (Held: restore, drop)
 
     def _kind(self, tab, key):
-        self._page_reset(tab)
         self.kindf[tab], self.cur[tab] = key, 0
         self._rebuild()
 
@@ -2530,9 +2592,10 @@ class Plugin(Base):
             return [Hint("Enter", "add"), Hint("Shift+Enter", "new line")]
         return {"Home": [Hint("h j k l", "tile"), Hint("Enter", "open it"), Hint("H L", "month"), Hint("R", "read reach")],
                 "Posts": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("H L", "All · Needs you · …"), Hint("/", "search"),
-                          Hint("s", "sort")],
+                          Hint("s", "sort"), Hint("Ctrl+f Ctrl+b", "page")],
                 "Network": [Hint("h l", "column"), Hint("j k", "person"), Hint("Enter", "open"), Hint("H L", "kind"),
-                            Hint("v", "LinkedIn / X"), Hint("/", "search"), Hint("s", "sort"), Hint("Space r", "outreach")],
+                            Hint("v", "LinkedIn / X"), Hint("/", "search"), Hint("s", "sort"), Hint("Ctrl+f Ctrl+b", "page"),
+                            Hint("Space r", "outreach")],
                 "Ideas": [Hint("h j k l", "move"), Hint("Enter", "open"), Hint("H L", "filter"), Hint("t", "kind"),
                           *{"waiting": [Hint("Space p w", "write"), Hint("Space a i", "add")],
                             "held": [Hint("Space p r", "restore"), Hint("Space p d", "drop")],
@@ -2651,11 +2714,10 @@ class Plugin(Base):
             return
         if self.tab == "Network" and arg in ("+r", "-r") and not self.sheet:
             cols = len(self._columns())
+            was = self._page_start("Network")
             self.ncol, self.cur["Network"] = max(0, min(cols - 1, self.ncol + (n if arg == "+r" else -n))), 0
-            if self.first["Network"]:   # the window was in the column you left: start the new one at its top
-                self._page_reset("Network")
-                self._rebuild()
-            elif not self._mark((self.ncol, 0)):
+            # the column you left was on a later page (it goes back to its first), or the new one isn't built
+            if was or not self._mark((self.ncol, 0)):
                 self._rebuild()
             return
         if self.tab == "Settings":
@@ -2687,8 +2749,7 @@ class Plugin(Base):
         self.cur[self.tab] = i
         if self.sheet:
             self._open_item(self.tab, i)
-        elif not self._mark(self._cursor_key()):   # past what's built: build the next page
-            self._window(self.tab, i, len(items))   # outside what's built: build the cards around it
+        elif not self._mark(self._cursor_key()):   # off this page: show the cursor's page
             self._swap_list()
 
     def v_enter(self, _n, _a):

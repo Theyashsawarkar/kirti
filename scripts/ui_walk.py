@@ -519,7 +519,6 @@ def main():
         if tab in p.query:
             def search(tab=tab):
                 p.query[tab] = "made 1"
-                p.shown[tab] = p.PAGES[tab]
                 fp.rebuild_card()   # the new search's list is worked out here: it's in the time
             timed("search", f"{tab}: a search key (the rebuild after typing)", search)
             p.query[tab] = ""

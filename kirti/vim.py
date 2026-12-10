@@ -36,6 +36,8 @@ GROUPS = {" p": "the post or idea", " m": "mark", " a": "add", " o": "open", " y
 # keybind: Vyom/kirti cursor:normal | G | Jump to the last
 # keybind: Vyom/kirti cursor:normal | Ctrl+d | Move two rows down
 # keybind: Vyom/kirti cursor:normal | Ctrl+u | Move two rows up
+# keybind: Vyom/kirti cursor:normal | <C-f> | Show the next page (Posts, Network, Ideas)
+# keybind: Vyom/kirti cursor:normal | <C-b> | Show the previous page
 # keybind: Vyom/kirti cursor:normal | Enter | Open the picked one (Settings: edit)
 # keybind: Vyom/kirti cursor:normal | o | Open the post's link or the profile
 # keybind: Vyom/kirti page:normal | Tab | Switch to the next tab (Home, Posts, Network, Ideas, Settings)
@@ -91,6 +93,10 @@ CURSOR = [
     B("G", "pick:last", "Jump to the last"),
     B("<C-d>", "pick:+5", "Move two rows down"),
     B("<C-u>", "pick:-5", "Move two rows up"),
+    B("<C-f>", "page:+1", "Show the next page (Posts, Network, Ideas)"),
+    B("<C-b>", "page:-1", "Show the previous page"),
+    B("<PgDn>", "page:+1", "", hidden=True),
+    B("<PgUp>", "page:-1", "", hidden=True),
     B("<CR>", "enter", "Open the picked one (Settings: edit)"),
     B("o", "open", "Open the post's link or the profile"),
 ]

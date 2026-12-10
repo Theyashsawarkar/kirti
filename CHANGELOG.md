@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.12.0 (2026-12-10)
+
+- **Pages that fill the panel.** Posts, Network and Ideas show a page of cards at a time, as many as the panel has room for (measured from the laid-out page, and again when it goes full screen or back), so a full-screen Network column holds 11 people, not 6. Under the cards, a pager says where you are, "Page 2 of 337 · 6–10 of 1681", with ‹ › to turn it. Show more and Show earlier are gone.
+- **Ctrl+F / Ctrl+B** turn the page (also PgDn / PgUp); the cursor keeps its place on the page. j / k past a page's end, G and gg still go there too.
+
 ## 0.11.4 (2026-12-10)
 
 - **Esc goes back a step.** What Enter opened from Home (a filtered Posts or Network screen, a post), Esc leaves, back on Home with the same tile picked, so Who Says Yes → Founders → Esc lands on Founders again. A post opened from Home goes back in one Esc. With nowhere left to go back to (Home, or a tab you chose yourself), Esc closes the panel; q always closes it.
