@@ -142,7 +142,7 @@ STORYTELLING = """How to tell it (this is what makes it read like a person, not 
 Copywriting (what makes a busy developer stop scrolling, then read to the end):
 - The hook is the most surprising concrete thing in the story: a number, a symptom, a contradiction
   ("the app used 400 MB; the server had 8 GB"). Numbers and specifics beat adjectives every time.
-- Write to one developer. Show the real thing: the command, the config line, the log line, the before and
+- Speak to one developer. Show the real thing: the command, the config line, the log line, the before and
   after. Specific beats general; one vivid detail beats three vague ones.
 - Strong verbs, no filler: cut "really", "very", "just", "basically", "actually", "simply", "in order to".
 - LinkedIn reads on a phone: paragraphs of one to three lines, white space between them, no walls of text.

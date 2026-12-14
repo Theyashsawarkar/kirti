@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.17.1 (2026-12-14)
+
+- Fix: 0.17.0's brief said "Write to one developer", and the prompt travels as an argument to `claude -p`, where Kīrti's own check refuses any argument naming the Write tool (the writer may only read). Reworded; the check stays.
+
 ## 0.17.0 (2026-12-14)
 
 - **Copywriting in the writer's brief**: the hook is the most surprising concrete thing; specifics, the real command or number; strong verbs and no filler; LinkedIn in short paragraphs for a phone; blog titles that make a promise the post keeps; an ending that gives a takeaway, never a call for likes or a question; a release told as the one change that matters, the rest under "Also in this release".
