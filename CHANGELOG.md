@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.18.1 (2026-12-14)
+
+- The writer's brief keeps first person to what the facts show you did, gives no motive, need or past moment the facts don't, and states the takeaway as what the change shows. Stories told as a person were being held for guessing at your experience.
+
 ## 0.18.0 (2026-12-14)
 
 - **One story, one burst, every time.** A story's blog post goes live at 09:00, its X post at 09:01, its LinkedIn post at 09:02, the same day (`slot.x` and `slot.linkedin` default to 09:01 and 09:02; a `kirti-blog-<id>` timer a minute before the first post puts the blog post live). Never a blog post one day and its posts days later.

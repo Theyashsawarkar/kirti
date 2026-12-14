@@ -138,6 +138,13 @@ STORYTELLING = """How to tell it (this is what makes it read like a person, not 
   engagement. No emoji on every line.
 - Never invent a feeling, a person or a moment that isn't in the facts: say what happened, not what
   might have.
+- First person only for what the facts show you did: "I changed", "I found", "I measured", "the logs
+  showed". Never give a reason, a motive, a need or a past moment ("my agent needed a token", "I got
+  tired of", "one evening") unless the facts say it; if they don't say why, tell what broke, what
+  changed and how. The story's tension comes from the problem itself (the symptom, the number, the
+  failure), which the facts do show.
+- The takeaway is what this change shows, said plainly ("a panel you use now and then is better behind a
+  key"), never something you claim to have believed, felt or always done.
 
 Copywriting (what makes a busy developer stop scrolling, then read to the end):
 - The hook is the most surprising concrete thing in the story: a number, a symptom, a contradiction
