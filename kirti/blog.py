@@ -10,6 +10,7 @@ A story whose blog post can't go live isn't posted: the version is held and the 
 The blog repo is ~/personal/vanmaya (the `blog_repo` setting, or KIRTI_BLOG_REPO; set either to
 "" to write stories without a blog post). It must have blog.toml and scripts/build.py.
 """
+import base64
 import fcntl
 import json
 import os
@@ -176,12 +177,22 @@ def privacy_hits(b):
     return list(dict.fromkeys(hits))
 
 
+STAND_IN_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+
 def check_builds(r, b):
     """Builds the blog with this post added, in a scratch folder: a post the builder refuses is
     found when it's written, not at its slot."""
     with tempfile.TemporaryDirectory() as tmp:
         posts = Path(tmp) / "posts"
         shutil.copytree(r / "posts", posts) if (r / "posts").is_dir() else posts.mkdir()
+        b = dict(b)
+        if not (b.get("cover") and Path(b["cover"]).is_file()):   # the blog refuses a post without a cover: before
+            stand_in = Path(tmp) / "cover.png"                    # the image is made, a stand-in shows it builds
+            stand_in.write_bytes(base64.b64decode(STAND_IN_PNG))
+            b["cover"] = str(stand_in)
+        (posts / "media").mkdir(exist_ok=True)
+        shutil.copy2(b["cover"], posts / "media" / cover_name(b))
         (posts / f"{b['slug']}.md").write_text(markdown(b))
         res = _run([sys.executable, "-I", str(r / "scripts" / "build.py"), "--posts", str(posts),
                     "--out", str(Path(tmp) / "docs")], r, BUILD_TIMEOUT)

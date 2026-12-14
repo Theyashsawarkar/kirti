@@ -701,7 +701,7 @@ def cmd_revise(a):
         nb = draft["blog"]
         problems += blog.problems(nb, blog.categories(r))
         if not problems:
-            err = blog.check_builds(r, {**dict(b), **nb, "cover": ""})
+            err = blog.check_builds(r, {**dict(b), **nb})
             if err:
                 problems.append(f"the blog post doesn't build: {err}")
     if problems:

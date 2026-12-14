@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.14.1 (2026-12-14)
+
+- Fix: a blog post that needs a cover (the blog refuses a published post without one) failed Kīrti's build check when a story was written or revised, so the story was held or the change refused. The check now builds with the story's cover, or a stand-in before the image is made.
+
 ## 0.14.0 (2026-12-14)
 
 - **A story goes out on one day.** Its LinkedIn version at 9:00 and its X version at 20:00 on the same day, both sending people to the same blog post. Days are picked per story (spread with a free day between stories, then the week's other days, then the next week), and `kirti spread` puts a story's versions back together.
