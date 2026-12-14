@@ -13,7 +13,7 @@ import re
 import unicodedata
 from datetime import datetime
 
-from . import db
+from . import db, publish
 from .sutra import Browser
 
 LI_READ = r"""(() => { const out = [];
@@ -27,11 +27,7 @@ LI_READ = r"""(() => { const out = [];
       comments: (b.match(/(\d[\d,]*) comments?/) || [])[1] || "0", reposts: (b.match(/(\d[\d,]*) reposts?/) || [])[1] || "0"});
   } return JSON.stringify(out); })()"""
 
-X_READ = r"""(() => JSON.stringify([...document.querySelectorAll('article[data-testid="tweet"]')].map(a => {
-  const t = a.querySelector('[data-testid="tweetText"]'), tm = a.querySelector('time'), g = a.querySelector('[role=group][aria-label]');
-  const link = tm && tm.parentElement && tm.parentElement.getAttribute('href');
-  return {first: t ? t.innerText.slice(0, 120) : "", url: link ? 'https://x.com' + link.split('?')[0] : "",
-          label: g ? g.getAttribute('aria-label') : "", at: tm ? tm.getAttribute('datetime') : ""}; })))()"""
+X_READ = publish.X_POSTS   # both of X's designs (see publish.py)
 
 
 def num(s):
@@ -113,7 +109,7 @@ def track(con, days=30, handle=None, log=None, deadline=None):
                 _save(con, readings, done)
             if want["x"] and handle:
                 b.navigate(f"https://x.com/{handle}")
-                b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000},
+                b.act([{"do": "wait", "selector": "article a[href*='/status/']", "timeout": 15000},
                        {"do": "scroll", "direction": "down", "amount": "page"}, {"do": "wait", "ms": 1500}])
                 rows, used = _json(b.js(X_READ)), set()
                 readings = []

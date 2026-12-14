@@ -94,7 +94,7 @@ class Slots(Env):
         wed = datetime(2026, 12, 2, 16, 0)  # a Wednesday afternoon
         free = slots.free_slots(con, "linkedin", after=wed, n=4)
         self.assertEqual([f.strftime("%a %d %H:%M") for f in free],
-                         ["Thu 03 09:02", "Tue 08 09:02", "Thu 10 09:02", "Wed 09 09:02"])
+                         ["Thu 03 10:00", "Tue 08 10:00", "Thu 10 10:00", "Wed 09 10:00"])
 
     def test_taken_days_and_full_weeks_are_skipped(self):
         con = db.connect()
@@ -317,7 +317,7 @@ class XStuck(Env):
         self.assertIn("may already be posted", out)
         self.assertEqual(db.post(db.connect(), 1)["state"], "unsure")
         clicks = [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
-                  if s["do"] == "click" and "tweetButton" in s.get("selector", "")]
+                  if s["do"] == "click" and "data-kirti-send" in s.get("selector", "")]
         self.assertEqual(len(clicks), 1)
 
     def test_an_unsure_post_found_on_the_profile_is_posted_and_gets_its_reply(self):
@@ -790,7 +790,7 @@ class WindowCommands(Env):
         self.run_cli("spread")
         p1, p2 = (datetime.fromisoformat(db.post(db.connect(), i)["slot"]) for i in (1, 2))
         self.assertEqual(p1.date(), p2.date())
-        self.assertEqual(((p1.hour, p1.minute), (p2.hour, p2.minute)), ((9, 2), (9, 1)), "X a minute before LinkedIn")
+        self.assertEqual(((p1.hour, p1.minute), (p2.hour, p2.minute)), ((10, 0), (10, 0)), "both at the same minute")
 
     def test_a_story_without_its_blog_post_gets_no_slot(self):
         repo = self.t / "blog"
@@ -808,9 +808,9 @@ class WindowCommands(Env):
     def test_moving_one_version_moves_its_story(self):
         self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "next")
         day = (datetime.now() + timedelta(days=20)).date()
-        self.run_cli("move", "1", "--at", f"{day.isoformat()} 09:02")
+        self.run_cli("move", "1", "--at", f"{day.isoformat()} 10:00")
         x = datetime.fromisoformat(db.post(db.connect(), 2)["slot"])
-        self.assertEqual((x.date(), x.hour, x.minute), (day, 9, 1))
+        self.assertEqual((x.date(), x.hour, x.minute), (day, 10, 0))
 
     def test_the_blog_post_goes_live_a_minute_before_the_first_post(self):
         from kirti import blog, paths

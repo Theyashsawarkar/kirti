@@ -2,6 +2,13 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.19.0 (2026-12-14)
+
+- **In the cloud.** `kirti sync` (`--dry-run` fills every dialog, then discards) puts scheduled stories on the sites' own schedulers: the blog post is pushed dated its day (the blog builds it at its address at once and lists it from that day), then the X and LinkedIn posts are scheduled on X and LinkedIn themselves, with the blog link, so they go out with the laptop off. A version in a site's queue leaves Kīrti's timer just before the last click (never both); a failure keeps the timer. The daily run marks them posted once they're on your profile. X's scheduler is treated like LinkedIn's (`x` scheduler): moving or editing it is done there.
+- **Times picked for reach:** X and LinkedIn both at 10:00 by default (one story, one moment; the blog is listed from 00:05).
+- **X's new design (2026-12-14):** X dropped the page hooks Kīrti used. The composer (a textarea in `[role=dialog][data-composer] form`), the image upload (one upload, a preview "Preview of …"; the character ring is no longer taken for an upload in progress), the Post button and reading posts on the profile (for links and reach) all work on the new page, and still on the old one. One tab per run: retries no longer pile up composers.
+- LinkedIn's scheduler: the day is picked in its calendar (its Date box ignores typing), the time is typed, and "Posting at …" is read back before Confirm.
+
 ## 0.18.2 (2026-12-14)
 
 - Fewer stories held for nothing: the writer copies real snippets from the files, or gives an example the text calls an example (never a made-up one passed off as real); a guess is only a claim about your experience, actions or reasons the files don't show, not an example marked as one or an explanation that follows from the code; in a work brief, "I" for the work it describes is yours.

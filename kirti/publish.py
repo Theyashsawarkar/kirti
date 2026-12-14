@@ -9,6 +9,7 @@ import json
 import os
 import re
 import urllib.parse
+from datetime import datetime
 
 from .sutra import Browser, Stopped, SutraError
 
@@ -73,8 +74,11 @@ def _li_editor_ready(b):
     return v is True
 
 
-def linkedin(b: Browser, text, image="", dry_run=False, before_click=None):
-    b.open("https://www.linkedin.com/feed/")
+def linkedin(b: Browser, text, image="", dry_run=False, before_click=None, compose_only=False):
+    if getattr(b, "tab", None):   # one tab per run
+        b.navigate("https://www.linkedin.com/feed/")
+    else:
+        b.open("https://www.linkedin.com/feed/")
     b.wait(3500)
     start = _one(b.find("Start a post", role="button"))
     if not start:
@@ -114,6 +118,8 @@ def linkedin(b: Browser, text, image="", dry_run=False, before_click=None):
         _discard_linkedin(b)
         raise PublishError(f"LinkedIn: the editor doesn't show {missing[0][:60]!r}"
                            f" ({len(missing)} line(s) differ)")
+    if compose_only:   # the text and image are in: the caller schedules it
+        return {"composed": True}
     if dry_run:
         _discard_linkedin(b)
         return {"url": "", "dry_run": True}
@@ -129,11 +135,17 @@ def linkedin(b: Browser, text, image="", dry_run=False, before_click=None):
 
 
 def _discard_linkedin(b):
+    """Close the composer without posting: Dismiss (the schedule dialog, then the composer), then Discard."""
     try:
-        b.act([{"do": "press", "keys": "Escape"}, {"do": "wait", "ms": 1200}])
-        d = _one(b.find("Discard", role="button"))
-        if d:
-            b.act([{"do": "click", "ref": d}, {"do": "wait", "ms": 800}])
+        for _ in range(3):
+            d = _one([f for f in b.find("Discard", role="button") if f[2] == "Discard"])
+            if d:
+                b.act([{"do": "click", "ref": d}, {"do": "wait", "ms": 800}])
+                return
+            x = _one(b.find("Dismiss", role="button"))
+            if not x:
+                return
+            b.act([{"do": "click", "ref": x}, {"do": "wait", "ms": 1000}])
     except SutraError:
         pass
 
@@ -163,12 +175,25 @@ def _latest_linkedin(b, text=""):
 
 # ───────────────────────── X ─────────────────────────
 
-TEXTAREA = '[data-testid="tweetTextarea_0"]'
-
-
-X_FILE = "input[data-testid=fileInput]"
-X_POST = '[data-testid="tweetButton"]'
+# X's composer in its 2026-12 design ("xds": a dialog with data-composer, a plain textarea, the file input
+# and a "Post" button in its form) and the one before it (data-testids), whichever the page has.
+COMPOSER = "[role=dialog][data-composer] form"
+TEXTAREA = f'{COMPOSER} textarea, [data-testid="tweetTextarea_0"]'
+X_FILE = f"{COMPOSER} input[type=file], input[data-testid=fileInput]"
+X_POST = "[data-kirti-send]"   # marked by _x_mark_send: the composer's Post (or Schedule) button
 INTENT = "https://x.com/intent/post"
+_X_MARK = ("(()=>{document.querySelectorAll('[data-kirti-send]').forEach(e=>e.removeAttribute('data-kirti-send'));"
+           "const f=document.querySelector('" + COMPOSER + "');let b=f&&[...f.querySelectorAll('button')]"
+           ".find(x=>/^(Post|Schedule)$/.test(x.innerText.trim()));"
+           "if(!b)b=document.querySelector('[data-testid=\"tweetButton\"]');if(!b)return 'none';"
+           "b.setAttribute('data-kirti-send','1');"
+           "return (b.disabled||b.getAttribute('aria-disabled')==='true')?'disabled':b.innerText.trim()||'ok'})()")
+
+
+def _x_mark_send(b):
+    """Mark the composer's send button for a selector; its state: 'Post', 'Schedule', 'disabled' or 'none'."""
+    v = b.js(_X_MARK)
+    return v if isinstance(v, str) else "none"
 
 
 def _js_value(b, code, kind):
@@ -183,7 +208,8 @@ def _js_value(b, code, kind):
 
 
 def _x_text(b):
-    return _js_value(b, f"JSON.stringify(document.querySelector('{TEXTAREA}')?.innerText||'')", str)
+    return _js_value(b, "JSON.stringify((e=>e?(e.value!==undefined&&e.tagName==='TEXTAREA'?e.value:e.innerText):'')"
+                        f"(document.querySelector('{TEXTAREA}')))", str)
 
 
 def _x_compose(b, text, reply_to=""):
@@ -194,7 +220,10 @@ def _x_compose(b, text, reply_to=""):
         q["in_reply_to"] = reply_to
     url = INTENT + "?" + urllib.parse.urlencode(q, quote_via=urllib.parse.quote)
     for _ in range(3):
-        b.open(url)
+        if getattr(b, "tab", None):   # one tab for the whole run: retries don't pile up composers
+            b.navigate(url)
+        else:
+            b.open(url)
         try:
             b.act([{"do": "wait", "selector": TEXTAREA, "timeout": 20000}, {"do": "wait", "ms": 1500}])
         except SutraError:
@@ -205,42 +234,54 @@ def _x_compose(b, text, reply_to=""):
 
 
 def _x_ready(b, image):
-    """True when the Post button can be pressed (an image: attached and uploaded)."""
-    v = b.js("JSON.stringify((()=>{const p=document.querySelector('" + X_POST.replace("'", "\\'") + "');"
-             "return {post:!!p&&!p.disabled&&p.getAttribute('aria-disabled')!=='true',"
-             "att:document.querySelectorAll('[data-testid=attachments] img').length,"
-             "busy:!!document.querySelector('[data-testid=attachments] [role=progressbar]')}})())")
+    """True when the send button can be pressed (an image: attached and uploaded)."""
+    if _x_mark_send(b) in ("none", "disabled"):
+        return False
+    if not image:
+        return True
+    v = b.js("JSON.stringify((()=>{const f=document.querySelector('" + COMPOSER + "')||document;"
+             "return {att:f.querySelectorAll('img[alt^=\"Preview of\"], [data-testid=attachments] img').length,"
+             "busy:[...f.querySelectorAll('img[alt^=\"Preview of\"]')].some(i=>{let p=i;for(let k=0;k<4&&p;k++)p=p.parentElement;"
+             "return p&&p.querySelector('[role=progressbar]')})}})())")   # the character-count ring is a progressbar too
     st = v if isinstance(v, dict) else {}
     if isinstance(v, str):
         try:
             st = json.loads(v)
         except ValueError:
             st = {}
-    if not isinstance(st, dict):
-        return False
-    return bool(st.get("post")) and (not image or (st.get("att", 0) > 0 and not st.get("busy")))
+    return isinstance(st, dict) and st.get("att", 0) > 0 and not st.get("busy")
 
 
 def _x_attach(b, image):
+    """The image, uploaded once (again only if no preview came): up to a minute for the upload."""
     for _ in range(3):
         b.act([{"do": "upload", "selector": X_FILE, "force": True, "paths": [str(image)]}, {"do": "wait", "ms": 3000}])
-        for _ in range(20):   # the upload: up to a minute
+        for _ in range(20):
             if _x_ready(b, image):
                 return
             b.wait(3000)
+        if _x_previews(b):   # it's there but never finished: uploading again would add a second one
+            break
     raise PublishError("X: the image didn't attach")
 
 
+def _x_previews(b):
+    v = b.js("document.querySelectorAll('" + COMPOSER + " img[alt^=\"Preview of\"], [data-testid=attachments] img').length")
+    return v if isinstance(v, int) else 0
+
+
 def _x_sent(b):
-    """The post went through: X leaves the share page (for the home page, which has a composer of its
-    own, empty) or empties the composer."""
-    return b.js("(()=>{const t=document.querySelector('" + TEXTAREA + "');"
-                "return !/\\/intent\\//.test(location.pathname)||!t||!t.innerText.trim()})()") is True
+    """The post went through: the composer closed (or emptied), or X left the share page."""
+    return b.js("(()=>{const t=document.querySelector('" + TEXTAREA.replace("'", "\\'") + "');"
+                "const v=t?(t.tagName==='TEXTAREA'?t.value:t.innerText):'';"
+                "return !/\\/(intent|compose)\\//.test(location.pathname)||!t||!v.trim()})()") is True
 
 
 def _x_send(b, before_click=None):
     """Press Post, then see it go through (up to 30 s). PublishError if it never does: after the
     click that is 'unsure' (checked by hand, never posted twice)."""
+    if _x_mark_send(b) in ("none", "disabled"):
+        raise PublishError("X: the composer's Post button isn't there or is disabled")
     steps = [{"do": "click", "selector": X_POST}, {"do": "wait", "ms": 2000}]
     if before_click:
         _final_click(b, steps, before_click)
@@ -297,28 +338,46 @@ def reply_x(b: Browser, url, link):
     return link
 
 
+# X's posts on a page, in its 2026-12 design ("xds": <article role=none>, the link on a[id$=-time], the text in
+# span[id$=-text], the counts in the buttons' labels) and the one before (data-testid="tweet"): each as
+# {first, url, label (the counts, lower case), at (ms), pinned}.
+X_POSTS = r"""(() => JSON.stringify([...document.querySelectorAll('article')].map(a => {
+  const old = a.matches('[data-testid="tweet"]');
+  const tm = old ? a.querySelector('time') : null;
+  const ln = old ? (tm && tm.parentElement) : a.querySelector('a[id$="-time"]');
+  const href = ln ? (ln.getAttribute('href') || '') : '';
+  const tx = old ? a.querySelector('[data-testid="tweetText"]') : a.querySelector('span[id$="-text"]');
+  let at = 0;
+  if (old && tm) at = Date.parse(tm.getAttribute('datetime'));
+  else if (ln) { const sc = ln.parentElement && ln.parentElement.querySelector('script'); const m = sc && /"timestamp":(\d+)/.exec(sc.textContent); at = m ? +m[1] : 0; }
+  const g = old ? a.querySelector('[role=group][aria-label]') : null;
+  const label = (g ? g.getAttribute('aria-label') : [...a.querySelectorAll('[aria-label]')].map(e => e.getAttribute('aria-label'))
+                .filter(l => /\d/.test(l) && /repl|repost|like|view|bookmark/i.test(l)).join(' ')).toLowerCase();
+  const pinned = /Pinned/.test((a.querySelector('[id$="-social"]') || {}).textContent || '') || (old && /Pinned/.test(a.innerText.slice(0, 80)));
+  return {first: tx ? tx.innerText.slice(0, 120) : '', url: /\/status\/\d+/.test(href) ? 'https://x.com' + href.split('?')[0] : '',
+          label, at, pinned};
+}).filter(p => p.url)))()"""
+
+
 def _latest_x(b, handle, text=""):
     """The newest post on the profile whose text starts like ours (X can be slow to list it)."""
     want = _norm(text)[:50]
     for _ in range(4):
         b.navigate(f"https://x.com/{handle}")
         try:
-            b.act([{"do": "wait", "selector": 'article[data-testid="tweet"]', "timeout": 15000}])
+            b.act([{"do": "wait", "selector": "article a[href*='/status/']", "timeout": 15000}])
         except SutraError:
             continue
-        v = b.js("JSON.stringify([...document.querySelectorAll('article[data-testid=\"tweet\"]')]"
-                 ".filter(a=>!/Pinned/.test(a.innerText)).map(a=>{const tm=a.querySelector('time');"
-                 "const l=tm&&tm.parentElement.getAttribute('href');const tx=a.querySelector('[data-testid=tweetText]');"
-                 "return {url:l?'https://x.com'+l.split('?')[0]:'',t:tm?Date.parse(tm.getAttribute('datetime')):0,"
-                 "text:tx?tx.innerText:''}}).filter(p=>p.url).sort((p,q)=>q.t-p.t))")
+        v = b.js(X_POSTS)
         posts = v if isinstance(v, list) else []
         if isinstance(v, str):
             try:
                 posts = json.loads(v)
             except ValueError:
                 posts = []
-        for p in posts if isinstance(posts, list) else []:
-            seen = _norm(p.get("text", ""))
+        posts = sorted((p for p in posts if isinstance(p, dict) and not p.get("pinned")), key=lambda p: -(p.get("at") or 0))
+        for p in posts:
+            seen = _norm(p.get("first", ""))
             if not want or (seen and (want in seen or seen[:40] in want)):
                 return p["url"]
         b.wait(4000)
@@ -329,10 +388,165 @@ SITES = {"linkedin": linkedin, "x": x}
 
 
 def _discard_x(b):
+    """Throw the composer away without sending: leaving the page drops it (2026-12-14)."""
     try:
-        b.act([{"do": "press", "keys": "Escape"}, {"do": "wait", "ms": 1200}])
-        d = _one([f for f in b.find("Discard", role="button") if f[2] == "Discard"])
-        if d:
-            b.act([{"do": "click", "ref": d}, {"do": "wait", "ms": 800}])
+        b.navigate("https://x.com/home")   # the same tab: a new one would leave this composer open
     except SutraError:
         pass
+
+
+# ───────────────────────── On the sites' own schedulers ─────────────────────────
+# A story can be scheduled on X and LinkedIn themselves, so it goes out with the laptop off (2026-12-14,
+# by hand first: site notes for x.com and linkedin.com). The text is read back as for a post; the time the
+# dialog shows is read back before the last click.
+
+def _x_day_name(when):
+    return f"{when:%A}, {when:%B} {when.day}, {when.year}"
+
+
+def _x_banner(b):
+    """The composer's 'Will send on … at 10:00 AM' line once a time is set ('' when there is none)."""
+    return _js_value(b, "JSON.stringify((()=>{const f=document.querySelector('" + COMPOSER + "')||document;"
+                        "const m=/Will send on [A-Z][a-z]{2}, [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} at [0-9]{1,2}:[0-9]{2} [AP]M/"
+                        ".exec(f.textContent||'');return m?m[0]:''})())", str)
+
+
+def _click_named(b, name, role="button", exact=True, tries=3, wait=600):
+    """Find a control by its name and click it, finding it again if the page re-rendered in between."""
+    for i in range(tries):
+        found = [f for f in b.find(name, role=role, limit=8) if not exact or f[2] == name]
+        if not found:
+            if i + 1 < tries:
+                b.wait(500)
+                continue
+            return False
+        try:
+            b.act([{"do": "click", "ref": found[-1][0], "force": True}, {"do": "wait", "ms": wait}])
+            return True
+        except SutraError as e:
+            if "gone" not in str(e) or i + 1 == tries:
+                raise
+    return False
+
+
+def schedule_x(b: Browser, text, when, image="", dry_run=False, before_click=None):
+    """X's own scheduler: the post (its link stays in it: X can't schedule a reply) goes out at `when`
+    (a quarter hour: the picker lists those). Checked: the banner says exactly that time before the click."""
+    if not x_enabled():
+        raise PublishError(X_OFF)
+    if when.minute % 15:
+        raise PublishError(f"X's time list has quarter hours only, not {when:%H:%M}")
+    _x_compose(b, text)
+    if image:
+        _x_attach(b, image)
+    elif not _x_ready(b, ""):
+        raise PublishError("X: the Post button stays disabled")
+    try:
+        # The composer is hidden from the page tools, so the picker is driven by its labels (2026-12-14).
+        # A pointer click on the opener does nothing with an image attached; focused, Enter or Space opens
+        # it, sometimes seconds later.
+        opener = f"{COMPOSER} button[aria-label='Schedule post']"
+        is_open = "!!document.querySelector('button[aria-label=\"Next month\"]')"
+        b.act([{"do": "focus", "selector": opener}])
+        for key in ("Enter", " ", "Enter"):
+            b.act([{"do": "press", "keys": key}])
+            for _ in range(10):
+                if b.js(is_open) is True:
+                    break
+                b.wait(500)
+            if b.js(is_open) is True:
+                break
+        else:
+            raise PublishError("X: the scheduler didn't open")
+
+        def press(find_js, what):
+            if b.js("(()=>{const e=(" + find_js + ")();if(!e||e.disabled)return false;e.click();return true})()") is not True:
+                raise PublishError(f"X: {what} isn't in the scheduler")
+            b.wait(500)
+
+        month = f"{when:%B %Y}"
+        for _ in range(26):   # the calendar opens on the month it showed last: walk to ours
+            shown = _js_value(b, "JSON.stringify(([...document.querySelectorAll('button[aria-label]')].map(x=>x.getAttribute('aria-label'))"
+                                 ".find(t=>/^[A-Z][a-z]+ [0-9]{4}$/.test(t)))||'')", str)
+            if shown == month:
+                break
+            ahead = not shown or datetime.strptime(shown, "%B %Y") < datetime.strptime(month, "%B %Y")
+            nav = "Next month" if ahead else "Previous month"
+            press(f"()=>document.querySelector('button[aria-label=\"{nav}\"]')", nav)
+        else:
+            raise PublishError(f"X: the calendar never showed {month}")
+        day = _x_day_name(when)
+        press(f"()=>document.querySelector('button[aria-label=\"{day}\"]')", day)
+        label = when.strftime("%I:%M %p").lstrip("0")
+        press(f"()=>[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.trim()==='{label}')", label)
+        press("()=>[...document.querySelectorAll('button')].find(x=>/^Schedule( Update)?$/.test(x.innerText.trim()))",
+              "the Schedule button")
+        b.wait(1000)
+        want = f"Will send on {when:%a, %b} {when.day}, {when.year} at {label}"
+        banner = _x_banner(b)
+        if banner != want:
+            raise PublishError(f"X: the composer says {banner or 'no time'!r}, not {want!r}")
+        if _norm(_x_text(b)) != _norm(text):
+            raise PublishError("X: the composer's text changed while scheduling")
+    except (PublishError, SutraError):
+        _discard_x(b)
+        raise
+    if dry_run:
+        _discard_x(b)
+        return {"dry_run": True, "when": when.isoformat(timespec="minutes")}
+    _x_send(b, before_click)   # "Post" with a time set schedules it
+    return {"when": when.isoformat(timespec="minutes")}
+
+
+def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_click=None):
+    """LinkedIn's own scheduler puts the post out at `when`. Its Date box ignores typing (2026-12-14):
+    the day is picked in its calendar; the time is typed. Checked: 'Posting at …' says exactly that."""
+    linkedin(b, text, image, compose_only=True)
+    try:
+        clock = _one(b.find("Scheduled", role="link"))
+        if not clock:
+            raise PublishError("LinkedIn: the composer's schedule (clock) link wasn't found")
+        b.act([{"do": "click", "ref": clock}, {"do": "wait", "ms": 2000}])
+        cal = _one(b.find("Embedded calendar", role="button"))
+        if not cal:
+            raise PublishError("LinkedIn: the schedule dialog's calendar button wasn't found")
+        b.act([{"do": "click", "ref": cal}, {"do": "wait", "ms": 1000}])
+        name = f"Select {when:%B} {when.day}, {when.year}"
+        for _ in range(14):
+            day = _one(b.find(name, role="button", limit=4))
+            if day:
+                break
+            nxt = _one(b.find("Next month", role="button"))
+            if not nxt:
+                break
+            b.act([{"do": "click", "ref": nxt}, {"do": "wait", "ms": 600}])
+        if not day:
+            raise PublishError(f"LinkedIn: {when:%-d %b %Y} isn't in the scheduler's calendar")
+        b.act([{"do": "click", "ref": day}, {"do": "wait", "ms": 800}])
+        time_box = _one(b.find("Time*", role="textbox"))
+        if not time_box:
+            raise PublishError("LinkedIn: the schedule dialog's Time box wasn't found")
+        hour = when.strftime("%I:%M %p").lstrip("0")
+        b.act([{"do": "type", "ref": time_box, "value": hour, "clear": True}, {"do": "wait", "ms": 1200}])
+        line = _js_value(b, "JSON.stringify((()=>{let t='';const walk=r=>{for(const el of r.querySelectorAll('*')){if(el.shadowRoot)"
+                            "walk(el.shadowRoot);const x=(el.textContent||'').trim();if(!t&&el.children.length===0&&"
+                            "/^(Posting at |Please enter)/.test(x))t=x}};walk(document);return t})())", str)
+        want = f"Posting at {when:%a, %b} {when.day}, {hour}"
+        if line != want:
+            raise PublishError(f"LinkedIn: the schedule dialog says {line or 'nothing'!r}, not {want!r}")
+        confirm = _one(b.find("Confirm", role="button"))
+        if not confirm:
+            raise PublishError("LinkedIn: the schedule dialog's Confirm button wasn't found")
+        # typing opens the "Time options" menu over the dialog: Confirm is pressed through it
+        b.act([{"do": "click", "ref": confirm, "force": True}, {"do": "wait", "ms": 2000}])
+        go = _one([f for f in b.find("Schedule", role="button") if f[2] == "Schedule"])
+        if not go:
+            raise PublishError("LinkedIn: the composer's Schedule button didn't appear")
+    except (PublishError, SutraError):
+        _discard_linkedin(b)
+        raise
+    if dry_run:
+        _discard_linkedin(b)
+        return {"dry_run": True, "when": when.isoformat(timespec="minutes")}
+    _final_click(b, [{"do": "click", "ref": go}, {"do": "wait", "ms": 3500}], before_click)
+    return {"when": when.isoformat(timespec="minutes")}

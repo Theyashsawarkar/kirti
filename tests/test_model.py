@@ -374,3 +374,16 @@ class NetworkWeeks(unittest.TestCase):
         weeks = M.network_weeks(st, people, today=date(2026, 12, 3), n=3)
         self.assertEqual([w[0] for w in weeks], ["16 Nov", "23 Nov", "this week"])
         self.assertEqual([(s, a) for _, s, a in weeks], [(0, 0), (1, 0), (1, 1)])
+
+
+class SiteScheduling(unittest.TestCase):
+    """The sites' own schedulers: what Kīrti looks for in their pickers (no browser here)."""
+
+    def test_x_day_names_match_the_calendar_buttons(self):
+        from kirti import publish
+        self.assertEqual(publish._x_day_name(datetime(2026, 12, 15, 10, 0)), "Tuesday, December 15, 2026")
+
+    def test_x_takes_quarter_hours_only(self):
+        from kirti import publish
+        with self.assertRaises(publish.PublishError):
+            publish.schedule_x(None, "text", datetime(2026, 12, 15, 10, 2))

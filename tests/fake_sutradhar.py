@@ -50,7 +50,7 @@ def _intent(url):
 
 
 def _is_post_click(s):
-    return s["do"] == "click" and (s.get("ref") == "e6" or "tweetButton\"" in s.get("selector", ""))
+    return s["do"] == "click" and (s.get("ref") == "e6" or "data-kirti-send" in s.get("selector", ""))
 
 
 def answer(tool, a):
@@ -82,7 +82,7 @@ def answer(tool, a):
                 return f"{i}. click: FAILED [{os.environ['FAKE_POST_GATE']}]\nnow: Feed — https://example.org/", False
             if _is_post_click(s):
                 posted["clicked"] = True
-                if "tweetButton" in s.get("selector", ""):
+                if "data-kirti-send" in s.get("selector", ""):
                     x["sent"].append("".join(buf))
             if s["do"] == "press" and s["keys"] == "Control+a":
                 buf.clear()
@@ -114,17 +114,19 @@ def answer(tool, a):
                                            "text": "Feed post " + ("".join(li_text) or os.environ.get("FAKE_LI_FEED", ""))}])), False
         if "location.pathname" in c:   # X: did the post go through? (the share page went away)
             return json.dumps(not os.environ.get("FAKE_X_STUCK")), False
-        if "aria-disabled" in c:     # X: can Post be pressed?
-            return json.dumps(json.dumps({"post": True, "att": int(x["image"]), "busy": False})), False
-        if "tweetText" in c and "sort(" in c:   # X: the newest posts on the profile
-            return json.dumps(json.dumps([{"url": "https://x.com/me/status/7", "t": 1, "text": t}
-                                          for t in reversed(x["sent"] or [os.environ.get("FAKE_X_FEED", "")])])), False
+        if "data-kirti-send" in c:   # X: mark the composer's Post button
+            return json.dumps("Post"), False
+        if "Preview of" in c:        # X: is the image attached and uploaded?
+            return json.dumps(json.dumps({"att": int(x["image"]), "busy": False})), False
         if "Feed post" in c:      # the tracker's LinkedIn reader (made-up numbers)
             return json.dumps(json.dumps([{"first": "Made-up launch post for the demo tool", "impressions": "1.2K",
                                            "reactions": "12", "comments": "3", "reposts": "1"}])), False
-        if "tweetText" in c and "role=group" in c:   # the tracker's X reader
-            return json.dumps(json.dumps([{"first": "Made-up launch post on X", "url": "https://x.com/me/status/9",
-                                           "label": "2 replies, 5 reposts, 30 likes, 1,234 views", "at": ""}])), False
+        if "-time" in c and "article" in c:   # X: the posts on the profile (publish.X_POSTS)
+            mine = [{"first": t, "url": "https://x.com/me/status/7", "label": "", "at": 1, "pinned": False}
+                    for t in reversed(x["sent"] or [os.environ.get("FAKE_X_FEED", "")])]
+            return json.dumps(json.dumps(mine + [{"first": "Made-up launch post on X", "url": "https://x.com/me/status/9",
+                                                  "label": "2 replies, 5 reposts, 30 likes, 1,234 views", "at": 0,
+                                                  "pinned": False}])), False
         if "tweetTextarea" in c:
             return json.dumps(json.dumps("".join(buf))), False
         if "role=textbox" in c:

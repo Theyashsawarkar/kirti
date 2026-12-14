@@ -239,15 +239,26 @@ def _lock():
     return fd
 
 
-def ensure_live(con, story, wait=LIVE_WAIT, say=print):
+def ensure_live(con, story, wait=LIVE_WAIT, say=print, day=None):
     """The story's blog post, live: written into the blog repo, built, committed, pushed and seen
-    answering. Returns its URL ('' when the story has no blog post). Raises BlogError."""
+    answering. Returns its URL ('' when the story has no blog post). Raises BlogError.
+    day: the story's day. The post is dated it: the blog builds it at its address at once (posts scheduled
+    on X and LinkedIn link it) and lists it from that day. A post not listed yet is dated again if its
+    story moves."""
     wait = float(os.environ.get("KIRTI_BLOG_WAIT") or wait)   # tests: 0
     fd = _lock()
     try:
         b = get(con, story)
         if not b:
             return ""
+        if day is not None:
+            was = (b["published_at"] or "")[:10]
+            listed = b["state"] == "live" and was and was <= date.today().isoformat()
+            if was != day.isoformat() and not listed:
+                con.execute("UPDATE blogs SET published_at=?, state=CASE WHEN state='draft' THEN 'draft' ELSE 'dated' END, "
+                            "updated=? WHERE story=?", (day.isoformat(), db.now(), story))
+                con.commit()
+                b = get(con, story)
         r = repo(con)
         if not r:
             raise BlogError("the blog repo isn't there (blog_repo setting / KIRTI_BLOG_REPO)")
@@ -257,7 +268,7 @@ def ensure_live(con, story, wait=LIVE_WAIT, say=print):
         hits = privacy_hits(b)
         if hits:   # the lists may have grown since it was written
             raise BlogError("the blog post names something private or secret: " + "; ".join(hits))
-        if b["state"] != "pushed":
+        if b["state"] not in ("pushed", "live"):   # 'dated': written again with its new day
             _write_and_push(r, b, say)
             con.execute("UPDATE blogs SET state='pushed', url=?, error='', updated=? WHERE story=?",
                         (link, db.now(), story))

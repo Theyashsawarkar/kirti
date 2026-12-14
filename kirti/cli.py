@@ -465,12 +465,13 @@ def cmd_skip(a):
 
 
 def _outside(p):
-    """Scheduled outside Kīrti: in LinkedIn's own scheduler ('linkedin'), or to be posted by you ('external')."""
-    return p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "external")
+    """Scheduled outside Kīrti: in LinkedIn's or X's own scheduler ('linkedin', 'x'), or to be posted by you ('external')."""
+    return p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "x", "external")
 
 
 def _where(p):
-    return "in LinkedIn's own scheduler" if p["scheduler"] == "linkedin" else "to be posted by you, outside Kīrti"
+    return {"linkedin": "in LinkedIn's own scheduler", "x": "in X's own scheduler"}.get(
+        p["scheduler"], "to be posted by you, outside Kīrti")
 
 
 def _outside_hint(p):
@@ -815,6 +816,70 @@ def cmd_slots(a):
         free = slots.free_slots(con, site, n=a.n)
         print(f"{site:<8} " + (", ".join(slots.fmt(s) for s in free) or
                                "none free: check `kirti set days` and `kirti set per_week`"))
+
+
+SITE_NAME = {"x": "X", "linkedin": "LinkedIn"}
+
+
+def cmd_sync(a):
+    """Put scheduled stories into the sites' own schedulers, so they go out with the laptop off: the blog
+    post dated its day (its page is up at once, listed from that day), then the X and LinkedIn posts
+    scheduled on X and LinkedIn themselves, each with the blog link. A version that's in a site's
+    scheduler leaves Kīrti's timer (it would go out twice). One that fails keeps its timer and is tried
+    again next time."""
+    con = _con()
+    recover_stale(con)
+    soon = (datetime.now() + timedelta(minutes=20)).isoformat(timespec="minutes")
+    rows = con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler IN ('kirti','') AND slot>? "
+                       "ORDER BY slot, site DESC", (soon,)).fetchall()
+    if a.ids:
+        rows = [r for r in rows if r["id"] in a.ids or r["story"] in a.ids]
+    stories = {}
+    for r in rows:
+        stories.setdefault(r["story"] or r["id"], []).append(r)
+    if not stories:
+        return print("nothing to put on the sites: every scheduled story is there already (or goes out within 20 min)")
+    done = failed = 0
+    with Browser() as b:
+        for story, versions in stories.items():
+            when = datetime.fromisoformat(versions[0]["slot"])
+            if blog.get(con, story):
+                if a.dry_run:
+                    print(f"story {story}: its blog post would be pushed, dated {when:%a %-d %b}")
+                else:
+                    try:
+                        link = blog.ensure_live(con, story, day=when.date(), say=lambda s: None)
+                        print(f"story {story}: blog post up at {link} (listed from {when:%a %-d %b})")
+                    except blog.BlogError as e:
+                        _warn(f"story {story}: its blog post isn't up ({e}); its posts keep Kīrti's timers")
+                        failed += len(versions)
+                        continue
+            for p in versions:
+                slot = datetime.fromisoformat(p["slot"])
+                fn = publish_mod.schedule_x if p["site"] == "x" else publish_mod.schedule_linkedin
+                image = p["image"] if p["image"] and Path(p["image"]).is_file() else ""
+
+                def hand_over(p=p):   # from the last click on, the site has it: Kīrti's timer must not post it too
+                    try:
+                        slots.disarm(p["id"], kinds=("publish", "blog"))   # the notice stays: you can still skip it
+                    except slots.DisarmError as e:
+                        _warn(f"#{p['id']}: {e}")
+                    db.update_post(con, p["id"], scheduler=p["site"])
+                try:
+                    fn(b, p["text"], slot, image=image, dry_run=a.dry_run, before_click=hand_over)
+                except (publish_mod.PublishError, SutraError) as e:
+                    if getattr(e, "not_clicked", False) and db.post(con, p["id"])["scheduler"] == p["site"]:
+                        _schedule(con, p["id"], slot)   # the click never happened: Kīrti's timer again
+                    _warn(f"#{p['id']} {p['site']}: not put on {SITE_NAME[p['site']]} ({e}); "
+                          f"{'it keeps its timer' if db.post(con, p['id'])['scheduler'] != p['site'] else 'check the site'}")
+                    failed += 1
+                    continue
+                done += 1
+                print(f"#{p['id']} {p['site']}: " + ("would be scheduled" if a.dry_run else "scheduled") +
+                      f" on {SITE_NAME[p['site']]} for {slots.fmt(slot)}")
+    print(("dry run: " if a.dry_run else "") + f"{done} put on the sites" + (f", {failed} not (see above)" if failed else ""))
+    if failed:
+        sys.exit(1)
 
 
 def cmd_spread(a):
@@ -1687,8 +1752,13 @@ def finish_posted(con):
     fails waits for the next daily run."""
     since = (datetime.now() - timedelta(days=7)).isoformat(timespec="seconds")
     todo = []
-    for p in con.execute("SELECT * FROM posts WHERE ((state='posted' AND posted_at>=?) OR (state='unsure' AND updated>=?))"
-                         " AND scheduler IN ('kirti','','hand')", (since, since)).fetchall():
+    now = datetime.now().isoformat(timespec="minutes")
+    for p in con.execute("SELECT * FROM posts WHERE (((state='posted' AND posted_at>=?) OR (state='unsure' AND updated>=?))"
+                         " AND scheduler IN ('kirti','','hand')) OR (state='scheduled' AND scheduler IN ('linkedin','x')"
+                         " AND slot<=?)", (since, since, now)).fetchall():
+        if p["state"] == "scheduled":   # the site's own scheduler put it out: found on the profile, it's posted
+            todo.append((p, p["text"], ""))
+            continue
         if p["state"] == "unsure":
             todo.append((p, *publish_mod.split_link(p["text"])) if p["site"] == "x" else (p, p["text"], ""))
             continue
@@ -1704,6 +1774,17 @@ def finish_posted(con):
         with Browser() as b:
             for p, body, link in todo:
                 try:
+                    if p["state"] == "scheduled":
+                        first = body.splitlines()[0] if body else ""
+                        url = (publish_mod._latest_linkedin(b, first) if p["site"] == "linkedin"
+                               else publish_mod._latest_x(b, handle, body) if handle else "")
+                        if url:
+                            db.update_post(con, p["id"], state="posted", url=url, posted_at=p["slot"], error="")
+                            print(f"#{p['id']}: went out from {_where(p).replace('in ', '', 1)}: {url}")
+                            done += 1
+                        else:
+                            _warn(f"#{p['id']}: its time passed but it isn't on your {p['site']} profile yet")
+                        continue
                     if p["state"] == "unsure":   # clicked, never confirmed: posted only if it's really there
                         first = body.splitlines()[0] if body else ""
                         url = (publish_mod._latest_linkedin(b, first) if p["site"] == "linkedin"
@@ -2534,6 +2615,11 @@ def main(argv=None):
     s = cmd("Posts", "slots", "Show the next free slots", cmd_slots, ["kirti slots", "kirti slots --site x -n 5"])
     s.add_argument("--site", choices=["linkedin", "x"], help="Show only one site's slots")
     s.add_argument("-n", type=int, default=3, metavar="N", help="Show this many per site (default 3)")
+
+    s = cmd("Posts", "sync", "Put scheduled stories on X's and LinkedIn's own schedulers (out with the laptop off)", cmd_sync,
+            ["kirti sync --dry-run", "kirti sync", "kirti sync 17"])
+    s.add_argument("ids", nargs="*", type=int, metavar="ID", help="Only these posts or stories")
+    s.add_argument("--dry-run", action="store_true", help="Fill every dialog, then discard: nothing is scheduled")
 
     s = cmd("Posts", "spread", "Spread the scheduled posts out again over the posting days", cmd_spread,
             ["kirti spread --dry-run", "kirti spread"])

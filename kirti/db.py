@@ -101,8 +101,8 @@ DEFAULTS = {
     "auto_level": "veto",          # off ask veto full
     "per_week": "7",
     "days": "mon,tue,wed,thu,fri,sat,sun",
-    "slot.linkedin": "09:02",
-    "slot.x": "09:01",
+    "slot.linkedin": "10:00",
+    "slot.x": "10:00",
     "notice_hours": "12",
     "late_grace_hours": "3",       # a slot missed by more than this moves to the next one
     "harvest_days": "14",          # a repo seen for the first time: only this far back

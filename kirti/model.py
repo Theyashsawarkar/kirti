@@ -264,7 +264,7 @@ class Story:
 
     def outside_line(self):
         """A cover's line for a version scheduled outside Kīrti: 'in LinkedIn's scheduler · Wed 09:00'."""
-        p = next((p for p in self.v.values() if p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "external")
+        p = next((p for p in self.v.values() if p["state"] == "scheduled" and p["scheduler"] in ("linkedin", "x", "external")
                   and p["slot"]), None)
         if p is None:
             return ""
@@ -340,10 +340,10 @@ def version_actions(p):
         if p["site"] == "x" and x_by_hand():
             acts += [("byhand", "Post by hand", "Space p n", ""), ("posted", "Mark posted", "Space m p", "")]
         return [*acts, ("skip", "Skip", "Space p s", "danger")]
-    if st == "scheduled" and p["scheduler"] in ("linkedin", "external"):
+    if st == "scheduled" and p["scheduler"] in ("linkedin", "x", "external"):
         # scheduled outside Kīrti (LinkedIn's own scheduler, or by you): Kīrti never posts or moves it
         return [("posted", "Mark posted", "Space m p", "primary")]
-    if st == "scheduled" and p["scheduler"] in ("linkedin", "external"):   # held elsewhere: Kīrti only records it
+    if st == "scheduled" and p["scheduler"] in ("linkedin", "x", "external"):   # held elsewhere: Kīrti only records it
         return [("posted", "Mark posted", "Space m p", "primary")]
     if st == "scheduled":
         acts = [("byhand", "Post by hand", "Space p n", "primary"), ("posted", "Mark posted", "Space m p", "")] if by_hand(p) \
