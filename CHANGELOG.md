@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.13.0 (2026-12-14)
+
+- **Every day of the week, spread out.** Posts go out on any day now (`days` defaults to all seven, `per_week` to 7), not crammed into Tuesday to Thursday. A new post takes the first day of the week with a free day on each side; when the week has no such day left it takes any free day of the week; a full week passes to the next. So a week fills Mon, Wed, Fri, Sun, then Tue, Thu, Sat.
+- **`kirti spread`** (`--dry-run` to see it first) lays the scheduled posts out again that way, in their order. Posts due within the Veto notice keep their slot.
+- A post sent early holds the day it went out, not its old slot.
+
 ## 0.12.1 (2026-12-10)
 
 - **No pager.** A list is only its cards: the pager under it is gone, and its room goes to one more row of cards. Ctrl+F / Ctrl+B (PgDn / PgUp) still turn the page, and j / k past the last card still go on to the next.

@@ -797,6 +797,34 @@ def cmd_slots(a):
                                "none free: check `kirti set days` and `kirti set per_week`"))
 
 
+def cmd_spread(a):
+    """Lay the scheduled posts out again by today's days and spread: a free day between posts
+    first, then the week's other days, then the next week. Posts whose Veto notice may already
+    have gone out (due within notice_hours) keep their slot; the order stays the same."""
+    con = _con()
+    recover_stale(con)
+    earliest = datetime.now() + timedelta(hours=float(slots._get(con, "notice_hours")) + 0.5)
+    moved = 0
+    for site in ("linkedin", "x"):
+        rows = con.execute("SELECT id, slot FROM posts WHERE site=? AND state='scheduled' AND slot>? ORDER BY slot, id",
+                           (site, earliest.isoformat(timespec="minutes"))).fetchall()
+        ids = [r["id"] for r in rows]
+        days = sorted(slots.free_slots(con, site, after=earliest, n=len(ids), ignore=set(ids))) if ids else []
+        plan = days + [None] * (len(ids) - len(days))   # the spread picks the days; the posts keep their order
+        for r, when in zip(rows, plan):
+            old = datetime.fromisoformat(r["slot"])
+            if when is None or when == old:
+                continue
+            print(f"#{r['id']} {site}: {slots.fmt(old)} → {slots.fmt(when)}")
+            moved += 1
+            if not a.dry_run:
+                try:
+                    _schedule(con, r["id"], when)
+                except ScheduleError as e:
+                    _die(f"#{r['id']} wasn't moved: {e}")
+    print(("would move " if a.dry_run else "moved ") + f"{moved} post(s)" if moved else "already spread out: nothing moved")
+
+
 class ScheduleError(WriteError, RuntimeError):
     """A post couldn't be scheduled (no slot, or its timers didn't start)."""
 
@@ -2473,6 +2501,10 @@ def main(argv=None):
     s = cmd("Posts", "slots", "Show the next free slots", cmd_slots, ["kirti slots", "kirti slots --site x -n 5"])
     s.add_argument("--site", choices=["linkedin", "x"], help="Show only one site's slots")
     s.add_argument("-n", type=int, default=3, metavar="N", help="Show this many per site (default 3)")
+
+    s = cmd("Posts", "spread", "Spread the scheduled posts out again over the posting days", cmd_spread,
+            ["kirti spread --dry-run", "kirti spread"])
+    s.add_argument("--dry-run", action="store_true", help="Show what would move, change nothing")
 
     s = cmd("Posts", "track", "Read each posted version's reach from your own pages (read-only)", cmd_track,
             ["kirti track", "kirti track --days 7"])

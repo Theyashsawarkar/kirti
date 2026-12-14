@@ -48,8 +48,11 @@ the bar capsule come next: see the [roadmap](#roadmap).
 ## What it does
 
 - **A week of posts.** Posts go out on the days and at the hours you choose
-  (Tuesday to Thursday, 9:00 on LinkedIn and 20:00 on X by default), at most
-  three a week per site, one per day. `kirti slots` shows the next free ones.
+  (every day, 9:00 on LinkedIn and 20:00 on X by default), one per site per
+  day. They spread out first, with a free day between posts; when the week has
+  more, they fill the days left; a full week passes to the next.
+  `kirti slots` shows the next free ones, `kirti spread` lays out what's
+  already scheduled again.
 - **Veto by default.** A notice 12 hours ahead says what goes out and when,
   with Skip on it. Do nothing and it goes.
 - **Changes in words.** `kirti revise ID 'make the hook sharper'` (or ask

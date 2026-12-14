@@ -99,8 +99,8 @@ CREATE TABLE IF NOT EXISTS wins (
 
 DEFAULTS = {
     "auto_level": "veto",          # off ask veto full
-    "per_week": "3",
-    "days": "tue,wed,thu",
+    "per_week": "7",
+    "days": "mon,tue,wed,thu,fri,sat,sun",
     "slot.linkedin": "09:00",
     "slot.x": "20:00",
     "notice_hours": "12",

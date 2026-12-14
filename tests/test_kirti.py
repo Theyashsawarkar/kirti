@@ -88,17 +88,39 @@ class Env(unittest.TestCase):
 class Slots(Env):
     def test_free_slots_follow_days_and_weekly_cap(self):
         con = db.connect()
+        db.set_setting(con, "days", "tue,wed,thu")
+        db.set_setting(con, "per_week", "3")
         wed = datetime(2026, 12, 2, 16, 0)  # a Wednesday afternoon
         free = slots.free_slots(con, "linkedin", after=wed, n=4)
         self.assertEqual([f.strftime("%a %d %H:%M") for f in free],
-                         ["Thu 03 09:00", "Tue 08 09:00", "Wed 09 09:00", "Thu 10 09:00"])
+                         ["Thu 03 09:00", "Tue 08 09:00", "Thu 10 09:00", "Wed 09 09:00"])
 
     def test_taken_days_and_full_weeks_are_skipped(self):
         con = db.connect()
         db.set_setting(con, "per_week", "1")
         db.add_post(con, topic="a", site="x", text="t", state="scheduled", slot="2026-12-03T20:00", scheduler="kirti")
         free = slots.free_slots(con, "x", after=datetime(2026, 12, 2, 21, 0), n=2)
-        self.assertEqual([f.date().isoformat() for f in free], ["2026-12-08", "2026-12-15"])
+        self.assertEqual([f.date().isoformat() for f in free], ["2026-12-07", "2026-12-14"])
+
+    def test_every_day_spread_with_a_gap_first_then_filled_then_next_week(self):
+        con = db.connect()
+        mon = datetime(2026, 12, 14, 8, 0)   # a Monday before the 09:00 slot
+        free = slots.free_slots(con, "linkedin", after=mon, n=9)
+        self.assertEqual([f.strftime("%a %d") for f in free],
+                         ["Mon 14", "Wed 16", "Fri 18", "Sun 20", "Tue 15", "Thu 17", "Sat 19", "Tue 22", "Thu 24"])
+
+    def test_a_week_with_posts_spreads_around_them(self):
+        con = db.connect()
+        db.add_post(con, topic="a", site="linkedin", text="t", state="scheduled", slot="2026-12-16T09:00", scheduler="kirti")
+        free = slots.free_slots(con, "linkedin", after=datetime(2026, 12, 14, 8, 0), n=3)
+        self.assertEqual([f.strftime("%a %d") for f in free], ["Mon 14", "Fri 18", "Sun 20"])
+
+    def test_a_post_sent_early_holds_the_day_it_went_out(self):
+        con = db.connect()
+        pid = db.add_post(con, topic="a", site="x", text="t", state="scheduled", slot="2026-12-18T20:00", scheduler="kirti")
+        db.update_post(con, pid, state="posted", posted_at="2026-12-14T11:00:00")
+        free = slots.free_slots(con, "x", after=datetime(2026, 12, 14, 12, 0), n=3)
+        self.assertEqual([f.strftime("%a %d") for f in free], ["Wed 16", "Fri 18", "Sun 20"])
 
     def test_parse_when(self):
         now = datetime(2026, 12, 2, 16, 0)
@@ -718,6 +740,23 @@ class WindowCommands(Env):
         self.assertEqual((p["state"], p["url"]), ("posted", "https://example.org/1"))
         self.assertIn("disable --now kirti-publish-1.timer", self.sysd.read_text())
         self.assertEqual(self.calls(), [])
+
+    def test_spread_moves_bunched_posts_onto_free_days_in_their_order(self):
+        base = (datetime.now() + timedelta(days=14)).date()
+        monday = base - timedelta(days=base.weekday())
+        for i, d in enumerate((0, 7, 8, 9), 1):   # one post this week, three bunched the week after
+            when = datetime.combine(monday + timedelta(days=d), datetime.min.time()).replace(hour=9)
+            self.run_cli("add", "--site", "linkedin", "--topic", f"t{i}", "--text", f"body {i}", "--at", when.strftime("%Y-%m-%d %H:%M"))
+        out = self.run_cli("spread", "--dry-run")
+        self.assertIn("would move", out)
+        self.assertEqual(db.post(db.connect(), 2)["slot"][:10], (monday + timedelta(days=7)).isoformat(), "a dry run changes nothing")
+        self.run_cli("spread")
+        days = [datetime.fromisoformat(db.post(db.connect(), i)["slot"]) for i in (1, 2, 3, 4)]
+        self.assertEqual(days, sorted(days), "the posts keep their order")
+        self.assertEqual(len({d.date() for d in days}), 4)
+        self.assertTrue(all(b - a >= timedelta(days=1) for a, b in __import__("itertools").pairwise(days)))
+        self.assertLess(days[-1].date(), monday + timedelta(days=9), "they moved earlier, onto the free days")
+        self.assertIn("already spread out", self.run_cli("spread"))
 
     def test_next_slot_never_moves_a_post_earlier(self):
         self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")

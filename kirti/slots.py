@@ -1,7 +1,9 @@
 """When posts go out, and the systemd timers that make them go.
 
-A slot is a site's posting time on an allowed day (Tue/Wed/Thu by default),
-at most `per_week` posts per site per ISO week, one per site per day.
+A slot is a site's posting time on an allowed day (every day by default), at
+most `per_week` posts per site per ISO week, one per site per day. Posts spread
+out first (a free day between them), then fill the week's other days, then the
+next week.
 Each scheduled post gets two user timers: the notice (Veto: `notice_hours`
 before) and the post itself. Timers are unit files, so they survive reboots;
 Persistent=true fires a missed one at boot, and `kirti publish` then decides
@@ -44,30 +46,49 @@ def _at(con, site):
 
 
 def taken(con, site):
-    rows = con.execute(f"SELECT id, slot FROM posts WHERE site=? AND slot!='' AND state IN ({','.join('?'*len(BUSY))})",
+    """(id, when) of each post holding a day: a posted one on the day it really went out (a post sent
+    early leaves its old slot free)."""
+    rows = con.execute(f"SELECT id, slot, state, posted_at FROM posts WHERE site=? AND slot!='' AND state IN ({','.join('?'*len(BUSY))})",
                        (site, *BUSY)).fetchall()
-    return [(r["id"], datetime.fromisoformat(r["slot"])) for r in rows]
+    return [(r["id"], datetime.fromisoformat(r["posted_at"] if r["state"] == "posted" and r["posted_at"] else r["slot"]))
+            for r in rows]
+
+
+def _pick(after, days, per_week, busy):
+    """The best free day from `after` on: in the first week with room, a day with a free day on
+    each side (a gap of one day), else any free day of that week; a full week passes to the next."""
+    taken_days = {b.date() for b in busy}
+    d = after.date()
+    for _ in range(60):   # weeks
+        monday = d - timedelta(days=d.weekday())
+        week = [monday + timedelta(days=i) for i in range(7)]
+        in_week = sum(1 for t in taken_days if monday <= t < monday + timedelta(days=7))
+        if in_week < per_week:
+            free = [x for x in week if x >= d and x.weekday() in days and x not in taken_days]
+            gapped = [x for x in free if x - timedelta(days=1) not in taken_days and x + timedelta(days=1) not in taken_days]
+            if gapped or free:
+                return (gapped or free)[0]
+        d = monday + timedelta(days=7)
+    return None
 
 
 def free_slots(con, site, after=None, n=3, ignore=None):
-    """The next n free slots for a site after `after` (default now)."""
+    """The next n free slots for a site after `after` (default now): spread out with a day
+    between posts while the week allows, then filling the days left, then the next week."""
     after = after or datetime.now()
     per_week = int(_get(con, "per_week"))
     days, at = _days(con), _at(con, site)
-    busy = [s for pid, s in taken(con, site) if pid != ignore]
-    out, d = [], after.date()
-    for _ in range(400):
-        when = datetime.combine(d, at)
-        if d.weekday() in days and when > after:
-            same_day = any(s.date() == d for s in busy)
-            week = d.isocalendar()[:2]
-            in_week = sum(1 for s in busy if s.date().isocalendar()[:2] == week)
-            if not same_day and in_week < per_week:
-                out.append(when)
-                busy.append(when)
-                if len(out) >= n:
-                    break
-        d += timedelta(days=1)
+    skip = ignore if isinstance(ignore, (set, frozenset, list, tuple)) else {ignore}
+    busy = [s for pid, s in taken(con, site) if pid not in skip]
+    out = []
+    start = after if datetime.combine(after.date(), at) > after else datetime.combine(after.date() + timedelta(days=1), time())
+    while len(out) < n:
+        day = _pick(start, days, per_week, busy)
+        if day is None:
+            break
+        when = datetime.combine(day, at)
+        out.append(when)
+        busy.append(when)
     return out
 
 
