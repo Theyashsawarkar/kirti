@@ -1124,8 +1124,8 @@ class Plugin(Base):
                 L(s.outside_line() or M.when_line(s.next_at()), "k-meta", ellipsize=Pango.EllipsizeMode.END))
         meta = H(L(s.tool, "k-metatool", ellipsize=Pango.EllipsizeMode.END, max_width_chars=14),
                  L("·", "k-metadot"), when, spacing=7)
-        title = L(s.topic, "k-ctitle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, xalign=0,
-                  max_width_chars=30)
+        title = L(s.topic, "k-ctitle", ellipsize=Pango.EllipsizeMode.END, xalign=0, max_width_chars=30)   # one line:
+        title.set_tooltip_text(s.topic)                                                                      # every card the same height
         title.set_valign(Gtk.Align.START)
         li, x = s.v.get("linkedin"), s.v.get("x")
         waiting = ("soon", "scheduled")   # both pills show a time: the second says only its hour on the same day
@@ -1687,7 +1687,7 @@ class Plugin(Base):
             star.set_margin_end(10)
             cov.add_overlay(star)
         title = M.short(i["title"]) if i["state"] != "held" or i["title"] else "Names something private"
-        card = V(cov, L(title, "k-ititle", wrap=True, lines=2, ellipsize=Pango.EllipsizeMode.END, max_width_chars=24),
+        card = V(cov, L(title, "k-ititle", ellipsize=Pango.EllipsizeMode.END, max_width_chars=24, tooltip_text=title),
                  L(tool, "k-tiny"), spacing=4, cls="k-icard")
         card.set_tooltip_text(f"{KIND_NAME.get(i['kind'], i['kind'])} · {tool} · score {i['score']}")
         if self._writing(i):

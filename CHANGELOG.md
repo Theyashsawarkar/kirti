@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.16.2 (2026-12-14)
+
+- Post and idea cards keep their title to one line, ending in … (the whole title shows when you point at it, and in the post), so every card in a row is the same height.
+
 ## 0.16.1 (2026-12-14)
 
 - Fix: the cursor didn't show on a Home tile marked Watch or Needs you (its coloured edge hid the cursor's ring), so h j k l seemed to skip it. The edge is now the tile's border and the ring shows over it.
