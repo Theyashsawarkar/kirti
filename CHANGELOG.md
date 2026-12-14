@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.18.2 (2026-12-14)
+
+- Fewer stories held for nothing: the writer copies real snippets from the files, or gives an example the text calls an example (never a made-up one passed off as real); a guess is only a claim about your experience, actions or reasons the files don't show, not an example marked as one or an explanation that follows from the code; in a work brief, "I" for the work it describes is yours.
+
 ## 0.18.1 (2026-12-14)
 
 - The writer's brief keeps first person to what the facts show you did, gives no motive, need or past moment the facts don't, and states the takeaway as what the change shows. Stories told as a person were being held for guessing at your experience.

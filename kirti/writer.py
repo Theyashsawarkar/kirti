@@ -73,7 +73,7 @@ CONTRACT = """Answer with one JSON object and nothing else:
  "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"]},
  "image": "the file in assets/screenshots/ (listed below) that shows exactly what the post is about, else \"card\"",
  "facts": ["each claim the posts make, with the file or commit it comes from"],
- "guesses": ["anything written as the user's own experience that you could not check, or []"],
+ "guesses": ["each claim about the user's own experience, actions or reasons that the files and commits don't show, or []. Not guesses: examples the text calls examples, and explanations that follow from the code, changelog or commits"],
  "achievements": [{"title": "one line: what the author achieved", "detail": "a sentence or two of context",
                    "metrics": ["each real number as before -> after"], "tags": ["skills it shows"]}]}
 "achievements" are the author's private notes for their résumé and profiles (they are never posted): one
@@ -150,7 +150,9 @@ Copywriting (what makes a busy developer stop scrolling, then read to the end):
 - The hook is the most surprising concrete thing in the story: a number, a symptom, a contradiction
   ("the app used 400 MB; the server had 8 GB"). Numbers and specifics beat adjectives every time.
 - Speak to one developer. Show the real thing: the command, the config line, the log line, the before and
-  after. Specific beats general; one vivid detail beats three vague ones.
+  after, copied from the files you can read. Specific beats general; one vivid detail beats three vague
+  ones. When the files don't have the real one, say it in words, or give an example the text calls an
+  example ("say a message stamped 10:30:00.123456"); never present a made-up snippet or value as the real one.
 - Strong verbs, no filler: cut "really", "very", "just", "basically", "actually", "simply", "in order to".
 - LinkedIn reads on a phone: paragraphs of one to three lines, white space between them, no walls of text.
 - A blog title is concrete and makes a promise the post keeps ("The first notification was always the slow
@@ -308,6 +310,9 @@ The author's voice (follow it exactly):
 {voice()}
 
 {STORYTELLING}
+
+Everything in the brief is the author's own work: "I" for what it describes is right, and isn't a guess.
+Tell the steps in the order the brief gives them; an order it doesn't give is a guess.
 
 This is work for an employer and its client, so tell it the way an engineer tells a story at a meetup: the
 problem, how it was found, the fix, the numbers. Never name the employer, the client, the product, the repo,
