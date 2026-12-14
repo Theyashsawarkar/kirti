@@ -531,6 +531,26 @@ def cmd_move(a):
                  f"start ({e}). Fix that, then `kirti move {a.id}` again")
         _die(f"#{a.id} wasn't moved: {e}")
     print(f"#{a.id}: moved to {slots.fmt(slot)}")
+    _keep_together(con, a.id, slot)
+
+
+def _keep_together(con, pid, slot):
+    """A story's versions go out on one day: the others follow a moved one to that day, at their own times."""
+    p = db.post(con, pid)
+    for o in db.story_posts(con, p["story"]):
+        if o["id"] == pid or o["state"] != "scheduled":
+            continue
+        when = datetime.combine(slot.date(), slots._at(con, o["site"]))
+        if o["slot"] and datetime.fromisoformat(o["slot"]) == when:
+            continue
+        if when <= datetime.now():
+            _warn(f"#{o['id']} {o['site']}: its time on {slots.fmt(slot)} has passed; move it by hand")
+            continue
+        try:
+            _schedule(con, o["id"], when)
+            print(f"#{o['id']} {o['site']}: moved with it, to {slots.fmt(when)}")
+        except ScheduleError as e:
+            _warn(f"#{o['id']} {o['site']}: couldn't follow it ({e})")
 
 
 def cmd_mark_posted(a):
@@ -845,6 +865,10 @@ def _schedule(con, pid, slot, **extra):
     X version is scheduled with scheduler 'hand': its timer only tells the user it's time to
     post it on X by hand (no Veto notice), and it waits for `kirti mark-posted`."""
     old = db.post(con, pid)
+    if old and blog.repo(con) and not blog.get(con, old["story"]):
+        # The rule: a story goes out as its blog post, then X, then LinkedIn, on one day. No blog post, no slot.
+        raise ScheduleError(f"#{pid}'s story has no blog post: every story goes out with its blog post "
+                            "(blog, then X, then LinkedIn, minutes apart). Write one first")
     hand = bool(old) and old["site"] == "x" and not x_enabled()
     try:
         slots.disarm(pid)

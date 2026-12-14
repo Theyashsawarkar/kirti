@@ -1,7 +1,7 @@
 """When posts go out, and the systemd timers that make them go.
 
-A story (its LinkedIn and X versions) takes one day: LinkedIn at its time, X at
-its time, on an allowed day (every day by default), at most `per_week` stories
+A story takes one day and goes out together: its blog post live at 09:00 (a
+blog timer a minute before the first post), X at 09:01, LinkedIn at 09:02, on an allowed day (every day by default), at most `per_week` stories
 per ISO week. Days spread out first (a free day between stories), then fill the
 week's other days, then the next week.
 Each scheduled post gets two user timers: the notice (Veto: `notice_hours`
@@ -215,6 +215,9 @@ def _templates():
     _write(u / "kirti-publish@.service",
            "[Unit]\nDescription=Kīrti: publish post %i\n\n[Service]\nType=oneshot\n"
            f"ExecStart={cmd} publish {TIMER_FLAG} %i\nTimeoutStartSec=30min\n")
+    _write(u / "kirti-blog@.service",
+           "[Unit]\nDescription=Kīrti: put post %i's blog post live\n\n[Service]\nType=oneshot\n"
+           f"ExecStart={cmd} blog %i --live\nTimeoutStartSec=15min\n")
     _write(u / "kirti-notice@.service",
            "[Unit]\nDescription=Kīrti: tell the user post %i goes out soon\n\n[Service]\nType=simple\n"
            f"ExecStart={cmd} notice %i\n")
@@ -264,6 +267,15 @@ class DisarmError(RuntimeError):
     still scheduled for the slot it was armed for), but said."""
 
 
+BLOG_LEAD_MIN = 1   # a story's blog post goes live this many minutes before its first post
+
+
+def blog_due(con, pid):
+    """True when this post's story has a blog post that isn't live yet."""
+    row = con.execute("SELECT b.state FROM posts p JOIN blogs b ON b.story = p.story WHERE p.id=?", (pid,)).fetchone()
+    return bool(row) and row["state"] != "live"
+
+
 def arm(con, pid, when: datetime, notice=True):
     """Write and start this post's timers for `when`. Called before the post is
     stored as scheduled, so a post is never 'scheduled' without its timer: on
@@ -280,6 +292,9 @@ def arm(con, pid, when: datetime, notice=True):
             names.append(f"kirti-notice-{pid}.timer")
         else:
             drop_notice = True
+        if blog_due(con, pid):   # the story's blog post goes live a minute ahead, so the post links a live page
+            _timer("blog", pid, when - timedelta(minutes=BLOG_LEAD_MIN))
+            names.append(f"kirti-blog-{pid}.timer")
     except OSError as e:
         raise ArmError(f"couldn't write the timer units in {paths.units_dir()}: {e.strerror or e}") from None
     r = _systemctl("daemon-reload")
@@ -396,7 +411,7 @@ def outreach_timer(install=True):
         print("the daily outreach is off")
 
 
-def disarm(pid, kinds=("publish", "notice")):
+def disarm(pid, kinds=("publish", "notice", "blog")):
     """Stop and remove this post's timers (or only those `kinds`). Raises DisarmError when systemctl
     fails (the unit files are removed anyway, so the timer won't come back after a reboot)."""
     u = paths.units_dir()

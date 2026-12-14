@@ -1167,7 +1167,7 @@ class TesterRound(Hard):
         out = self.run2("set")[0]
         self.assertIn("auto_level", out)
         self.assertIn("slot.linkedin", out)
-        self.assertIn("09:00", out)
+        self.assertIn("09:02", out)
 
     def test_track_says_x_needs_a_handle(self):
         con = db.connect()

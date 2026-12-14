@@ -94,7 +94,7 @@ class Slots(Env):
         wed = datetime(2026, 12, 2, 16, 0)  # a Wednesday afternoon
         free = slots.free_slots(con, "linkedin", after=wed, n=4)
         self.assertEqual([f.strftime("%a %d %H:%M") for f in free],
-                         ["Thu 03 09:00", "Tue 08 09:00", "Thu 10 09:00", "Wed 09 09:00"])
+                         ["Thu 03 09:02", "Tue 08 09:02", "Thu 10 09:02", "Wed 09 09:02"])
 
     def test_taken_days_and_full_weeks_are_skipped(self):
         con = db.connect()
@@ -790,7 +790,39 @@ class WindowCommands(Env):
         self.run_cli("spread")
         p1, p2 = (datetime.fromisoformat(db.post(db.connect(), i)["slot"]) for i in (1, 2))
         self.assertEqual(p1.date(), p2.date())
-        self.assertEqual((p1.hour, p2.hour), (9, 20))
+        self.assertEqual(((p1.hour, p1.minute), (p2.hour, p2.minute)), ((9, 2), (9, 1)), "X a minute before LinkedIn")
+
+    def test_a_story_without_its_blog_post_gets_no_slot(self):
+        repo = self.t / "blog"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "blog.toml").write_text("")
+        (repo / "scripts" / "build.py").write_text("")
+        os.environ["KIRTI_BLOG_REPO"] = str(repo)
+        try:
+            out = self.run_cli("add", "--topic", "t", "--text", "body", "--x-text", "short", "--at", "next")
+        finally:
+            del os.environ["KIRTI_BLOG_REPO"]
+        self.assertIn("no blog post", out)
+        self.assertTrue(all(db.post(db.connect(), i)["state"] != "scheduled" for i in (1, 2)))
+
+    def test_moving_one_version_moves_its_story(self):
+        self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "next")
+        day = (datetime.now() + timedelta(days=20)).date()
+        self.run_cli("move", "1", "--at", f"{day.isoformat()} 09:02")
+        x = datetime.fromisoformat(db.post(db.connect(), 2)["slot"])
+        self.assertEqual((x.date(), x.hour, x.minute), (day, 9, 1))
+
+    def test_the_blog_post_goes_live_a_minute_before_the_first_post(self):
+        from kirti import blog, paths
+        self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "draft")
+        con = db.connect()
+        blog.save(con, 1, "a-made-up-post", {"title": "A made-up post", "summary": "s", "category": "devlog", "body": "b"})
+        day = (datetime.now() + timedelta(days=20)).date()
+        self.run_cli("move", "2", "--at", f"{day.isoformat()} 09:01")
+        timer = (paths.units_dir() / "kirti-blog-2.timer").read_text()
+        self.assertIn(f"OnCalendar={day.isoformat()} 09:00:00", timer)
+        self.run_cli("move", "2", "--at", "draft")
+        self.assertFalse((paths.units_dir() / "kirti-blog-2.timer").exists(), "a draft has no blog timer")
 
     def test_next_slot_never_moves_a_post_earlier(self):
         self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")

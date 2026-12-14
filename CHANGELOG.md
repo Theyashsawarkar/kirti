@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.18.0 (2026-12-14)
+
+- **One story, one burst, every time.** A story's blog post goes live at 09:00, its X post at 09:01, its LinkedIn post at 09:02, the same day (`slot.x` and `slot.linkedin` default to 09:01 and 09:02; a `kirti-blog-<id>` timer a minute before the first post puts the blog post live). Never a blog post one day and its posts days later.
+- A story with no blog post gets no slot (when the blog repo is set): it stays a draft or held, with why.
+- `kirti move` moves the story's other scheduled version to the same day, at its own time.
+
 ## 0.17.1 (2026-12-14)
 
 - Fix: 0.17.0's brief said "Write to one developer", and the prompt travels as an argument to `claude -p`, where Kīrti's own check refuses any argument naming the Write tool (the writer may only read). Reworded; the check stays.
