@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.21.1 (2026-12-14)
+
+- LinkedIn scheduling no longer fails for the first days of next month: its calendar shows them greyed out at the end of this month, and `schedule_linkedin` clicked that disabled copy instead of turning the page.
+- Two tests that scheduled "next" broke after 22:00, when the 12-hour notice for tomorrow 10:00 is already past; they use a slot two days ahead.
+
 ## 0.21.0 (2026-12-14)
 
 - **Covers lead with a hook and the chart that proves it** (look "8c", chosen after the infographic rounds). The story's most striking true number is set huge on a wall tinted toward the hook's mood, with the hook title under it; the chart on the panel turned toward you draws the claim (a 81-minute CI run where the database dies at minute 12 and the rest fall like dominoes). No code, no raw screenshots.

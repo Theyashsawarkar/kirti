@@ -22,6 +22,9 @@ from kirti.writer import WriteError
 FAKES = ("FAKE_DIE", "FAKE_SLOW", "FAKE_STOP", "FAKE_AFTER_POST", "FAKE_POST_GATE", "FAKE_NOISE", "FAKE_NO_IMAGE")
 
 
+# two days ahead at 10:00: far enough that the 12-hour notice is always still to come
+LATER = (datetime.now() + timedelta(days=2)).strftime("%Y-%m-%d 10:00")
+
 class Hard(Env):
     def setUp(self):
         super().setUp()
@@ -705,7 +708,7 @@ class Round2(Hard):
 
     def test_x_off_x_versions_are_posted_by_hand(self):
         os.environ["KIRTI_X_ENABLED"] = "0"
-        self.run_cli("add", "--topic", "t", "--text", "body", "--at", "next")
+        self.run_cli("add", "--topic", "t", "--text", "body", "--at", LATER)   # "next" may be under 12 h away: no notice
         x = self.post(2)
         self.assertEqual((x["site"], x["state"], x["scheduler"]), ("x", "scheduled", "hand"))
         units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
@@ -1154,7 +1157,7 @@ class TesterRound(Hard):
         self.assertIn("-u normal", self.notes.read_text().splitlines()[-1])
 
     def test_leaving_veto_takes_the_notices_down(self):
-        self.add()
+        self.add(LATER)
         units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
         self.assertTrue((units / "kirti-notice-1.timer").exists())
         self.run2("set", "auto_level", "full")

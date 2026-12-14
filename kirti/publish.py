@@ -523,8 +523,16 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
             raise PublishError("LinkedIn: the schedule dialog's calendar button wasn't found")
         b.act([{"do": "click", "ref": cal}, {"do": "wait", "ms": 1000}])
         name = f"Select {when:%B} {when.day}, {when.year}"
+        # the month before shows the next month's first days greyed out (disabled): turn the page past those
+        greyed = ("(()=>{let s='none';const walk=r=>{for(const el of r.querySelectorAll('button')){const n=el.getAttribute"
+                  "('aria-label')||el.innerText.trim();if(n===" + json.dumps(name) + "){if(el.disabled||el.getAttribute("
+                  "'aria-disabled')==='true'){if(s==='none')s='disabled'}else s='ok'}}for(const el of r.querySelectorAll('*'))"
+                  "if(el.shadowRoot)walk(el.shadowRoot)};walk(document);return s})()")
+        day = None
         for _ in range(14):
             day = _one(b.find(name, role="button", limit=4))
+            if day and b.js(greyed) == "disabled":
+                day = None
             if day:
                 break
             nxt = _one(b.find("Next month", role="button"))
