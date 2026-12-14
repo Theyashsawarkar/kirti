@@ -933,7 +933,7 @@ def _schedule(con, pid, slot, **extra):
     if old and blog.repo(con) and not blog.get(con, old["story"]):
         # The rule: a story goes out as its blog post, then X, then LinkedIn, on one day. No blog post, no slot.
         raise ScheduleError(f"#{pid}'s story has no blog post: every story goes out with its blog post "
-                            "(blog, then X, then LinkedIn, minutes apart). Write one first")
+                            "(the blog post, X and LinkedIn, on one day). Write one first")
     hand = bool(old) and old["site"] == "x" and not x_enabled()
     try:
         slots.disarm(pid)

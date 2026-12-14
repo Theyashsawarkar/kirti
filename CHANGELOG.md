@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.19.1 (2026-12-14)
+
+- Scheduling on the sites, from the first real runs: X's picker is driven by its labels (the composer is hidden from the page tools; focused, Enter or Space opens it); its button reads "Post / Schedule" once a time is set and a layer covers it (clicked through); LinkedIn's clock is found by its icon (once a post is queued it's only a count). A send click the page refuses counts as never clicked, so the post gets Kīrti's timer back at once.
+- A skipped post is drawn as clearly as any other (it was faded); its pills say it's skipped.
+- The window walk-through never uses the real blog.
+
 ## 0.19.0 (2026-12-14)
 
 - **In the cloud.** `kirti sync` (`--dry-run` fills every dialog, then discards) puts scheduled stories on the sites' own schedulers: the blog post is pushed dated its day (the blog builds it at its address at once and lists it from that day), then the X and LinkedIn posts are scheduled on X and LinkedIn themselves, with the blog link, so they go out with the laptop off. A version in a site's queue leaves Kīrti's timer just before the last click (never both); a failure keeps the timer. The daily run marks them posted once they're on your profile. X's scheduler is treated like LinkedIn's (`x` scheduler): moving or editing it is done there.

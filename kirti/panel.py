@@ -1142,9 +1142,7 @@ class Plugin(Base):
         card.set_valign(Gtk.Align.START)
         if s.needs_you():
             card.add_css_class("needs")
-        if st == "skipped":
-            card.add_css_class("dim")
-        self._card(i, card)
+        self._card(i, card)   # a skipped post is drawn as clearly as any other: its pills say it's skipped
         click(card, lambda i=i: self._open_item("Posts", i))
         return card
 

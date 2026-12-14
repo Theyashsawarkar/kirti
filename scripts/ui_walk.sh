@@ -10,6 +10,7 @@ export KIRTI_NO_REAL_LEDGER=1   # never the network skill's default ledger (the 
 export KIRTI_SUTRADHAR="python3 $here/tests/fake_sutradhar.py" FAKE_LOG=$t/sutra.log
 export KIRTI_CLAUDE="python3 $here/tests/fake_claude.py" KIRTI_CHROMIUM="python3 $here/tests/fake_chromium.py"
 export KIRTI_IMAGES=$t/images KIRTI_GH=/bin/false PATH="$t/bin:$PATH"
+export KIRTI_BLOG_REPO=""   # never the real blog: the made-up stories have no blog posts
 # the fake claude's log and its one made-up answer (outreach and write read it)
 export FAKE_CLAUDE_LOG=$t/claude.log FAKE_DRAFT=$t/drafts.json
 echo '["Made-up answer: nothing was sent."]' > "$FAKE_DRAFT"

@@ -49,6 +49,10 @@ def _final_click(b, steps, before_click):
         if e.step == 1:
             e.not_clicked = True
         raise
+    except SutraError as e:   # the page refused the click itself (covered, gone): it never happened
+        if re.search(r"(^|\n)1\. click: FAILED", str(e)):
+            e.not_clicked = True
+        raise
 
 
 def _one(found, want_role=None, exclude=()):
@@ -184,7 +188,7 @@ X_POST = "[data-kirti-send]"   # marked by _x_mark_send: the composer's Post (or
 INTENT = "https://x.com/intent/post"
 _X_MARK = ("(()=>{document.querySelectorAll('[data-kirti-send]').forEach(e=>e.removeAttribute('data-kirti-send'));"
            "const f=document.querySelector('" + COMPOSER + "');let b=f&&[...f.querySelectorAll('button')]"
-           ".find(x=>/^(Post|Schedule)$/.test(x.innerText.trim()));"
+           ".find(x=>{const w=x.innerText.trim().split(/\\s+/);return w.length&&w.every(t=>/^(Post|Schedule)$/.test(t))});"
            "if(!b)b=document.querySelector('[data-testid=\"tweetButton\"]');if(!b)return 'none';"
            "b.setAttribute('data-kirti-send','1');"
            "return (b.disabled||b.getAttribute('aria-disabled')==='true')?'disabled':b.innerText.trim()||'ok'})()")
@@ -282,7 +286,7 @@ def _x_send(b, before_click=None):
     click that is 'unsure' (checked by hand, never posted twice)."""
     if _x_mark_send(b) in ("none", "disabled"):
         raise PublishError("X: the composer's Post button isn't there or is disabled")
-    steps = [{"do": "click", "selector": X_POST}, {"do": "wait", "ms": 2000}]
+    steps = [{"do": "click", "selector": X_POST, "force": True}, {"do": "wait", "ms": 2000}]   # a layer covers its label
     if before_click:
         _final_click(b, steps, before_click)
     else:
@@ -503,10 +507,17 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
     the day is picked in its calendar; the time is typed. Checked: 'Posting at …' says exactly that."""
     linkedin(b, text, image, compose_only=True)
     try:
-        clock = _one(b.find("Scheduled", role="link"))
-        if not clock:
+        # the clock left of Post: named "Scheduled" while the queue is empty, just a count ("1") after that;
+        # found by its clock icon either way
+        clicked = b.js("(()=>{let a=null;const walk=r=>{for(const el of r.querySelectorAll('a,button')){if(!a&&el.querySelector("
+                       "'svg[id^=\"clock\"]'))a=el}for(const el of r.querySelectorAll('*'))if(el.shadowRoot&&!a)walk(el.shadowRoot)};"
+                       "walk(document);if(!a)return false;a.click();return true})()")
+        if clicked is not True:
             raise PublishError("LinkedIn: the composer's schedule (clock) link wasn't found")
-        b.act([{"do": "click", "ref": clock}, {"do": "wait", "ms": 2000}])
+        b.wait(2000)
+        if not _one(b.find("Embedded calendar", role="button")):   # with posts queued it may open the list first
+            _click_named(b, "Schedule post", role="link")
+            b.wait(1500)
         cal = _one(b.find("Embedded calendar", role="button"))
         if not cal:
             raise PublishError("LinkedIn: the schedule dialog's calendar button wasn't found")
