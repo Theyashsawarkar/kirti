@@ -761,6 +761,7 @@ class WindowCommands(Env):
 
     def test_ai_sounding_words_send_the_draft_back(self):
         self.assertEqual(writer.slop("I fixed the first popup. It was slow."), [])
+        self.assertEqual(writer.slop("Moreover, a crucial way to streamline it."), ["moreover", "crucial", "streamline"])
         self.assertEqual(writer.slop("Let's delve into a seamless, robust fix \u2014 a game-changer. Thoughts?"),
                          ["delve", "seamless", "robust", "game-changer", "thoughts?", "em dashes (\u2014)"])
         link = "https://example.org/p/x"

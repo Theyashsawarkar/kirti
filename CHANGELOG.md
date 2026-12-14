@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.17.0 (2026-12-14)
+
+- **Copywriting in the writer's brief**: the hook is the most surprising concrete thing; specifics, the real command or number; strong verbs and no filler; LinkedIn in short paragraphs for a phone; blog titles that make a promise the post keeps; an ending that gives a takeaway, never a call for likes or a question; a release told as the one change that matters, the rest under "Also in this release".
+- More AI-sounding words send a draft back: moreover, furthermore, in conclusion, crucial, pivotal, streamline, foster, showcase, "in the world of", "when it comes to", embark.
+
 ## 0.16.2 (2026-12-14)
 
 - Post and idea cards keep their title to one line, ending in … (the whole title shows when you point at it, and in the post), so every card in a row is the same height.

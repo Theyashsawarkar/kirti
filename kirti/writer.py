@@ -137,13 +137,29 @@ STORYTELLING = """How to tell it (this is what makes it read like a person, not 
   No three-item lists just for rhythm. No one-sentence-per-line "broetry". No closing question asking for
   engagement. No emoji on every line.
 - Never invent a feeling, a person or a moment that isn't in the facts: say what happened, not what
-  might have."""
+  might have.
+
+Copywriting (what makes a busy developer stop scrolling, then read to the end):
+- The hook is the most surprising concrete thing in the story: a number, a symptom, a contradiction
+  ("the app used 400 MB; the server had 8 GB"). Numbers and specifics beat adjectives every time.
+- Write to one developer. Show the real thing: the command, the config line, the log line, the before and
+  after. Specific beats general; one vivid detail beats three vague ones.
+- Strong verbs, no filler: cut "really", "very", "just", "basically", "actually", "simply", "in order to".
+- LinkedIn reads on a phone: paragraphs of one to three lines, white space between them, no walls of text.
+- A blog title is concrete and makes a promise the post keeps ("The first notification was always the slow
+  one"), never clickbait and never a version number alone. Subheads in the blog say what happens in that part.
+- Earn the ending: a takeaway someone can use tomorrow, or what's next. Never ask for likes, shares or
+  comments; never end on a question to the reader.
+- A release story is still a story: the one change that matters most, the problem it solves for a person,
+  how it works. Leave the rest of the changelog to the blog's last section ("Also in this release")."""
 
 SLOP = re.compile(r"\b(?:delv(?:e|es|ing)|deep[- ]dive|dive (?:into|in)|unlock(?:s|ed|ing)?|unleash(?:es|ed|ing)?|leverag(?:e|es|ed|ing)|"
                   r"seamless(?:ly)?|robust|elevat(?:e|es|ed|ing)|empower(?:s|ed|ing)?|supercharg(?:e|es|ed|ing)|game[- ]?changer|"
                   r"revolutioni[sz]e|revolutionary|cutting[- ]edge|testament to|tapestry|ever[- ]evolving|fast[- ]paced|"
                   r"here'?s the (?:thing|kicker)|here'?s what i learned|let that sink in|the result\?|spoiler:|"
-                  r"(?:excited|thrilled) to|stay tuned|happy coding|thoughts\?|what do you think\?)", re.IGNORECASE)
+                  r"(?:excited|thrilled) to|stay tuned|happy coding|thoughts\?|what do you think\?|moreover|furthermore|"
+                  r"in conclusion|crucial|pivotal|streamlin(?:e|es|ed|ing)|foster(?:s|ed|ing)?|showcas(?:e|es|ed|ing)|"
+                  r"in the world of|when it comes to|embark(?:s|ed|ing)?|bustling|in today'?s (?:world|digital))", re.IGNORECASE)
 
 
 def slop(text):
