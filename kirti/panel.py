@@ -929,8 +929,8 @@ class Plugin(Base):
                                          ("On X", len(st["xf"]), "", "x", None)):
             lab = H(L("", "k-sw", "k-x-bg"), L(name, "k-tiny"), spacing=5) if site else L(name, "k-tiny")
             cell = V(lab, L(v, "k-mid", tone), spacing=0)
-            nums.append(self._door(cell, (lambda: self._drill("Network", site="x")) if site else
-                                   (lambda col=col: self._drill("Network", col=col)), 2))
+            click(cell, (lambda: self._drill("Network", site="x")) if site else (lambda col=col: self._drill("Network", col=col)))
+            nums.append(cell)
         weeks = M.network_weeks(st, self.data["people"])
         bars = PairBars([(sent, acc) for _, sent, acc in weeks], ("#8d929b", C["li"]), height=58,
                         tips=[f"{lab}: {sent} sent, {acc} accepted" for lab, sent, acc in weeks])
@@ -944,7 +944,8 @@ class Plugin(Base):
         if not st["reqs"]:
             box.append(W("No requests yet: Space r runs today's outreach (Network).", "k-tiny", chars=40))
         grow(box, True, False)
-        return box
+        return self._door(box, lambda: self._drill("Network", col=1 if hello else 0), 2,
+                          "Network (a number opens its column)")
 
     def _yes_card(self, st):
         """Who says yes: a small card per kind of person, with their accept rate; the best one tinted."""

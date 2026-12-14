@@ -319,8 +319,9 @@ progressbar.k-mbar.over progress { background: @yellow; }
 
 /* Home's tiles: LinkedIn and X side by side; the corner says how it's going (colour only for that) */
 .k-stile { padding: 12px 14px; }
-.k-stile.watch { box-shadow: inset 0 0 0 1px alpha(@yellow, 0.32); }
-.k-stile.bad { box-shadow: inset 0 0 0 1px alpha(@red, 0.38); }
+.k-stile.watch { border-color: alpha(@yellow, 0.38); }
+.k-stile.bad { border-color: alpha(@red, 0.42); }
+.k-stile.k-door.cur { box-shadow: 0 0 0 2px @accent; }   /* the cursor shows on a Watch tile too */
 .k-sw { min-width: 9px; min-height: 9px; border-radius: 3px; }
 .k-verdict { font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; }
 .k-verdict.good { color: @green; background: alpha(@green, 0.12); }

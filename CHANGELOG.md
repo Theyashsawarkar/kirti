@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.16.1 (2026-12-14)
+
+- Fix: the cursor didn't show on a Home tile marked Watch or Needs you (its coloured edge hid the cursor's ring), so h j k l seemed to skip it. The edge is now the tile's border and the ring shows over it.
+- The Network card is one stop for the cursor, like the tiles (Enter opens Network; a number still opens its column with a click).
+
 ## 0.16.0 (2026-12-14)
 
 - **The calendar shows three months**: this one and the next two, each with its name. On a smaller panel they scroll inside the card.
