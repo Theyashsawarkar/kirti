@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import blog as blogmod
 from . import brief as briefmod
-from . import cover, paths, privacy
+from . import cover, infographic, paths, privacy
 
 X_LIMIT, LI_LIMIT, LI_FOLD = 280, 3000, 210
 LI_SHORT = 1200   # with a blog post behind it, the LinkedIn post is the hook, not the story
@@ -70,15 +70,17 @@ CONTRACT = """Answer with one JSON object and nothing else:
 {"topic": "one line, what the post is about",
  "linkedin": "the LinkedIn post",
  "x": "the X post",
- "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"],
-          "chip": "what is now fixed or done, 2 to 5 words, at most 28 characters, sentence case, only from the facts"},
+ "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"]},
+ "cover": {"big": "…", "sub": "…", "title": "…", "mood": "…", "fix": "…", "chart": {…}} (see the cover rules below),
  "image": "the file in assets/screenshots/ (listed below) that shows exactly what the post is about, else \"card\"",
  "facts": ["each claim the posts make, with the file or commit it comes from"],
  "guesses": ["each claim about the user's own experience, actions or reasons that the files and commits don't show, or []. Not guesses: examples the text calls examples, and explanations that follow from the code, changelog or commits"],
  "achievements": [{"title": "one line: what the author achieved", "detail": "a sentence or two of context",
                    "metrics": ["each real number as before -> after"], "tags": ["skills it shows"]}]}
 "achievements" are the author's private notes for their résumé and profiles (they are never posted): one
-to three of the concrete wins in this story, with the real numbers from the facts; [] if there are none."""
+to three of the concrete wins in this story, with the real numbers from the facts; [] if there are none.
+
+""" + infographic.GUIDE
 BLOG_CONTRACT = """ "blog": {"title": "the blog post's title, under 90 characters",
           "summary": "one line under the title and on its card, under 200 characters",
           "category": "one of: CATS",
@@ -669,6 +671,13 @@ def render_card(repo, draft, out):
     return out
 
 
+def source_text(draft):
+    """Everything a cover's numbers may come from: the facts and the blog post."""
+    b = draft.get("blog") if isinstance(draft.get("blog"), dict) else {}
+    return "\n".join([*map(str, draft.get("facts") or []), str(b.get("title", "")), str(b.get("summary", "")),
+                      str(b.get("body", "")), str(draft.get("topic", ""))])
+
+
 def image_for(repo, idea, draft):
     """The story's cover (kirti/cover.py, "weight and light"): its front is the screenshot the writer picked
     (or the brief's picture) when there is one, else the blog post's real code or log block, else its facts;
@@ -685,6 +694,10 @@ def image_for(repo, idea, draft):
     line = cover.first_sentence(b.get("summary") or "") or "; ".join((card.get("points") or [])[:1])
     code = None if shot else cover.code_block(b.get("body") or "")
     facts = [cover.clip(str(f).split(" (")[0], 66) for f in (card.get("points") or draft.get("facts") or [])][:3]
-    return cover.render(folder / "cover.png", tool=tool, name=site_info(repo).get("name", tool) if tool else "From work",
+    name_shown = site_info(repo).get("name", tool) if tool else "From work"
+    hook = draft.get("cover") if isinstance(draft.get("cover"), dict) else None
+    if hook and not infographic.problems(hook, source_text(draft)):
+        return cover.render(folder / "cover.png", tool=tool, name=name_shown, cover=hook, hint=str(repo) if tool else "")
+    return cover.render(folder / "cover.png", tool=tool, name=name_shown,
                         title=title, line=line, chip=str(card.get("chip") or "")[:28], screenshot=shot, code=code,
                         facts=facts, back=cover.other_screen(tool, shot) if tool else None, hint=str(repo) if tool else "")

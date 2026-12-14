@@ -20,7 +20,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from . import art
+from . import art, infographic
 
 W, H = 1600, 900
 GREEN = "#40a02b"
@@ -169,6 +169,50 @@ h1{{font:750 {hsize}px/1.03 "Inter",sans-serif;letter-spacing:-1.8px;margin:0 0 
 <p>{html.escape(line)}</p>{chip_html}</div></div></body></html>"""
 
 
+def hook_page(*, tool, name, cover, hint=""):
+    """Look "8c" (chosen 2026-12-14): the wall tinted toward the hook's mood, its number huge in the mood's
+    colour, the line under it and the hook title; the chart that proves it on a panel turned toward you; the
+    payoff, if any, as a small near-white chip with a green dot."""
+    mood = cover.get("mood", "green")
+    big = str(cover.get("big", ""))
+    bsize = 200 if len(big) <= 4 else 160 if len(big) <= 6 else 130
+    title = str(cover.get("title", ""))
+    tsize = 54 if len(title) <= 40 else 48 if len(title) <= 60 else 42
+    fix = str(cover.get("fix") or "")
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{{font-family:"Inter";src:url({_font("inter-latin.woff2")}) format("woff2");font-weight:100 900}}
+@font-face{{font-family:"JetBrains Mono";src:url({_font("jetbrains-mono-latin.woff2")}) format("woff2");font-weight:100 900}}
+html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;background:#050506}}
+.c{{position:absolute;inset:0;overflow:hidden;font-family:"Inter",sans-serif;
+  background:radial-gradient(1100px 760px at 22% 30%,{infographic.WALLS.get(mood, "#1b1c22")} 0,#0b0c0f 62%,#050506 100%)}}
+.who{{display:flex;align-items:center;gap:16px;font:600 28px "Inter";color:#d6d7db}}
+.logo{{width:52px;height:52px;border-radius:16px;display:block}}
+.left{{position:absolute;left:80px;top:70px;width:600px}}
+.big{{display:inline-block;font:850 {bsize}px/.9 "Inter";letter-spacing:-{bsize // 25}px;color:{infographic.mood_c(mood)};margin:44px 0 16px;white-space:nowrap}}
+.sub{{font:650 32px/1.2 "Inter";color:#e6e7ea}}
+h1{{font:760 {tsize}px/1.06 "Inter";letter-spacing:-1.6px;margin:34px 0 0;text-wrap:balance;color:#fff}}
+.fix{{position:absolute;left:80px;bottom:70px;display:inline-flex;align-items:center;gap:12px;background:#f4f4f2;color:#141416;
+  border-radius:999px;padding:12px 26px;font:680 26px "Inter"}}
+.fix i{{width:14px;height:14px;border-radius:50%;background:{GREEN}}}
+.stage{{position:absolute;inset:0;perspective:2000px}}
+.panel{{position:absolute;right:70px;top:110px;width:820px;height:680px;border-radius:44px;background:#131419;box-sizing:border-box;
+  transform:rotateY(-12deg) rotateX(3deg);transform-origin:100% 50%;border:1px solid rgba(255,255,255,.07);
+  box-shadow:0 60px 120px -20px rgba(0,0,0,.85),inset 0 1.5px 0 rgba(255,255,255,.14);padding:36px 40px}}
+svg text{{font-family:"Inter",sans-serif}}
+</style></head><body><div class="c">
+<div class="stage"><div class="panel">{infographic.svg(cover)}</div></div>
+<div class="left"><div class="who">{_logo(tool, hint)}{html.escape(name)}</div>
+<div class="big">{html.escape(big)}</div><div class="sub">{html.escape(str(cover.get("sub", "")))}</div>
+<h1>{html.escape(title)}</h1></div>
+{f'<span class="fix"><i></i>{html.escape(fix)}</span>' if fix else ""}
+</div><script>
+document.fonts.ready.then(() => {{ for (const el of document.querySelectorAll(".big,.sub,h1")) {{   // never past its column
+  let px = parseFloat(getComputedStyle(el).fontSize);
+  while ((el.scrollWidth > 600 || el.getBoundingClientRect().bottom > 790) && px > 20) {{ px -= 2; el.style.fontSize = px + "px"; }}
+}} }});
+</script></body></html>"""
+
+
 def fit_headline(title, limit=64):
     return title if len(title) <= limit else title[:limit - 1].rsplit(" ", 1)[0] + "…"
 
@@ -186,7 +230,7 @@ def first_sentence(text, limit=120):
 
 def render(out: Path, **kw):
     """Write the cover PNG to `out` (and its HTML beside it). Raises CoverError."""
-    doc = page(**kw)
+    doc = hook_page(**{k: kw[k] for k in ("tool", "name", "cover", "hint") if k in kw}) if kw.get("cover") else page(**kw)
     exe = os.environ.get("KIRTI_CHROMIUM") or shutil.which("chromium") or shutil.which("google-chrome-stable")
     if not exe:
         raise CoverError("no chromium to render the cover")
@@ -196,7 +240,7 @@ def render(out: Path, **kw):
         src = Path(tmp) / "cover.html"
         src.write_text(doc)
         r = subprocess.run([*exe.split(), "--headless", "--disable-gpu", "--hide-scrollbars", f"--user-data-dir={tmp}/p",
-                            f"--window-size={W},{H}", f"--screenshot={out}", src.as_uri()],
+                            f"--window-size={W},{H}", "--virtual-time-budget=3000", f"--screenshot={out}", src.as_uri()],
                            capture_output=True, text=True, timeout=90, check=False)
     out.with_suffix(".html").write_text(doc)
     if not out.exists() or out.stat().st_size == 0:

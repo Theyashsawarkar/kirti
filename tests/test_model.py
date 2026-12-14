@@ -403,3 +403,29 @@ class Covers(unittest.TestCase):
         _lang, text = cover.code_block("```\n" + "\n".join(f"line {i}" for i in range(30)) + "\n```")
         self.assertEqual(text.splitlines()[-1], "…")
         self.assertEqual(cover.clip("Builds moved off the server, into GitHub Actions", 30), "Builds moved off the server…")
+
+
+class Hooks(unittest.TestCase):
+    """A cover's hook and chart: every number must be the story's own."""
+
+    GOOD = {  # noqa: RUF012 (read only)
+            "big": "128", "sub": "test files failed after minute 12", "title": "Our test database died at minute 12",
+            "mood": "red", "fix": "Fixed: 7.9 min",
+            "chart": {"type": "cascade", "end": 81, "break_at": 12, "break_label": "mongod killed"}}
+    FACTS = "128 files failed after mongod was killed at minute 12; worst run 81 min; now 7.9 min."
+
+    def test_a_cover_with_the_storys_own_numbers_passes(self):
+        from kirti import infographic
+        self.assertEqual(infographic.problems(self.GOOD, self.FACTS), [])
+
+    def test_a_number_the_facts_dont_have_is_caught_wherever_it_is(self):
+        from kirti import infographic
+        bad = {**self.GOOD, "chart": {**self.GOOD["chart"], "end": 95}, "fix": "Fixed: 3x faster"}
+        got = infographic.problems(bad, self.FACTS)
+        self.assertTrue(any("95" in p for p in got) and any("3" in p for p in got), got)
+
+    def test_an_unknown_mood_or_chart_is_refused_and_every_chart_draws(self):
+        from kirti import infographic
+        self.assertTrue(infographic.problems({**self.GOOD, "mood": "blue", "chart": {"type": "pie"}}, self.FACTS))
+        for t in infographic.TYPES:   # even an empty chart of each type draws without failing
+            self.assertIn("<svg", infographic.svg({"mood": "green", "chart": {"type": t}}))

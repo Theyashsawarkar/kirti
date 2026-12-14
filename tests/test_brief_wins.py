@@ -13,6 +13,8 @@ WORK = {"topic": "CI got five times faster",
         "linkedin": "🚀 Our CI took 40 minutes from merge to live. Now it takes 8.\n\nWhat was wrong:\n" + LINK + "\n\n#DevOps",
         "x": "🚀 Merge to live: 40 min → 8.\n\n" + LINK,
         "card": {"title": "CI: 40 min to 8", "points": ["One database per worker", "Two shards", "Tested images only"]},
+        "cover": {"big": "40 → 8", "sub": "minutes from merge to live", "title": "Our CI took 40 minutes. Now it takes 8.", "mood": "green",
+                  "fix": "", "chart": {"type": "bars", "title": "Merge to live", "rows": [{"label": "CI", "before": 40, "before_text": "40 min", "after": 8, "after_text": "8 min"}]}},
         "image": "card", "facts": ["40 -> 8 min, report.txt"], "guesses": [],
         "blog": {"title": "How our CI got five times faster", "summary": "A made-up pipeline, told in full.",
                  "category": "ai", "body": WORK_BODY},
@@ -74,8 +76,8 @@ class Briefs(BlogEnv):
         con = db.connect()
         b = blog.get(con, 1)
         self.assertEqual((b["state"], b["tool"]), ("draft", ""))
-        self.assertTrue(b["cover"].endswith("cover.png"))               # its cover, the brief's own picture in front
-        self.assertIn('class="shot"', (Path(b["cover"]).parent / "cover.html").read_text())
+        self.assertTrue(b["cover"].endswith("cover.png"))               # its hook cover
+        self.assertIn("40 → 8", (Path(b["cover"]).parent / "cover.html").read_text())
         for p in con.execute("SELECT * FROM posts").fetchall():
             self.assertNotEqual(p["state"], "held", p["held_reason"])
             self.assertIn("/p/how-our-ci-got-five-times-faster/", p["text"])

@@ -223,8 +223,8 @@ class Draft(WriterEnv):
         self.run_cli("write", str(self.harvested()))
         page = (Path(db.post(db.connect(), 1)["image"]).parent / "cover.html").read_text()
         self.assertIn('src="data:image/svg+xml;base64,', page)
-        self.assertNotIn("<svg", page)       # the tool's own logo is never inlined (only Kīrti's drawn work mark is)
-        self.assertNotIn("<script", page)
+        self.assertNotIn("x()", page)        # the tool's own logo is never inlined (Kīrti's own charts are)
+        self.assertNotIn("<script>x()", page)  # the logo's own script never gets in
 
 
 class Harvest(WriterEnv):

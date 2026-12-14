@@ -352,6 +352,9 @@ def _write_and_push(r, b, say):
         raise BlogError(f"the blog didn't build: {(res.stderr or res.stdout).strip()[-300:]}")
     rel = [str(f.relative_to(r)) for f in files]
     _git(r, "add", "--", *rel, "docs")
+    if _run(["git", "diff", "--cached", "--quiet", "--", *rel, "docs"], r, 30).returncode == 0:
+        say(f"blog: {rel[0]} is already as written; nothing to push")   # written again unchanged: already up
+        return
     _git(r, "commit", "-q", "-m", f"{'Update' if again else 'Post'}: {b['title']}", "--", *rel, "docs")
     say(f"blog: committed {rel[0]}; pushing…")
     _git(r, "push", "-q", "origin", "HEAD:main")

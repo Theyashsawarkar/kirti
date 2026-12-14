@@ -26,6 +26,7 @@ from . import (
     db,
     harvest,
     importer,
+    infographic,
     netcfg,
     paths,
     privacy,
@@ -895,7 +896,15 @@ def cmd_covers(a):
             chips = {int(k): str(v)[:28] for k, v in json.loads(Path(a.chips).read_text()).items()}
         except (OSError, ValueError) as e:
             _die(f"can't read {a.chips}: {e}")
-    rows = con.execute("SELECT * FROM posts WHERE state IN ('scheduled','draft','held') AND scheduler IN ('kirti','hand','') "
+    hooks = {}
+    if a.hooks:   # a folder of <story>.json, each a cover hook (kirti/infographic.py)
+        for f in Path(a.hooks).glob("*.json"):
+            try:
+                hooks[int(f.stem)] = json.loads(f.read_text())
+            except (OSError, ValueError) as e:
+                _die(f"can't read {f}: {e}")
+    where = "" if a.queued else "AND scheduler IN ('kirti','hand','') "
+    rows = con.execute("SELECT * FROM posts WHERE state IN ('scheduled','draft','held') " + where +
                        "ORDER BY slot, id").fetchall()
     stories = {}
     for r in rows:
@@ -906,8 +915,9 @@ def cmd_covers(a):
     for story, versions in stories.items():
         b = blog.get(con, story)
         p = versions[0]
-        if b and b["state"] in ("pushed", "live", "dated"):
-            _warn(f"story {story}: its blog post is already up; its cover stays")
+        up = bool(b and b["state"] in ("pushed", "live", "dated"))
+        if up and not a.queued:
+            _warn(f"story {story}: its blog post is already up; its cover stays (--queued changes it there too)")
             continue
         src = json.loads(p["source"] or "{}")
         chip = chips.get(story) or src.get("chip", "")
@@ -919,12 +929,22 @@ def cmd_covers(a):
         code = None if shot else cover_mod.code_block(b["body"] if b else "")
         facts = [cover_mod.clip(str(f).split(" (")[0], 66) for f in src.get("facts", [])][:3]
         out = paths.images_dir() / f"{tool or 'work'}-story{story}" / "cover.png"
+        hook = hooks.get(story) or src.get("cover")
+        if hook:
+            bad = infographic.problems(hook, "\n".join([*map(str, src.get("facts", [])), title,
+                                                         b["summary"] if b else "", b["body"] if b else ""]))
+            if bad:
+                _warn(f"story {story}: its cover hook isn't right: {'; '.join(bad[:3])}")
+                continue
         if a.dry_run:
-            print(f"story {story}: {'screenshot' if shot else 'code' if code else 'facts'} · {title[:60]}")
+            print(f"story {story}: {'hook: ' + hook['title'] if hook else 'screenshot' if shot else 'code' if code else 'facts'}")
             continue
         try:
-            cover_mod.render(out, tool=tool, name=tool or "From work", title=title, line=line, chip=chip, screenshot=shot,
-                             code=code, facts=facts, back=cover_mod.other_screen(tool, shot) if tool else None)
+            if hook:
+                cover_mod.render(out, tool=tool, name=tool or "From work", cover=hook)
+            else:
+                cover_mod.render(out, tool=tool, name=tool or "From work", title=title, line=line, chip=chip, screenshot=shot,
+                                 code=code, facts=facts, back=cover_mod.other_screen(tool, shot) if tool else None)
         except (cover_mod.CoverError, OSError, subprocess.TimeoutExpired) as e:
             _warn(f"story {story}: no cover ({e})")
             continue
@@ -932,10 +952,18 @@ def cmd_covers(a):
             vs = json.loads(v["source"] or "{}")
             if chip:
                 vs["chip"] = chip
+            if hook:
+                vs["cover"] = hook
             db.update_post(con, v["id"], image=str(out), source=json.dumps(vs, ensure_ascii=False))
         if b:
-            con.execute("UPDATE blogs SET cover=?, updated=? WHERE story=?", (str(out), db.now(), story))
+            con.execute("UPDATE blogs SET cover=?, state=CASE WHEN state IN ('pushed','live') THEN 'dated' ELSE state END, "
+                        "updated=? WHERE story=?", (str(out), db.now(), story))
             con.commit()
+            if up:   # written again with the new cover, pushed, and seen answering
+                try:
+                    blog.ensure_live(con, story)
+                except blog.BlogError as e:
+                    _warn(f"story {story}: the new cover isn't on the blog yet: {e}")
         made += 1
         print(f"story {story}: cover made ({out})")
     print(f"{made} cover(s) made" if not a.dry_run else f"dry run: {len(stories)} story(ies)")
@@ -1616,6 +1644,9 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
         problems.append(privacy.NO_PATTERNS)
     problems += privacy.unreadable()   # a list that can't be read holds every draft (fail closed)
     image = ""
+    bad_cover = infographic.problems(draft.get("cover"), writer.source_text(draft))
+    if bad_cover:   # the cover rule: no proper cover, no slot
+        problems.append("the cover: " + "; ".join(bad_cover[:4]))
     try:
         image = str(writer.image_for(repo, dict(idea), draft))
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
@@ -2685,6 +2716,8 @@ def main(argv=None):
             ["kirti covers --dry-run", "kirti covers", "kirti covers 27 --chips chips.json"])
     s.add_argument("ids", nargs="*", type=int, metavar="ID", help="Only these posts or stories")
     s.add_argument("--chips", metavar="FILE", help="A JSON file of story id → chip (what's now done, 2 to 5 words)")
+    s.add_argument("--hooks", metavar="DIR", help="A folder of <story>.json cover hooks to use (and keep)")
+    s.add_argument("--queued", action="store_true", help="Also stories already in a site's queue (they must be scheduled there again)")
     s.add_argument("--dry-run", action="store_true", help="Say what each cover would show, make none")
 
     s = cmd("Posts", "spread", "Spread the scheduled posts out again over the posting days", cmd_spread,

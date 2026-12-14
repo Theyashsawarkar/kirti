@@ -2,6 +2,15 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.21.0 (2026-12-14)
+
+- **Covers lead with a hook and the chart that proves it** (look "8c", chosen after the infographic rounds). The story's most striking true number is set huge on a wall tinted toward the hook's mood, with the hook title under it; the chart on the panel turned toward you draws the claim (a 81-minute CI run where the database dies at minute 12 and the rest fall like dominoes). No code, no raw screenshots.
+- **Colour carries the mood**, from the theme's meaning colours: red when something broke or was at risk, yellow when stuck or waiting, green for a win, peach for a gotcha. Green otherwise only marks the payoff: the near-white chip ("Fixed: …") and the "now" bars.
+- `kirti/infographic.py`: six chart types (bars, timeline, cascade, ticks, flow, compare) and a guard. Every number on a cover must be in the story's facts or blog post (positions on a chart excepted, numbers written as words counted); a story whose cover breaks this is held (no proper cover, no slot).
+- The writer gives each story a `cover` (big, sub, title, mood, fix, chart) and is told how to pick a hook (before → after, the tiny cause, the reveal, the question, the gotcha, the hunt, the worst day, the domino).
+- `kirti covers --hooks DIR` draws given hooks; `--queued` also redoes stories already on a site or the blog, and pushes the blog post again with its new cover. A blog post written again unchanged counts as up.
+- Text on a cover shrinks to its column instead of running into the chart.
+
 ## 0.20.0 (2026-12-14)
 
 - **A cover for every story, the real work as its subject** (`kirti/cover.py`, the look chosen after five rounds of options: "weight and light", in Vayu's Spatial style). The front panel turns toward you in space with light on its top edge: the story's own screenshot or picture when it has one, else its blog post's real code, config or log block (set in the theme's colours, sized to fill the panel), else its facts. Another real screen of the tool waits far behind; a flat glass card carries the tool's logo, the headline, one line from the story and a green chip for what's now done. Every font and picture is inlined (Inter and JetBrains Mono ship in assets/fonts, OFL).

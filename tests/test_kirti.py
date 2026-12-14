@@ -490,7 +490,9 @@ class ListAndImport(Env):
 
 GOOD = {"topic": "demo 0.2: a made-up release", "linkedin": "🧪 demo 0.2 is out.\n\n✨ It does a thing.\n\n"
         "https://demo.example.dev/\n\n#OpenSource", "x": "🧪 demo 0.2: it does a thing.\n\nhttps://demo.example.dev/",
-        "card": {"title": "demo 0.2", "points": ["It does a thing"]}, "facts": ["CHANGELOG 0.2"], "guesses": []}
+        "card": {"title": "demo 0.2", "points": ["It does a thing"]}, "facts": ["CHANGELOG 0.2"], "guesses": [],
+        "cover": {"big": "0.2", "sub": "demo's new version", "title": "demo does a thing now", "mood": "green", "fix": "",
+                  "chart": {"type": "compare", "title": "demo", "before": {"head": "Before", "lines": ["It didn't"]}, "now": {"head": "Now", "lines": ["It does a thing"]}}}}
 
 
 class WriterEnv(Env):
@@ -589,8 +591,8 @@ class Writer(WriterEnv):
         self.run_cli("harvest")
         self.run_cli("write", "1", "--at", "draft")
         img = Path(db.post(db.connect(), 1)["image"])
-        self.assertTrue(img.name == "cover.png")                    # the cover, with the screenshot as its front
-        self.assertIn('class="shot"', (img.parent / "cover.html").read_text())
+        self.assertTrue(img.name == "cover.png")                    # the hook cover: a drawn chart, never the raw shot
+        self.assertIn('class="big"', (img.parent / "cover.html").read_text())
         self.assertIn("main.png", json.loads(self.clog.read_text().splitlines()[0])["prompt"])
         self.assertTrue(writer.screenshot_for(self.repo, {"image": "../../etc/passwd"}) is None)
 
