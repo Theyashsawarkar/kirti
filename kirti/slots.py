@@ -1,9 +1,9 @@
 """When posts go out, and the systemd timers that make them go.
 
-A slot is a site's posting time on an allowed day (every day by default), at
-most `per_week` posts per site per ISO week, one per site per day. Posts spread
-out first (a free day between them), then fill the week's other days, then the
-next week.
+A story (its LinkedIn and X versions) takes one day: LinkedIn at its time, X at
+its time, on an allowed day (every day by default), at most `per_week` stories
+per ISO week. Days spread out first (a free day between stories), then fill the
+week's other days, then the next week.
 Each scheduled post gets two user timers: the notice (Veto: `notice_hours`
 before) and the post itself. Timers are unit files, so they survive reboots;
 Persistent=true fires a missed one at boot, and `kirti publish` then decides
@@ -45,20 +45,29 @@ def _at(con, site):
     return time(int(h), int(m))
 
 
-def taken(con, site):
-    """(id, when) of each post holding a day: a posted one on the day it really went out (a post sent
-    early leaves its old slot free)."""
-    rows = con.execute(f"SELECT id, slot, state, posted_at FROM posts WHERE site=? AND slot!='' AND state IN ({','.join('?'*len(BUSY))})",
-                       (site, *BUSY)).fetchall()
-    return [(r["id"], datetime.fromisoformat(r["posted_at"] if r["state"] == "posted" and r["posted_at"] else r["slot"]))
+def taken(con, site=None):
+    """(id, when) of each post holding a day (one site's, or every site's): a posted one on the day it
+    really went out (a post sent early leaves its old slot free)."""
+    return [(pid, when) for pid, _story, _site, when in _busy(con) if site is None or _site == site]
+
+
+def _busy(con):
+    rows = con.execute(f"SELECT id, story, site, slot, state, posted_at FROM posts WHERE slot!='' AND state IN "
+                       f"({','.join('?'*len(BUSY))})", BUSY).fetchall()
+    return [(r["id"], r["story"] or r["id"], r["site"],
+             datetime.fromisoformat(r["posted_at"] if r["state"] == "posted" and r["posted_at"] else r["slot"]))
             for r in rows]
+
+
+def _first_time(con):
+    return min(_at(con, s) for s in ("linkedin", "x"))
 
 
 def _pick(after, days, per_week, busy):
     """The best free day from `after` on: in the first week with room, a day with a free day on
     each side (a gap of one day), else any free day of that week; a full week passes to the next."""
-    taken_days = {b.date() for b in busy}
-    d = after.date()
+    taken_days = set(busy)
+    d = after
     for _ in range(60):   # weeks
         monday = d - timedelta(days=d.weekday())
         week = [monday + timedelta(days=i) for i in range(7)]
@@ -72,33 +81,57 @@ def _pick(after, days, per_week, busy):
     return None
 
 
-def free_slots(con, site, after=None, n=3, ignore=None):
-    """The next n free slots for a site after `after` (default now): spread out with a day
-    between posts while the week allows, then filling the days left, then the next week."""
+def free_days(con, after=None, n=3, ignore=(), story=None):
+    """The next n free story days after `after` (default now). A story (its LinkedIn and X versions)
+    takes one day; the days spread out with a free day between them while the week allows, then
+    fill the days left, then the next week. A day counts from its first site's time, so both
+    versions of a story still fit in it. `ignore`: post ids that don't hold their day; `story`:
+    a story whose own posts don't either."""
     after = after or datetime.now()
     per_week = int(_get(con, "per_week"))
-    days, at = _days(con), _at(con, site)
-    skip = ignore if isinstance(ignore, (set, frozenset, list, tuple)) else {ignore}
-    busy = [s for pid, s in taken(con, site) if pid not in skip]
+    days = _days(con)
+    skip = set(ignore if isinstance(ignore, (set, frozenset, list, tuple)) else (ignore,))
+    busy = [w.date() for pid, st, _s, w in _busy(con) if pid not in skip and (story is None or st != story)]
+    start = after.date() if datetime.combine(after.date(), _first_time(con)) > after else after.date() + timedelta(days=1)
     out = []
-    start = after if datetime.combine(after.date(), at) > after else datetime.combine(after.date() + timedelta(days=1), time())
     while len(out) < n:
         day = _pick(start, days, per_week, busy)
         if day is None:
             break
-        when = datetime.combine(day, at)
-        out.append(when)
-        busy.append(when)
+        out.append(day)
+        busy.append(day)
     return out
 
 
+def free_slots(con, site, after=None, n=3, ignore=None):
+    """The next n free slots for one site (its time on the next free story days)."""
+    at = _at(con, site)
+    return [datetime.combine(d, at) for d in free_days(con, after, n, ignore=() if ignore is None else ignore)]
+
+
 def next_slot(con, site, after=None, ignore=None):
-    """The next free slot, or NoSlot with what to change."""
-    free = free_slots(con, site, after=after, n=1, ignore=ignore)
+    """The next free slot for a post (`ignore`: its id). A version whose story already has a day
+    goes on that day, when its time there is still ahead and the site is free; else the next
+    free story day. NoSlot says what to change."""
+    after = after or datetime.now()
+    at = _at(con, site)
+    story = None
+    if isinstance(ignore, int):
+        row = con.execute("SELECT story FROM posts WHERE id=?", (ignore,)).fetchone()
+        story = (row["story"] or ignore) if row else None
+    if story is not None:
+        busy = _busy(con)
+        for pid, st, s, w in sorted(busy, key=lambda b: b[3]):
+            if st == story and pid != ignore and s != site:
+                when = datetime.combine(w.date(), at)
+                clash = any(s2 == site and w2.date() == w.date() and p2 != ignore for p2, _st, s2, w2 in busy)
+                if when > after and not clash:
+                    return when
+    free = free_days(con, after, 1, ignore=() if ignore is None else ignore, story=story)
     if not free:
         name = "LinkedIn" if site == "linkedin" else "X"
         raise NoSlot(f"no free {name} slot in the next year: check `kirti set days` and `kirti set per_week`")
-    return free[0]
+    return datetime.combine(free[0], at)
 
 
 HELP_WHEN = "'next' (best free slot), 'now', 'draft' (no slot), 'tue 9:00', 'tomorrow 20:00' or 'YYYY-MM-DD HH:MM'"

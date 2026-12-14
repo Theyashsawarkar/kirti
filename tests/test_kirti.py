@@ -11,6 +11,7 @@ import urllib.parse
 import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -754,9 +755,41 @@ class WindowCommands(Env):
         days = [datetime.fromisoformat(db.post(db.connect(), i)["slot"]) for i in (1, 2, 3, 4)]
         self.assertEqual(days, sorted(days), "the posts keep their order")
         self.assertEqual(len({d.date() for d in days}), 4)
-        self.assertTrue(all(b - a >= timedelta(days=1) for a, b in __import__("itertools").pairwise(days)))
+        self.assertTrue(all(b - a >= timedelta(days=1) for a, b in pairwise(days)))
         self.assertLess(days[-1].date(), monday + timedelta(days=9), "they moved earlier, onto the free days")
         self.assertIn("already spread out", self.run_cli("spread"))
+
+    def test_ai_sounding_words_send_the_draft_back(self):
+        self.assertEqual(writer.slop("I fixed the first popup. It was slow."), [])
+        self.assertEqual(writer.slop("Let's delve into a seamless, robust fix \u2014 a game-changer. Thoughts?"),
+                         ["delve", "seamless", "robust", "game-changer", "thoughts?", "em dashes (\u2014)"])
+        link = "https://example.org/p/x"
+        draft = {"topic": "t", "linkedin": f"🧪 This will unlock speed.\n{link}", "x": f"Short.\n{link}", "card": {"title": "t", "points": []},
+                 "facts": [], "guesses": [], "screenshot": ""}
+        errs = writer.check(draft, link)
+        self.assertTrue(any("sounds like AI" in e and "unlock" in e for e in errs), errs)
+
+    def test_a_story_goes_out_on_one_day(self):
+        self.run_cli("add", "--site", "linkedin", "--topic", "one", "--text", "body one", "--at", "next")
+        self.run_cli("add", "--topic", "two", "--text", "body two", "--x-text", "short two", "--at", "next")
+        con = db.connect()
+        rows = con.execute("SELECT story, slot FROM posts ORDER BY id").fetchall()
+        two = [datetime.fromisoformat(r["slot"]) for r in rows if r["story"] == rows[1]["story"]]
+        self.assertEqual(len(two), 2)
+        self.assertEqual(two[0].date(), two[1].date(), "both versions of a story on one day")
+        self.assertNotEqual(two[0].date(), datetime.fromisoformat(rows[0]["slot"]).date(), "another story's day is taken")
+
+    def test_spread_puts_a_storys_versions_together(self):
+        base = (datetime.now() + timedelta(days=14)).date()
+        monday = base - timedelta(days=base.weekday())
+        at = lambda d, h: datetime.combine(monday + timedelta(days=d), datetime.min.time()).replace(hour=h).strftime("%Y-%m-%d %H:%M")
+        self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "draft")
+        self.run_cli("move", "1", "--at", at(0, 9))
+        self.run_cli("move", "2", "--at", at(3, 20))
+        self.run_cli("spread")
+        p1, p2 = (datetime.fromisoformat(db.post(db.connect(), i)["slot"]) for i in (1, 2))
+        self.assertEqual(p1.date(), p2.date())
+        self.assertEqual((p1.hour, p2.hour), (9, 20))
 
     def test_next_slot_never_moves_a_post_earlier(self):
         self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")

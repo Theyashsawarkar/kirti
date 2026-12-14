@@ -332,12 +332,12 @@ class SettingsAndTimes(Hard):
         self.assertEqual(self.run2("doctor")[2], 1)
 
     def test_no_free_slot_is_a_clear_error_with_no_orphan_row(self):
-        real = slots.free_slots
-        slots.free_slots = lambda *a, **k: []
+        real = slots.free_days
+        slots.free_days = lambda *a, **k: []
         try:
             _, err, code = self.run2("add", "--topic", "t", "--text", "body")
         finally:
-            slots.free_slots = real
+            slots.free_days = real
         self.assertEqual(code, 1)
         self.assertIn("no free LinkedIn slot", err)
         self.assertIsNone(self.post(1))

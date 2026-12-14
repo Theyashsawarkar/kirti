@@ -798,30 +798,39 @@ def cmd_slots(a):
 
 
 def cmd_spread(a):
-    """Lay the scheduled posts out again by today's days and spread: a free day between posts
-    first, then the week's other days, then the next week. Posts whose Veto notice may already
-    have gone out (due within notice_hours) keep their slot; the order stays the same."""
+    """Lay the scheduled stories out again: each story's LinkedIn and X versions on one day, the days
+    spread with a free day between them first, then the week's other days, then the next week, the
+    stories in their order. A post due within the Veto notice keeps its slot (its notice may have
+    gone out), and its story's other version joins it on that day when it can."""
     con = _con()
     recover_stale(con)
     earliest = datetime.now() + timedelta(hours=float(slots._get(con, "notice_hours")) + 0.5)
+    rows = con.execute("SELECT id, story, site, slot FROM posts WHERE state='scheduled' AND slot!='' ORDER BY slot, id").fetchall()
+    stories = {}
+    for r in rows:
+        stories.setdefault(r["story"] or r["id"], []).append(r)
+    fixed_day = {st: datetime.fromisoformat(p["slot"]).date() for st, ps in stories.items()
+                 for p in ps if datetime.fromisoformat(p["slot"]) <= earliest}
+    movable = [r for r in rows if datetime.fromisoformat(r["slot"]) > earliest]
+    loose = [st for st in dict.fromkeys((r["story"] or r["id"]) for r in movable) if st not in fixed_day]
+    days = sorted(slots.free_days(con, after=earliest, n=len(loose), ignore={r["id"] for r in movable})) if loose else []
+    day_of = {**fixed_day, **dict(zip(loose, days))}
     moved = 0
-    for site in ("linkedin", "x"):
-        rows = con.execute("SELECT id, slot FROM posts WHERE site=? AND state='scheduled' AND slot>? ORDER BY slot, id",
-                           (site, earliest.isoformat(timespec="minutes"))).fetchall()
-        ids = [r["id"] for r in rows]
-        days = sorted(slots.free_slots(con, site, after=earliest, n=len(ids), ignore=set(ids))) if ids else []
-        plan = days + [None] * (len(ids) - len(days))   # the spread picks the days; the posts keep their order
-        for r, when in zip(rows, plan):
-            old = datetime.fromisoformat(r["slot"])
-            if when is None or when == old:
-                continue
-            print(f"#{r['id']} {site}: {slots.fmt(old)} → {slots.fmt(when)}")
-            moved += 1
-            if not a.dry_run:
-                try:
-                    _schedule(con, r["id"], when)
-                except ScheduleError as e:
-                    _die(f"#{r['id']} wasn't moved: {e}")
+    for r in movable:
+        day = day_of.get(r["story"] or r["id"])
+        if day is None:
+            continue
+        when = datetime.combine(day, slots._at(con, r["site"]))
+        old = datetime.fromisoformat(r["slot"])
+        if when <= earliest or when == old:
+            continue
+        print(f"#{r['id']} {r['site']}: {slots.fmt(old)} → {slots.fmt(when)}")
+        moved += 1
+        if not a.dry_run:
+            try:
+                _schedule(con, r["id"], when)
+            except ScheduleError as e:
+                _die(f"#{r['id']} wasn't moved: {e}")
     print(("would move " if a.dry_run else "moved ") + f"{moved} post(s)" if moved else "already spread out: nothing moved")
 
 

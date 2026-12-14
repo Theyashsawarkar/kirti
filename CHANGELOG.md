@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.14.0 (2026-12-14)
+
+- **A story goes out on one day.** Its LinkedIn version at 9:00 and its X version at 20:00 on the same day, both sending people to the same blog post. Days are picked per story (spread with a free day between stories, then the week's other days, then the next week), and `kirti spread` puts a story's versions back together.
+- **Told like a person.** Every prompt (write and revise) now carries a storytelling brief: start inside the problem, what was tried, the real cause, the fix, what changed, the one thing worth taking away; the blog post reads like a good engineering blog, and LinkedIn and X are the same story cut short. The default voice file says the same.
+- **AI-sounding drafts go back.** A draft whose posts or blog use words like "delve", "unlock", "seamless", "game-changer", "here's the thing", "Thoughts?", or em dashes is sent back to the writer with what to change.
+
 ## 0.13.0 (2026-12-14)
 
 - **Every day of the week, spread out.** Posts go out on any day now (`days` defaults to all seven, `per_week` to 7), not crammed into Tuesday to Thursday. A new post takes the first day of the week with a free day on each side; when the week has no such day left it takes any free day of the week; a full week passes to the next. So a week fills Mon, Wed, Fri, Sun, then Tue, Thu, Sat.

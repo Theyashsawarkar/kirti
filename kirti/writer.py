@@ -86,22 +86,72 @@ BLOG_CONTRACT = """ "blog": {"title": "the blog post's title, under 90 character
 
 DEFAULT_VOICE = """# How I write (Kīrti's voice file: edit freely)
 
-- First person, plain words, short sentences. No hype ("game-changer",
-  "revolutionary"), no "I'm excited to announce".
-- Open with one emoji that fits, and start each list item with one; never a
-  row of emojis, never one on every sentence.
-- Lead with what the tool does for a person, then how. If agents can use it
-  (an MCP server), say so plainly.
-- The blog post carries the whole story: the problem, how it was solved, the
-  code that matters, what changed. Sections, plain words, real details.
-- LinkedIn: short and direct. The first two lines must make someone want to
-  click "see more"; then one or two lines on why it matters, the blog link
-  alone on the last line, then 3 to 5 hashtags.
-- X: one idea, under 280 characters (emoji count 2), the link alone on the
-  last line (it goes in a reply), at most one hashtag.
-- Never claim numbers, users or results that aren't in the facts.
+- I write like an engineer telling a friend what happened: first person,
+  plain words, short and long sentences mixed, contractions fine. Never
+  hype, never "I'm excited to announce".
+- Every story is told the same way in three places: the blog post has all
+  of it; LinkedIn and X are the same story, shorter, and send people to it.
+- Start inside the problem: what I saw, what broke, the number that looked
+  wrong. Then what I tried, the real cause, the fix, what changed. End with
+  the one thing worth taking away, said plainly.
+- One emoji to open a post. In a list (rare), one per item. Never one on
+  every line.
+- If agents can use the tool (an MCP server), say so plainly.
+- The blog post reads like a good engineering blog: a title that names the
+  problem or the surprise, an opening that puts the reader in the moment,
+  sections that follow the story, the code that matters, honest dead ends.
+- LinkedIn: the first two lines are the hook. Then a few short lines with
+  the cause, the turn, one concrete detail and why it matters. The blog
+  link alone on its own line, then 3 to 5 hashtags.
+- X: one sharp line of the story, under 280 characters (emoji count 2), the
+  link alone on the last line (it goes in a reply), at most one hashtag.
+- Never claim numbers, users or results that aren't in the facts. Never
+  make up a feeling or a moment.
 - Never name an employer, a client, a coworker or anything private.
 """
+
+
+STORYTELLING = """How to tell it (this is what makes it read like a person, not a release note):
+- One story, told three ways: the blog post is the whole story; LinkedIn and X are the same story, cut
+  short, sending people to it. Same topic, same turn, same numbers in all three.
+- Tell it the way an engineer tells it to a friend over coffee: a moment, not a summary. Start inside the
+  problem (what you saw, what broke, what annoyed you, the number that looked wrong), then what you tried,
+  what turned out to be the real cause, the fix, and what it changed. End on the one thing you'd tell
+  someone else, in plain words, not a moral.
+- The blog post reads like a good engineering blog: a title that names the problem or the surprise, an
+  opening paragraph that puts the reader in the moment, then sections that follow the story (what happened,
+  digging in, the cause, the fix with the code that matters, the result, what I'd do differently). Real
+  details, honest about dead ends. No "In this post we will", no table of contents, no recap at the end.
+- LinkedIn: the first two lines are the hook: the tension or the surprising number, in your words.
+  Then three to six short lines: the cause and the turn, one concrete detail, why it matters to someone
+  else. Not a list of features. The blog link alone on its own line, then the hashtags.
+- X: one sharp line of the story (the problem and the turn, or the number), then the link. It reads like a
+  person typing, not a headline.
+- Vary sentence length. Contractions are fine. Use "I" for what you did. One emoji to open is enough.
+- Never sound like AI or marketing. None of these: delve, dive into, deep dive, unlock, unleash, leverage,
+  seamless(ly), robust, elevate, empower, supercharge, game-changer, revolutionary, cutting-edge,
+  testament, tapestry, landscape, realm, navigate (unless it's a browser), journey, "in today's fast-paced",
+  "here's the thing", "here's what I learned", "let that sink in", "the result?", "spoiler", "but here's
+  the kicker", "it's not X, it's Y", "not just X, but Y", "I'm excited/thrilled to", "Thoughts?",
+  "What do you think?", "Happy coding", "Stay tuned". No em dashes (use a colon, a comma or a full stop).
+  No three-item lists just for rhythm. No one-sentence-per-line "broetry". No closing question asking for
+  engagement. No emoji on every line.
+- Never invent a feeling, a person or a moment that isn't in the facts: say what happened, not what
+  might have."""
+
+SLOP = re.compile(r"\b(?:delv(?:e|es|ing)|deep[- ]dive|dive (?:into|in)|unlock(?:s|ed|ing)?|unleash(?:es|ed|ing)?|leverag(?:e|es|ed|ing)|"
+                  r"seamless(?:ly)?|robust|elevat(?:e|es|ed|ing)|empower(?:s|ed|ing)?|supercharg(?:e|es|ed|ing)|game[- ]?changer|"
+                  r"revolutioni[sz]e|revolutionary|cutting[- ]edge|testament to|tapestry|ever[- ]evolving|fast[- ]paced|"
+                  r"here'?s the (?:thing|kicker)|here'?s what i learned|let that sink in|the result\?|spoiler:|"
+                  r"(?:excited|thrilled) to|stay tuned|happy coding|thoughts\?|what do you think\?)", re.IGNORECASE)
+
+
+def slop(text):
+    """The AI-sounding words and habits in a text, as short labels ([] = reads like a person)."""
+    found = [m.group(0).lower() for m in SLOP.finditer(text or "")]
+    if "\u2014" in (text or ""):
+        found.append("em dashes (\u2014)")
+    return list(dict.fromkeys(found))
 
 
 def voice():
@@ -205,6 +255,8 @@ is about, in the tool's current look): {shots}
 The author's voice (follow it exactly):
 {voice()}
 
+{STORYTELLING}
+
 Rules: LinkedIn at most {LI_SHORT if blog else LI_LIMIT} characters, and its first {LI_FOLD} characters must stand on their own.
 X at most {X_LIMIT} weighted characters (emoji count 2, a link 23). No private data, no real people's names
 other than the author's own tools, nothing about an employer or clients, no e-mail addresses, tokens or
@@ -231,6 +283,8 @@ Files:
 
 The author's voice (follow it exactly):
 {voice()}
+
+{STORYTELLING}
 
 This is work for an employer and its client, so tell it the way an engineer tells a story at a meetup: the
 problem, how it was found, the fix, the numbers. Never name the employer, the client, the product, the repo,
@@ -333,6 +387,12 @@ def check(draft, link, generic=False, blog=None):
         for u in URL.findall(text):
             if link and u.rstrip("/.,)") != link.rstrip("/"):
                 errs.append(f"the {name} post links to {u}; use only {link}")
+    texts = [("LinkedIn post", li), ("X post", x)] + ([("blog post", draft["blog"]["body"]), ("blog title", draft["blog"]["title"])]
+                                                     if blog and isinstance(draft.get("blog"), dict) else [])
+    for name, text in texts:
+        words = slop(text)
+        if words:
+            errs.append(f"the {name} sounds like AI or marketing ({', '.join(words)}); say it the way you'd say it to a friend")
     cant = set(privacy.unreadable())   # not the writer's to fix: write_idea holds the draft for it
     hits = [h for h in privacy_problems(draft, generic) if h.split(' in the ')[0] not in cant]
     if hits:
@@ -480,6 +540,9 @@ Files:
 
 The author's voice (follow it):
 {voice()}
+
+{STORYTELLING}
+(Apply these only where they don't undo what the author asked; never rewrite more than asked to fix them.)
 
 Rules: every number must be one the facts or files give; never name the employer, a client, a product of
 theirs, a repo, a person, an ID or an internal URL. Both posts keep ending with this link: {link}

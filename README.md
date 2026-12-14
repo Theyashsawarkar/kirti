@@ -48,8 +48,9 @@ the bar capsule come next: see the [roadmap](#roadmap).
 ## What it does
 
 - **A week of posts.** Posts go out on the days and at the hours you choose
-  (every day, 9:00 on LinkedIn and 20:00 on X by default), one per site per
-  day. They spread out first, with a free day between posts; when the week has
+  (every day, 9:00 on LinkedIn and 20:00 on X by default), a story's
+  LinkedIn and X versions on the same day. Stories spread out first, with a
+  free day between them; when the week has
   more, they fill the days left; a full week passes to the next.
   `kirti slots` shows the next free ones, `kirti spread` lays out what's
   already scheduled again.
