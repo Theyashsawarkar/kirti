@@ -463,6 +463,151 @@ def reach_series(out, today=None):
     return days, series, marks
 
 
+# ───────── Home's tiles: is it going well? (LinkedIn and X side by side, worst first)
+GOOD_ENGAGEMENT = 2.0   # likes, comments and reposts per 100 who saw it: a good post on LinkedIn gets about this
+
+
+def _daily(dates, days):
+    """How many of `dates` (datetimes) fall on each of `days`."""
+    idx = {d: i for i, d in enumerate(days)}
+    out = [0] * len(days)
+    for w in dates:
+        if w and w.date() in idx:
+            out[idx[w.date()]] += 1
+    return out
+
+
+def _running(vals):
+    tot, out = 0, []
+    for v in vals:
+        tot += v
+        out.append(tot)
+    return out
+
+
+def home_tiles(st, people, stories_, today=None):
+    """Home's six tiles, the one that needs you first. Each: key, name, state (good / watch / bad),
+    li and x (the two numbers; x None when it's LinkedIn only), delta and its tone, say (one plain
+    line), series {site: 30 daily values} for the chart, fmt (how a value reads), and go (where
+    Enter takes you: (tab, filters))."""
+    today = today or date.today()
+    days, reach, _marks = reach_series(st["out"], today)
+    start = datetime.combine(days[0], datetime.min.time())
+    before = start - timedelta(days=30)
+    out = st["out"]
+    recent = {s: [p for p in out if p["site"] == s and dt(p["posted_at"]) >= start] for s in SITES}
+    older = {s: [p for p in out if p["site"] == s and before <= dt(p["posted_at"]) < start] for s in SITES}
+    views = lambda ps: sum(metrics(p).get("views", 0) for p in ps)
+    inter = lambda ps: sum(metrics(p).get(m, 0) for p in ps for m in ("likes", "comments", "reposts"))
+    tiles = []
+
+    # reach
+    tot = {s: round(sum(reach[s])) for s in SITES}
+    now_r, was_r = sum(tot.values()), sum(views(older[s]) for s in SITES)
+    if not now_r:
+        state, delta, tone = ("watch" if was_r else "good"), ("nothing read in 30 days" if was_r else "nothing posted yet"), ""
+    elif not was_r:
+        state, delta, tone = "good", "the first 30 days tracked", "up"
+    else:
+        ratio = now_r / was_r
+        state = "good" if ratio >= 0.8 else "watch"
+        delta = (f"▲ {ratio:.1f}× the 30 days before".replace(".0×", "×") if ratio >= 1.05 else
+                 f"▼ {round((1 - ratio) * 100)}% on the 30 days before" if ratio < 0.95 else "● about the same as before")
+        tone = "up" if ratio >= 1.05 else "down" if ratio < 0.95 else ""
+    best = max((sv for sv in stories_ if sv.reach() and sv.when() and sv.when() >= start), key=lambda sv: sv.reach(), default=None)
+    say = (f"Best: {best.tool}, {k(metrics(best.v.get('linkedin') or {}).get('views', 0))} on LinkedIn, "
+           f"{k(metrics(best.v.get('x') or {}).get('views', 0))} on X." if best else "Reach is read each morning from your own pages.")
+    tiles.append({"key": "reach", "name": "Reach", "state": state, "li": k(tot["linkedin"]), "x": k(tot["x"]), "delta": delta, "tone": tone,
+                      "say": say, "series": {s: [round(v) for v in reach[s]] for s in SITES}, "fmt": "n", "go": ("Posts", {"filt": "posted", "sort": "reach"})})
+
+    # engagement: per 100 who saw it, over the posts so far in the window
+    rate = {s: (inter(recent[s]) / views(recent[s]) * 100 if views(recent[s]) else None) for s in SITES}
+    ser = {}
+    for s in SITES:
+        line, vs, it = [], 0, 0
+        for d in days:
+            for p in recent[s]:
+                if dt(p["posted_at"]).date() == d:
+                    vs += metrics(p).get("views", 0)
+                    it += inter([p])
+            line.append(round(it / vs * 100, 1) if vs else 0)
+        ser[s] = line
+    li_rate = rate["linkedin"]
+    if li_rate is None and rate["x"] is None:
+        state, delta, tone = "good", "nothing measured yet", ""
+    elif (li_rate or 0) >= GOOD_ENGAGEMENT:
+        state, delta, tone = "good", f"▲ above the {GOOD_ENGAGEMENT:g}% a good post gets", "up"
+    else:
+        state, delta, tone = "watch", f"▼ under the {GOOD_ENGAGEMENT:g}% a good post gets", "down"
+    fr = lambda r: "—" if r is None else f"{r:.1f}%"
+    tiles.append({"key": "engage", "name": "Engagement", "state": state, "li": fr(rate["linkedin"]), "x": fr(rate["x"]), "delta": delta, "tone": tone,
+                      "say": "Likes, comments and reposts for each 100 who saw it.", "series": ser, "fmt": "%",
+                      "go": ("Posts", {"filt": "posted", "sort": "reach"})})
+
+    # new people: LinkedIn connections that said yes, X people followed
+    acc_d = [dt(p["last_ts"]) for p in st["acc"]]
+    fol_d = [dt(p["first_ts"]) for p in people if p["platform"] == "x" and p["status"] == "followed"]
+    li_n, x_n = _daily(acc_d, days), _daily(fol_d, days)
+    week = sum(li_n[-7:])
+    reqs_week = st.get("sent_week", 0)
+    if not st["reqs"] and not any(x_n):
+        state, delta, tone = "good", "no outreach yet", ""
+    elif week or not reqs_week:
+        state, delta, tone = "good", f"▲ {week} said yes this week · {st['rate']} accept", "up" if week else ""
+    else:
+        state, delta, tone = "watch", f"● no one said yes this week ({reqs_week} asked)", "down"
+    tiles.append({"key": "people", "name": "New people", "state": state, "li": f"+{sum(li_n)}", "x": f"+{sum(x_n)}", "delta": delta, "tone": tone,
+                      "say": "LinkedIn: connections who said yes. X: people you followed.", "series": {"linkedin": _running(li_n), "x": _running(x_n)},
+                      "fmt": "n", "go": ("Network", {"col": 1})})
+
+    # reach per post (each site's own average, as it builds up over the window)
+    avg = {s: (views(recent[s]) / len(recent[s]) if recent[s] else None) for s in SITES}
+    ser = {}
+    for s in SITES:
+        line, vs, n = [], 0, 0
+        for d in days:
+            for p in recent[s]:
+                if dt(p["posted_at"]).date() == d:
+                    vs, n = vs + metrics(p).get("views", 0), n + 1
+            line.append(round(vs / n) if n else 0)
+        ser[s] = line
+    was = {s: (views(older[s]) / len(older[s]) if older[s] else None) for s in SITES}
+    a, b = avg["linkedin"], was["linkedin"]
+    if a is None:
+        state, delta, tone = "good", "no posts in 30 days", ""
+    elif b:
+        state = "good" if a >= b * 0.8 else "watch"
+        delta, tone = (f"▲ from {k(round(b))} a post before", "up") if a >= b else (f"▼ from {k(round(b))} a post before", "down")
+    else:
+        state, delta, tone = "good", "the first 30 days tracked", ""
+    tiles.append({"key": "perpost", "name": "Reach per post", "state": state, "li": k(round(a)) if a is not None else "—",
+                      "x": k(round(avg["x"])) if avg["x"] is not None else "—", "delta": delta, "tone": tone,
+                      "say": "Each site's average over the posts of the last 30 days.", "series": ser, "fmt": "n",
+                      "go": ("Posts", {"filt": "posted", "sort": "reach"})})
+
+    # posting: posts out per day, and what's next
+    posted = {s: _daily([dt(p["posted_at"]) for p in out if p["site"] == s], days) for s in SITES}
+    nxt = min((sv.next_at() for sv in stories_ if sv.next_at()), default=None)
+    soon = nxt and nxt - datetime.combine(today, datetime.min.time()) <= timedelta(days=3)
+    nxt_story = next((sv for sv in stories_ if sv.next_at() == nxt), None) if nxt else None
+    state = "good" if soon else "watch"
+    delta, tone = (("● next " + when_words(nxt), "") if soon else ("● nothing scheduled in the next 3 days", "down"))
+    tiles.append({"key": "posting", "name": "Posting", "state": state, "li": str(sum(posted["linkedin"][-7:])), "x": str(sum(posted["x"][-7:])),
+                      "delta": delta, "tone": tone, "say": (f"Next: {nxt_story.topic}" if nxt_story else "Approve a draft or write an idea (Ideas)."),
+                      "series": {site: _running(v) for site, v in posted.items()}, "fmt": "n", "go": ("Posts", {"filt": "up"})})
+
+    # hellos waiting (LinkedIn only)
+    hello = st["hello"]
+    hd = _daily([dt(p["last_ts"]) for p in hello], days)
+    tiles.append({"key": "hello", "name": "Hellos waiting", "state": "watch" if hello else "good", "li": str(len(hello)), "x": None,
+                      "delta": ("● accepted, not greeted yet" if hello else "● everyone has been greeted"), "tone": "" ,
+                      "say": ("The next outreach says hello to them." if hello else "Who accepts lands here."),
+                      "series": {"linkedin": _running(hd)}, "fmt": "n", "go": ("Network", {"col": 1})})
+
+    rank = {"bad": 0, "watch": 1, "good": 2}
+    return sorted(tiles, key=lambda t: rank[t["state"]])   # stable: same state keeps this order
+
+
 def scale_top(values):
     """A round top for the chart's y labels (1, 2, 5 × 10ⁿ), never below 1."""
     top = max([1, *values])

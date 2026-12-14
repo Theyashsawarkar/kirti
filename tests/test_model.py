@@ -320,3 +320,46 @@ class When(unittest.TestCase):
             self.assertEqual(M.when_words(d, now), want, d)
         self.assertEqual(M.when_line(datetime(2026, 12, 15, 9, 0), now), "in 5 days, next week · Tue 15 Dec")
         self.assertEqual(M.slot_short(datetime(2026, 12, 15, 9, 0)), "Tue 15 Dec 09:00")
+
+
+class HomeTiles(unittest.TestCase):
+    """Home's six tiles: LinkedIn and X side by side, a verdict each, the one that needs you first."""
+
+    def tiles(self, posts, people=(), stories=None, today=date(2026, 12, 3)):
+        stories = stories if stories is not None else M.stories(posts)
+        st = M.stats(posts, list(people), stories, {}, now=datetime.combine(today, datetime.min.time()).replace(hour=12))
+        return {t["key"]: t for t in M.home_tiles(st, list(people), stories, today=today)}, \
+            [t["key"] for t in M.home_tiles(st, list(people), stories, today=today)]
+
+    def test_both_sites_side_by_side_with_their_own_numbers(self):
+        posts = [post(1, "linkedin", "posted", story=1, posted_at="2026-12-01T09:00:00", views=200),
+                 post(2, "x", "posted", story=1, posted_at="2026-12-01T20:00:00", views=40)]
+        t, _ = self.tiles(posts)
+        self.assertEqual((t["reach"]["li"], t["reach"]["x"]), ("200", "40"))
+        self.assertEqual(len(t["reach"]["series"]["linkedin"]), 30)
+        self.assertEqual(sum(t["reach"]["series"]["x"]), 40)
+        self.assertEqual(t["engage"]["li"], "0.5%")   # 1 like for 200 who saw it
+        self.assertIsNone(t["hello"]["x"], "hellos are LinkedIn only")
+
+    def test_what_needs_you_comes_first(self):
+        posts = [post(1, "linkedin", "posted", posted_at="2026-12-01T09:00:00", views=200)]   # 0.5% engagement: under 2%
+        people = [person("linkedin:a", "accepted", first_ts="2026-12-02T10:00:00")]
+        t, order = self.tiles(posts, people)
+        self.assertEqual(t["engage"]["state"], "watch")
+        self.assertEqual(t["hello"]["state"], "watch")
+        self.assertEqual(t["posting"]["state"], "watch", "nothing scheduled in the next 3 days")
+        self.assertEqual(set(order[:3]), {"engage", "hello", "posting"})
+        self.assertEqual(t["reach"]["state"], "good")
+
+    def test_a_scheduled_story_soon_is_good_and_named(self):
+        posts = [post(1, "linkedin", "scheduled", slot="2026-12-04T09:00", topic="A made-up story")]
+        t, _ = self.tiles(posts)
+        self.assertEqual(t["posting"]["state"], "good")
+        self.assertIn("A made-up story", t["posting"]["say"])
+
+    def test_reach_falling_a_lot_is_watch(self):
+        posts = [post(1, "linkedin", "posted", posted_at="2026-10-20T09:00:00", views=500),
+                 post(2, "linkedin", "posted", posted_at="2026-12-01T09:00:00", views=100)]
+        t, _ = self.tiles(posts)
+        self.assertEqual(t["reach"]["state"], "watch")
+        self.assertIn("▼ 80%", t["reach"]["delta"])

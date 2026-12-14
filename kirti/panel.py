@@ -806,7 +806,7 @@ class Plugin(Base):
                      else "no one waiting", lambda: self._drill("Network", col=1), vtone="peach" if st["hello"] else ""),
                  spacing=10)
         kpis.set_homogeneous(True)
-        reach = grow(self._reach_card(st["out"]))   # left first: doors are walked in the order they're made
+        reach = grow(self._tiles(st))   # left first: doors are walked in the order they're made
         cal = self._calendar()
         cal.set_size_request(int(self.width * self.scale * 0.36), -1)
         cal.set_hexpand(False)
@@ -845,37 +845,47 @@ class Plugin(Base):
         box = V(head, grid, spacing=6, cls="k-glass")
         return self._door(box, lambda: self._drill("Posts", filt="up"), 1, "Coming up (a day opens that day's posts; [ ] month)")
 
-    def _reach_card(self, out):
-        days, series, marks = M.reach_series(out)
-        vals = {s: [round(v) for v in series[s]] for s in SITES}
-        top = M.scale_top(vals["linkedin"] + vals["x"])
-        chart = LineChart([(C["li"], vals["linkedin"]), (C["x"], vals["x"])], labels=[d.strftime("%a %-d %b") for d in days],
-                          height=110, marks=[(i, C["li" if s == "linkedin" else "x"]) for i, s in marks], fmt=k, top=top,
-                          on_click=lambda i: self._drill("Posts", filt="posted", day=days[i]))
-        chart.names = ["LinkedIn", "X"]
-        grow(chart, True, True)
-        tot = {s: sum(vals[s]) for s in SITES}
-        li = H(L("━", "k-li-t"), L(f"LinkedIn {k(tot['linkedin'])}", "k-tiny"), spacing=4, cls="k-leg")
-        xx = H(L("━", "k-x-t"), L(f"X {k(tot['x'])}", "k-tiny"), spacing=4, cls="k-leg")
-        click(li, lambda: self._drill("Posts", filt="posted", site="linkedin", sort="reach"))
-        click(xx, lambda: self._drill("Posts", filt="posted", site="x", sort="reach"))
-        head = H(L("REACH, LAST 30 DAYS", "k-kick"), spacer(), li, xx, spacing=10)
-        if marks:
-            head.append(H(L("●", "k-mark"), L("a post went out", "k-tiny"), spacing=4))
-        ylab = V(L(k(top), "k-axis", xalign=1), grow(Gtk.Box(), False, True), L(k(top // 2) if top >= 2 else "", "k-axis", xalign=1),
-                 grow(Gtk.Box(), False, True), L("0", "k-axis", xalign=1), spacing=0)
-        grow(ylab, False, True)
-        plot = H(ylab, chart, spacing=6)
-        grow(plot, True, True)
-        axis = H(L(days[0].strftime("%-d %b"), "k-tiny"), spacer(), L(days[15].strftime("%-d %b"), "k-tiny", xalign=0.5),
-                 spacer(), L("today", "k-tiny"), spacing=0)
-        axis.set_margin_start(30)
-        box = V(head, plot, axis, spacing=6, cls="k-glass")
-        if not any(tot.values()):
-            box.append(H(W("No reach read yet: the daily run reads it each morning from your own pages.", "k-tiny", chars=50),
-                         spacer(), self._btn("Read reach now", self._track, "", "R"), spacing=8))
-        return self._door(box, lambda: self._drill("Posts", filt="posted", sort="reach"), 1,
-                          "Posted, by reach (a day on the chart opens that day's posts)")
+    def _tiles(self, st):
+        """Six tiles, the one that needs you first: LinkedIn and X side by side, as numbers and as two
+        lines on one chart, and a corner that says Good, Watch or Needs you."""
+        tiles = self._memo("tiles", (), lambda: M.home_tiles(st, self.data["people"], self.data["stories"]))
+        days = [date.today() - timedelta(days=29 - i) for i in range(30)]
+        labels = [d.strftime("%a %-d %b") for d in days]
+        grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True, row_homogeneous=True)
+        verdict = {"good": "Good", "watch": "Watch", "bad": "Needs you"}
+        for n, t in enumerate(tiles):
+            nums = H(spacing=18)
+            for site, val in (("linkedin", t["li"]), ("x", t["x"])):
+                if val is None:
+                    continue
+                nums.append(V(H(L("", "k-sw", "k-li-bg" if site == "linkedin" else "k-x-bg"),
+                                L("LinkedIn" if site == "linkedin" else "X", "k-tiny"), spacing=5),
+                              L(val, "k-big"), spacing=0))
+            if t["x"] is None:
+                only = L("LinkedIn only", "k-tiny")
+                only.set_valign(Gtk.Align.END)
+                nums.append(only)
+            series = [(C["li"], t["series"]["linkedin"])] + ([(C["x"], t["series"]["x"])] if "x" in t["series"] else [])
+            fmt = (lambda v: f"{v:g}%") if t["fmt"] == "%" else k
+            chart = LineChart(series, labels=labels, height=52, fmt=fmt, soft=True,
+                              top=M.scale_top([v for _, vs in series for v in vs]) if t["fmt"] != "%" else None)
+            chart.names = ["LinkedIn", "X"]
+            grow(chart, True, True)
+            pill = L(verdict[t["state"]], "k-verdict", t["state"])
+            pill.set_hexpand(False)
+            pill.set_halign(Gtk.Align.END)
+            box = V(H(L(t["name"], "k-rowt"), spacer(), pill, spacing=6),
+                    nums, L(t["delta"], "k-note", t["tone"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=16),
+                    chart, L(t["say"], "k-tiny", ellipsize=Pango.EllipsizeMode.END, max_width_chars=18),
+                    spacing=4, cls="k-glass")
+            box.add_css_class("k-stile")
+            if t["state"] != "good":
+                box.add_css_class(t["state"])
+            tab, f = t["go"]
+            self._door(box, lambda tab=tab, f=f: self._drill(tab, **f), 1, f"{t['name']}: open it")
+            grid.attach(box, n % 3, n // 3, 1, 1)
+        grow(grid, True, True)
+        return grid
 
     def _ask(self, question, action, **kw):
         """Vyom's confirm dialog, with its button's name and tone; an older Vyom takes only the question."""

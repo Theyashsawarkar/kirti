@@ -206,8 +206,8 @@ class TesterWindow(unittest.TestCase):
         src = (HERE.parent / "kirti" / "panel.py").read_text()
         home = src[src.index("    def _home(self):"):src.index("    def _calendar(self):")]
         cal = home.index("self._calendar()")
-        reach = re.search(r"self\._reach_card\(", home).start()
-        self.assertLess(reach, cal, "the reach chart (left) must be registered before the calendar (right)")
+        reach = re.search(r"self\._tiles\(", home).start()
+        self.assertLess(reach, cal, "the tiles (left) must be registered before the calendar (right)")
 
 
 if __name__ == "__main__":

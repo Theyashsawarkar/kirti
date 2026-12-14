@@ -14,8 +14,9 @@ class LineChart(Gtk.Widget):
     """series: [(hex colour, [values])]; labels: x labels (same length); avg: optional dashed line;
     marks: [(index, hex colour)] dots along the top; top: the y scale's top."""
 
-    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str, on_click=None, top=None):
+    def __init__(self, series, labels=(), height=120, avg=None, marks=(), fmt=str, on_click=None, top=None, soft=False):
         super().__init__()
+        self.soft = soft          # smooth curves, a soft fill under each line and a dot on today (Home's tiles)
         self.series, self.labels, self.avg, self.marks, self.fmt = series, list(labels), avg, list(marks), fmt
         self.top = top            # the y scale's top (the labels beside the chart use the same), else the highest value
         self.hover = None
@@ -54,7 +55,7 @@ class LineChart(Gtk.Widget):
         x = lambda i: 6 + i * (w - 12) / (n - 1)
         y = lambda v: 6 + (h - 12) * (1 - v / top)
         grid = Gsk.Stroke.new(1)
-        for frac in (0, 0.5, 1):
+        for frac in ((1,) if self.soft else (0, 0.5, 1)):
             pb = Gsk.PathBuilder.new()
             pb.move_to(6, 6 + (h - 12) * frac)
             pb.line_to(w - 6, 6 + (h - 12) * frac)
@@ -69,14 +70,36 @@ class LineChart(Gtk.Widget):
         line = Gsk.Stroke.new(2)
         line.set_line_cap(Gsk.LineCap.ROUND)
         line.set_line_join(Gsk.LineJoin.ROUND)
-        for colour, vals in self.series:
+        for colour, vals in reversed(self.series) if self.soft else self.series:   # soft: the first series on top
             if len(vals) < 2:
                 continue
-            pb = Gsk.PathBuilder.new()
-            pb.move_to(x(0), y(vals[0]))
-            for i, v in enumerate(vals[1:], 1):
-                pb.line_to(x(i), y(v))
-            snap.append_stroke(pb.to_path(), line, _rgba(colour))
+            def trace(pb, vals=vals):
+                pb.move_to(x(0), y(vals[0]))
+                for i, v in enumerate(vals[1:], 1):
+                    if self.soft:   # a curve: control points at the midpoint, level with each end (no overshoot)
+                        mx = (x(i - 1) + x(i)) / 2
+                        pb.cubic_to(mx, y(vals[i - 1]), mx, y(v), x(i), y(v))
+                    else:
+                        pb.line_to(x(i), y(v))
+                return pb
+            path = trace(Gsk.PathBuilder.new()).to_path()
+            if self.soft:   # the area under the line, fading down
+                fb = trace(Gsk.PathBuilder.new())
+                fb.line_to(x(n - 1), h - 6)
+                fb.line_to(x(0), h - 6)
+                fb.close()
+                snap.push_fill(fb.to_path(), Gsk.FillRule.WINDING)
+                top_c, bottom_c = Gsk.ColorStop(), Gsk.ColorStop()
+                top_c.offset, top_c.color = 0, _rgba(colour, 0.20)
+                bottom_c.offset, bottom_c.color = 1, _rgba(colour, 0.0)
+                snap.append_linear_gradient(Graphene.Rect().init(0, 0, w, h), Graphene.Point().init(0, 6),
+                                            Graphene.Point().init(0, h - 6), [top_c, bottom_c])
+                snap.pop()
+            snap.append_stroke(path, line, _rgba(colour))
+            if self.soft:   # today
+                pb = Gsk.PathBuilder.new()
+                pb.add_circle(Graphene.Point().init(x(n - 1), y(vals[-1])), 3.5)
+                snap.append_fill(pb.to_path(), Gsk.FillRule.WINDING, _rgba(colour))
         for i, colour in self.marks:   # dots on top: a post went out that day
             pb = Gsk.PathBuilder.new()
             pb.add_circle(Graphene.Point().init(x(i), 4), 3)

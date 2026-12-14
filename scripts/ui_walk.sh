@@ -26,7 +26,7 @@ rt=/run/user/$(id -u)/vk-walk; rm -rf "$rt"; mkdir -m700 -p "$rt"
 export XDG_RUNTIME_DIR=$rt
 unset SWAYSOCK I3SOCK WAYLAND_DISPLAY DISPLAY LD_PRELOAD
 export WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman GTK_A11Y=none NO_AT_BRIDGE=1 GDK_DEBUG=no-portals
-printf 'output HEADLESS-1 resolution 1280x800 scale 1\n' > "$rt/cfg"
+printf 'output HEADLESS-1 resolution %s scale 1\n' "${WALK_RES:-1280x800}" > "$rt/cfg"
 dbus-run-session -- sh -c '
   sway -c "$XDG_RUNTIME_DIR/cfg" >/dev/null 2>&1 & pid=$!
   for i in $(seq 40); do ls "$XDG_RUNTIME_DIR"/wayland-[0-9] >/dev/null 2>&1 && break; sleep 0.25; done

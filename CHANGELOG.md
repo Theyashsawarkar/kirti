@@ -2,6 +2,11 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.15.0 (2026-12-14)
+
+- **Home: is it going well, at a glance.** The reach chart is replaced by six tiles: Reach, Engagement, New people, Reach per post, Posting and Hellos waiting. Each shows LinkedIn and X side by side, as two numbers and as two lines on one chart (smooth, with a soft fill and a dot on today), a line on how it compares (with the 30 days before, or a goal such as 2% engagement), one plain sentence, and a corner that says Good, Watch or Needs you. A tile that needs you moves to the front and gets a coloured edge. Enter opens what's behind a tile.
+- `scripts/ui_walk.sh` takes `WALK_RES` (the headless screen's size).
+
 ## 0.14.1 (2026-12-14)
 
 - Fix: a blog post that needs a cover (the blog refuses a published post without one) failed Kīrti's build check when a story was written or revised, so the story was held or the change refused. The check now builds with the story's cover, or a stand-in before the image is made.
