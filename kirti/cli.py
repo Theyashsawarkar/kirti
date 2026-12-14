@@ -890,7 +890,8 @@ def cmd_spread(a):
     con = _con()
     recover_stale(con)
     earliest = datetime.now() + timedelta(hours=float(slots._get(con, "notice_hours")) + 0.5)
-    rows = con.execute("SELECT id, story, site, slot FROM posts WHERE state='scheduled' AND slot!='' ORDER BY slot, id").fetchall()
+    rows = con.execute("SELECT id, story, site, slot FROM posts WHERE state='scheduled' AND slot!='' "
+                       "AND scheduler IN ('kirti','hand','') ORDER BY slot, id").fetchall()   # never one in a site's queue
     stories = {}
     for r in rows:
         stories.setdefault(r["story"] or r["id"], []).append(r)

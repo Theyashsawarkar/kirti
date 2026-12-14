@@ -1115,7 +1115,6 @@ class Plugin(Base):
     def _story_card(self, s, i):
         """A post card, calm to read: its picture in a 16:9 frame (whole, never cropped), then one quiet
         line (the tool, and when it goes out or its reach), the title, and a pill per version."""
-        st = s.state()
         frame = Aspect(self._cover(s.tool, 0, s.image, glyph=72, cls=("center", "frame"), whole=(10, 10)), 0.5)
         frame.add_css_class("k-frame")
         reach, sub = s.reach(), s.needs_line()
