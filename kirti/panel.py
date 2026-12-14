@@ -28,7 +28,7 @@ from vyom import Plugin as Base
 
 from . import art, db, netcfg, paths, privacy, slots, vim
 from . import model as M
-from .chart import LineChart
+from .chart import LineChart, PairBars, SplitBar
 from .icons import WORD, C, icon, logo
 from .model import (
     CAT_NAME,
@@ -39,7 +39,6 @@ from .model import (
     Story,
     ago,
     dt,
-    fmt_day,
     fmt_when,
     k,
     metrics,
@@ -817,15 +816,30 @@ class Plugin(Base):
         return V(kpis, mid, low, spacing=10)
 
     def _calendar(self):
-        m = self.month
-        first = m - timedelta(days=m.weekday())
+        """This month and the next ones, as many as the card has room for (they scroll inside it when the
+        panel is small): a pip per site on each day a post goes out or went out. [ ] move the first month."""
         by_day = {}
         for p in self.data["posts"]:
             when = p["slot"] or p["posted_at"]
             if when and p["state"] != "skipped":
                 by_day.setdefault(when[:10], set()).add(p["site"])
         up = sum(1 for s in self.data["stories"] if s.state() in ("soon", "scheduled"))
-        head = H(L(m.strftime("%B").upper(), "k-kick"), spacer(), L(f"{up} coming up" if up else "", "k-tiny"), spacing=8)
+        months = V(spacing=14)
+        m = self.month
+        for _ in range(self.CAL_MONTHS):
+            months.append(self._month(m, by_day))
+            m = (m.replace(day=28) + timedelta(days=4)).replace(day=1)
+        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+                                    propagate_natural_height=False, child=months)
+        grow(scroll, True, True)
+        head = H(L("CALENDAR", "k-kick"), spacer(), L(f"{up} coming up" if up else "", "k-tiny"), spacing=8)
+        box = V(head, scroll, spacing=6, cls="k-glass")
+        return self._door(box, lambda: self._drill("Posts", filt="up"), 1, "Coming up (a day opens that day's posts; [ ] month)")
+
+    CAL_MONTHS = 3   # this month and the next two; the card shows what fits and scrolls the rest
+
+    def _month(self, m, by_day):
+        first = m - timedelta(days=m.weekday())
         grid = Gtk.Grid(column_spacing=4, row_spacing=4, column_homogeneous=True)
         for n, c in enumerate("MTWTFSS"):
             grid.attach(L(c, "k-tiny", xalign=0.5), n, 0, 1, 1)
@@ -842,8 +856,8 @@ class Plugin(Base):
                 cell.add_css_class("today")
             click(cell, lambda d=d: self._drill("Posts", filt="all", day=d))
             grid.attach(cell, i % 7, i // 7 + 1, 1, 1)
-        box = V(head, grid, spacing=6, cls="k-glass")
-        return self._door(box, lambda: self._drill("Posts", filt="up"), 1, "Coming up (a day opens that day's posts; [ ] month)")
+        name = m.strftime("%B") + ("" if m.year == date.today().year else m.strftime(" %Y"))
+        return V(L(name, "k-rowt"), grid, spacing=6)
 
     def _tiles(self, st):
         """Six tiles, the one that needs you first: LinkedIn and X side by side, as numbers and as two
@@ -898,62 +912,85 @@ class Plugin(Base):
         self._ask("Read reach now? Kīrti opens your own LinkedIn and X pages in your browser, read-only.",
                   lambda: self._do("track"), yes="Read reach")
 
+    def _verdict(self, state):
+        pill = L({"good": "Good", "watch": "Watch", "bad": "Needs you"}[state], "k-verdict", state)
+        pill.set_hexpand(False)
+        pill.set_halign(Gtk.Align.END)
+        return pill
+
     def _funnel_card(self, st):
+        """Your network: the numbers, then each week's requests sent and accepted side by side."""
         since = dt(st["since"]).strftime("%-d %b") if st["since"] else ""
-        stages = H(spacing=6)
-        stages.set_homogeneous(True)
-        rows = (("Sent", len(st["reqs"]), "requests", 0), ("Accepted", len(st["acc"]), "", 1), ("Said hello", len(st["said"]), "", 2))
-        for n, (name, v, sub, col) in enumerate(rows):
-            if n:
-                base = rows[n - 1][1]
-                sub = f"{M.pct(v, base)} of those" if base else "—"
-            stages.append(self._door(V(L(name, "k-tiny"), L(v, "k-mid"), L(sub, "k-tiny"), spacing=0, cls="k-fstage"),
-                                     lambda col=col: self._drill("Network", col=col), 2))
-        chips = H(spacing=6)
-        for name, v, fn in (("On X", len(st["xf"]), lambda: self._drill("Network", site="x")),
-                            ("Waiting", len(st["waiting"]), lambda: self._drill("Network", col=0)),
-                            ("Notes left", f"{st['notes_left']}/{st['cap']['notes_per_month']}", lambda: self._drill("Network"))):
-            c = H(L(name, "k-tiny"), L(v, "k-chipn"), spacing=5, cls="k-chipbtn")
-            click(c, fn)
-            chips.append(c)
-        title = f"NETWORK, SINCE {since.upper()}" if since else "NETWORK"
-        box = V(L(title, "k-kick"), stages, chips, spacing=8, cls="k-glass")
+        hello = len(st["hello"])
+        state = "watch" if hello else "good"
+        nums = H(spacing=20)
+        for name, v, tone, site, col in (("Sent", len(st["reqs"]), "", "", 0), ("Accepted", len(st["acc"]), "", "", 1),
+                                         ("Said hello", len(st["said"]), "yellow" if hello else "", "", 2),
+                                         ("On X", len(st["xf"]), "", "x", None)):
+            lab = H(L("", "k-sw", "k-x-bg"), L(name, "k-tiny"), spacing=5) if site else L(name, "k-tiny")
+            cell = V(lab, L(v, "k-mid", tone), spacing=0)
+            nums.append(self._door(cell, (lambda: self._drill("Network", site="x")) if site else
+                                   (lambda col=col: self._drill("Network", col=col)), 2))
+        weeks = M.network_weeks(st, self.data["people"])
+        bars = PairBars([(sent, acc) for _, sent, acc in weeks], ("#8d929b", C["li"]), height=58,
+                        tips=[f"{lab}: {sent} sent, {acc} accepted" for lab, sent, acc in weeks])
+        labels = H(*[L(lab, "k-tiny", xalign=0.5) for lab, _, _ in weeks], spacing=0)
+        labels.set_homogeneous(True)
+        say = (f"Each week: sent (grey) and accepted (blue). {hello} accepted {'is' if hello == 1 else 'are'} waiting for a hello."
+               if hello else "Each week: requests sent (grey) and accepted (blue).")
+        title = f"Network since {since}" if since else "Network"
+        box = V(H(L(title, "k-rowt"), spacer(), self._verdict(state), spacing=6), nums, bars, labels,
+                L(say, "k-tiny", ellipsize=Pango.EllipsizeMode.END, max_width_chars=24), spacing=6, cls="k-glass")
         if not st["reqs"]:
             box.append(W("No requests yet: Space r runs today's outreach (Network).", "k-tiny", chars=40))
         grow(box, True, False)
         return box
 
     def _yes_card(self, st):
-        box = V(L("WHO SAYS YES", "k-kick"), spacing=4, cls="k-glass")
-        top = max((s for s, _ in st["kinds"].values()), default=1) or 1
-        for c in CATS:
+        """Who says yes: a small card per kind of person, with their accept rate; the best one tinted."""
+        rates = {c: (st["kinds"][c][1] / st["kinds"][c][0] if st["kinds"][c][0] else None) for c in CATS}
+        best = max((c for c in CATS if rates[c]), key=lambda c: rates[c], default=None)
+        overall = len(st["acc"]) / len(st["reqs"]) if st["reqs"] else None
+        state = "good" if overall is None or overall >= 0.1 else "watch"
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True, row_homogeneous=True)
+        for n, c in enumerate(CATS):
             sent, acc = st["kinds"][c]
-            bars = Gtk.Overlay()
-            bars.set_child(bar(sent / top, "k-bar-sent"))
-            bars.add_overlay(bar(acc / top, "k-bar-acc"))
-            grow(bars)
-            row = H(L(CAT_NAME[c], "k-rowt", width_chars=9), bars,
-                    L(f"{acc}/{sent} · {M.pct(acc, sent)}", "k-tiny", width_chars=10, xalign=1), spacing=8)
-            box.append(self._door(row, lambda c=c: self._drill("Network", col=1, kind=c), 2,
-                                  f"{CAT_NAME[c]} who accepted"))
-        box.append(H(L("●", "k-dot-acc"), L("accepted", "k-tiny"), L("●", "k-dot-sent"), L("sent", "k-tiny"), spacing=4))
+            tone = "green" if c == best else "yellow" if sent >= 10 and not acc else "dim" if not sent else ""
+            cell = V(L(CAT_NAME[c], "k-tiny"), L(M.pct(acc, sent), "k-mid", tone), L(f"{acc} of {sent}", "k-tiny"),
+                     spacing=0, cls="k-kind")
+            if c == best:
+                cell.add_css_class("best")
+            grid.attach(self._door(cell, lambda c=c: self._drill("Network", col=1, kind=c), 2, f"{CAT_NAME[c]} who accepted"),
+                        n % 2, n // 2, 1, 1)
+        grow(grid, True, True)
+        box = V(H(L("Who says yes", "k-rowt"), spacer(), self._verdict(state), spacing=6), grid, spacing=8, cls="k-glass")
         grow(box, True, False)
         return box
 
     def _best_card(self):
+        """The three posts that reached the most people, as their covers: the reach, the tool, and how
+        LinkedIn and X split it."""
         best = sorted((s for s in self.data["stories"] if s.reach()), key=lambda s: -s.reach())[:3]
-        box = V(L("BEST POSTS", "k-kick"), spacing=2, cls="k-glass")
-        for s in best:
-            cov = self._cover(s.tool, 40, s.image, glyph=22, cls=("mini", "center"))
-            cov.set_size_request(64, 40)       # a small picture, 16:10: never stretched to the row's width or height
-            cov.set_hexpand(False)             # (the picture inside asks to grow; the thumbnail doesn't)
-            cov.add_css_class("mini")
-            cov.set_halign(Gtk.Align.START)
-            cov.set_valign(Gtk.Align.CENTER)
-            row = H(cov, grow(V(L(s.topic, "k-rowt", ellipsize=Pango.EllipsizeMode.END, max_width_chars=24),
-                                L(f"{s.tool} · {fmt_day(s.when())}", "k-tiny"), spacing=0)), L(k(s.reach()), "k-num"),
-                    spacing=10, cls="k-bestrow")
-            box.append(self._door(row, lambda s=s: self._goto_story(s.id), 2))
+        row = H(spacing=8)
+        row.set_homogeneous(True)
+        for n, s in enumerate(best, 1):
+            li = metrics(s.v.get("linkedin") or {}).get("views", 0) if s.v.get("linkedin") else 0
+            xx = metrics(s.v.get("x") or {}).get("views", 0) if s.v.get("x") else 0
+            o = Gtk.Overlay()
+            o.set_child(self._cover(s.tool, 116, s.image, glyph=40, cls=("gal",)))
+            medal = L(str(n), "k-medal")
+            medal.set_halign(Gtk.Align.START)
+            medal.set_valign(Gtk.Align.START)
+            o.add_overlay(medal)
+            foot = V(L(k(s.reach()), "k-mid"), L(s.tool, "k-tiny", ellipsize=Pango.EllipsizeMode.END, max_width_chars=12),
+                     SplitBar(li, xx, (C["li"], C["x"])), spacing=2, cls="k-galfoot")
+            foot.set_valign(Gtk.Align.END)
+            o.add_overlay(foot)
+            o.set_overflow(Gtk.Overflow.HIDDEN)
+            o.add_css_class("k-galcard")
+            o.set_tooltip_text(f"{s.topic}\nLinkedIn {k(li)} · X {k(xx)}")
+            row.append(self._door(o, lambda s=s: self._goto_story(s.id), 2))
+        box = V(H(L("Best posts", "k-rowt"), spacer(), L("most reach", "k-tiny"), spacing=6), row, spacing=8, cls="k-glass")
         if not best:
             box.append(W("Nothing measured yet: your best posts show here once reach is read (R reads it now).", "k-tiny",
                          chars=40))

@@ -2,6 +2,13 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.16.0 (2026-12-14)
+
+- **The calendar shows three months**: this one and the next two, each with its name. On a smaller panel they scroll inside the card.
+- **Network** shows Sent, Accepted, Said hello and On X as numbers, then each of the last five weeks as a pair of bars (requests sent, accepted), and says how many accepted are waiting for a hello. Watch while someone is.
+- **Who says yes** is a small card per kind of person with their accept rate; the kind that says yes most is tinted green, a kind asked 10 times or more with no yes shows in yellow.
+- **Best posts** are the three covers that reached the most people, each with its rank, its reach, the tool, and a bar showing how LinkedIn and X split it.
+
 ## 0.15.0 (2026-12-14)
 
 - **Home: is it going well, at a glance.** The reach chart is replaced by six tiles: Reach, Engagement, New people, Reach per post, Posting and Hellos waiting. Each shows LinkedIn and X side by side, as two numbers and as two lines on one chart (smooth, with a soft fill and a dot on today), a line on how it compares (with the 30 days before, or a goal such as 2% engagement), one plain sentence, and a corner that says Good, Watch or Needs you. A tile that needs you moves to the front and gets a coloured edge. Enter opens what's behind a tile.

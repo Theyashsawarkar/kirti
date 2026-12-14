@@ -326,3 +326,12 @@ progressbar.k-mbar.over progress { background: @yellow; }
 .k-verdict.good { color: @green; background: alpha(@green, 0.12); }
 .k-verdict.watch { color: @yellow; background: alpha(@yellow, 0.12); }
 .k-verdict.bad { color: @red; background: alpha(@red, 0.13); }
+
+/* Home's bottom row */
+.k-mid.yellow { color: @yellow; } .k-mid.green { color: @green; } .k-mid.dim { color: @overlay0; }
+.k-kind { padding: 8px 12px; border-radius: 16px; background: alpha(white, 0.035); border: 1px solid alpha(white, 0.06); }
+.k-kind.best { background: alpha(@green, 0.07); border-color: alpha(@green, 0.18); }
+.k-galcard { border-radius: 14px; }
+.k-cover.gal { border-radius: 14px; }
+.k-medal { margin: 7px; padding: 1px 8px; border-radius: 99px; background: alpha(black, 0.5); font-size: 11px; font-weight: 750; }
+.k-galfoot { padding: 8px 9px; background-image: linear-gradient(to bottom, alpha(black, 0), alpha(black, 0.62)); border-radius: 0 0 14px 14px; }

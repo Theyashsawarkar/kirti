@@ -608,6 +608,29 @@ def home_tiles(st, people, stories_, today=None):
     return sorted(tiles, key=lambda t: rank[t["state"]])   # stable: same state keeps this order
 
 
+def network_weeks(st, people, today=None, n=5):
+    """The last n weeks (Monday to Sunday, this week last): LinkedIn requests sent and accepted in each,
+    as (label, sent, accepted). A request counts in the week it was sent; a yes in the week it came."""
+    today = today or date.today()
+    monday = today - timedelta(days=today.weekday())
+    starts = [monday - timedelta(weeks=n - 1 - i) for i in range(n)]
+    def week_of(d):
+        if not d:
+            return None
+        i = (d.date() - starts[0]).days // 7
+        return i if 0 <= i < n else None
+    sent, acc = [0] * n, [0] * n
+    for p in st["reqs"]:
+        i = week_of(dt(p["first_ts"]))
+        if i is not None:
+            sent[i] += 1
+    for p in st["acc"]:
+        i = week_of(dt(p["last_ts"]))
+        if i is not None:
+            acc[i] += 1
+    return [("this week" if i == n - 1 else s.strftime("%-d %b"), sent[i], acc[i]) for i, s in enumerate(starts)]
+
+
 def scale_top(values):
     """A round top for the chart's y labels (1, 2, 5 × 10ⁿ), never below 1."""
     top = max([1, *values])

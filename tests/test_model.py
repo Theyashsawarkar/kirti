@@ -363,3 +363,14 @@ class HomeTiles(unittest.TestCase):
         t, _ = self.tiles(posts)
         self.assertEqual(t["reach"]["state"], "watch")
         self.assertIn("▼ 80%", t["reach"]["delta"])
+
+
+class NetworkWeeks(unittest.TestCase):
+    def test_requests_and_yeses_land_in_their_own_week(self):
+        people = [person("linkedin:a", "accepted", first_ts="2026-11-24T10:00:00"),
+                  person("linkedin:b", "sent", first_ts="2026-12-01T10:00:00")]
+        people[0]["last_ts"] = "2026-12-02T10:00:00"
+        st = M.stats([], people, [], {}, now=NOW)
+        weeks = M.network_weeks(st, people, today=date(2026, 12, 3), n=3)
+        self.assertEqual([w[0] for w in weeks], ["16 Nov", "23 Nov", "this week"])
+        self.assertEqual([(s, a) for _, s, a in weeks], [(0, 0), (1, 0), (1, 1)])

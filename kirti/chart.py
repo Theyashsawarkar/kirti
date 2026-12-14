@@ -114,3 +114,68 @@ class LineChart(Gtk.Widget):
                     pb = Gsk.PathBuilder.new()
                     pb.add_circle(Graphene.Point().init(x(self.hover), y(vals[self.hover])), 4)
                     snap.append_fill(pb.to_path(), Gsk.FillRule.WINDING, _rgba(colour))
+
+
+def _round_rect(snap, x, y, w, h, r, colour):
+    if w <= 0 or h <= 0:
+        return
+    pb = Gsk.PathBuilder.new()
+    rr = Gsk.RoundedRect()
+    rr.init_from_rect(Graphene.Rect().init(x, y, w, h), min(r, w / 2, h / 2))
+    pb.add_rounded_rect(rr)
+    snap.append_fill(pb.to_path(), Gsk.FillRule.WINDING, colour)
+
+
+class PairBars(Gtk.Widget):
+    """Groups of two bars side by side (e.g. each week: sent, accepted), one scale for all; the last
+    group drawn brightest. pairs: [(a, b)]; colours: (a's, b's); tips: a line per group."""
+
+    def __init__(self, pairs, colours, tips=(), height=70):
+        super().__init__()
+        self.pairs, self.colours, self.tips = list(pairs), colours, list(tips)
+        self.set_size_request(-1, height)
+        self.set_hexpand(True)
+        m = Gtk.EventControllerMotion()
+        m.connect("motion", lambda _c, x, _y: self._tip(x))
+        self.add_controller(m)
+
+    def _tip(self, x):
+        if self.tips and self.pairs:
+            i = max(0, min(len(self.pairs) - 1, int(x / max(1, self.get_width()) * len(self.pairs))))
+            self.set_tooltip_text(self.tips[i])
+
+    def do_snapshot(self, snap):
+        w, h, n = self.get_width(), self.get_height(), len(self.pairs)
+        if not n or w < 10:
+            return
+        top = max([1] + [v for p in self.pairs for v in p])
+        gw = w / n
+        bw = min(26, gw * 0.3)
+        for i, (a, b) in enumerate(self.pairs):
+            x0 = i * gw + (gw - 2 * bw - 4) / 2
+            alpha = 1.0 if i == n - 1 else 0.6
+            for j, v in enumerate((a, b)):
+                bh = max(3, v / top * (h - 2)) if v else 3
+                c = _rgba(self.colours[j], alpha if v else 0.12)
+                _round_rect(snap, x0 + j * (bw + 4), h - bh, bw, bh, 6, c)
+
+
+class SplitBar(Gtk.Widget):
+    """One thin bar split in two by share (LinkedIn's part, then X's)."""
+
+    def __init__(self, a, b, colours, height=6):
+        super().__init__()
+        self.a, self.b, self.colours = a, b, colours
+        self.set_size_request(-1, height)
+        self.set_hexpand(True)
+
+    def do_snapshot(self, snap):
+        w, h = self.get_width(), self.get_height()
+        tot = self.a + self.b
+        if not tot or w < 4:
+            _round_rect(snap, 0, 0, w, h, h / 2, _rgba("#ffffff", 0.08))
+            return
+        wa = (w - (2 if self.a and self.b else 0)) * self.a / tot
+        _round_rect(snap, 0, 0, wa, h, h / 2, _rgba(self.colours[0]))
+        if self.b:
+            _round_rect(snap, wa + (2 if self.a else 0), 0, w - wa - (2 if self.a else 0), h, h / 2, _rgba(self.colours[1]))
