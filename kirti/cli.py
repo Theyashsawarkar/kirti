@@ -35,6 +35,7 @@ from . import (
     wins,
     writer,
 )
+from . import cover as cover_mod
 from . import publish as publish_mod
 from .model import short
 from .netcfg import NET_KEYS, NET_ORDER, NET_RANGES
@@ -880,6 +881,64 @@ def cmd_sync(a):
     print(("dry run: " if a.dry_run else "") + f"{done} put on the sites" + (f", {failed} not (see above)" if failed else ""))
     if failed:
         sys.exit(1)
+
+
+def cmd_covers(a):
+    """Make (again) each story's cover in the chosen look (kirti/cover.py): the blog post's title and first
+    line, the story's chip, and its front: the story's own screenshot or picture when it has one, else the
+    blog post's code or log block, else its facts. Stories already in a site's queue keep theirs (changing
+    it there means scheduling it again)."""
+    con = _con()
+    chips = {}
+    if a.chips:
+        try:
+            chips = {int(k): str(v)[:28] for k, v in json.loads(Path(a.chips).read_text()).items()}
+        except (OSError, ValueError) as e:
+            _die(f"can't read {a.chips}: {e}")
+    rows = con.execute("SELECT * FROM posts WHERE state IN ('scheduled','draft','held') AND scheduler IN ('kirti','hand','') "
+                       "ORDER BY slot, id").fetchall()
+    stories = {}
+    for r in rows:
+        stories.setdefault(r["story"] or r["id"], []).append(r)
+    if a.ids:
+        stories = {k: v for k, v in stories.items() if k in a.ids or any(r["id"] in a.ids for r in v)}
+    made = 0
+    for story, versions in stories.items():
+        b = blog.get(con, story)
+        p = versions[0]
+        if b and b["state"] in ("pushed", "live", "dated"):
+            _warn(f"story {story}: its blog post is already up; its cover stays")
+            continue
+        src = json.loads(p["source"] or "{}")
+        chip = chips.get(story) or src.get("chip", "")
+        old = Path(p["image"]) if p["image"] else None
+        shot = old if old and old.is_file() and old.name not in ("card.png", "cover.png") else None
+        tool = p["tool"] if p["kind"] != "work" else ""
+        title = (b["title"] if b else "") or p["topic"]
+        line = cover_mod.first_sentence(b["summary"] if b else "")
+        code = None if shot else cover_mod.code_block(b["body"] if b else "")
+        facts = [cover_mod.clip(str(f).split(" (")[0], 66) for f in src.get("facts", [])][:3]
+        out = paths.images_dir() / f"{tool or 'work'}-story{story}" / "cover.png"
+        if a.dry_run:
+            print(f"story {story}: {'screenshot' if shot else 'code' if code else 'facts'} · {title[:60]}")
+            continue
+        try:
+            cover_mod.render(out, tool=tool, name=tool or "From work", title=title, line=line, chip=chip, screenshot=shot,
+                             code=code, facts=facts, back=cover_mod.other_screen(tool, shot) if tool else None)
+        except (cover_mod.CoverError, OSError, subprocess.TimeoutExpired) as e:
+            _warn(f"story {story}: no cover ({e})")
+            continue
+        for v in versions:
+            vs = json.loads(v["source"] or "{}")
+            if chip:
+                vs["chip"] = chip
+            db.update_post(con, v["id"], image=str(out), source=json.dumps(vs, ensure_ascii=False))
+        if b:
+            con.execute("UPDATE blogs SET cover=?, updated=? WHERE story=?", (str(out), db.now(), story))
+            con.commit()
+        made += 1
+        print(f"story {story}: cover made ({out})")
+    print(f"{made} cover(s) made" if not a.dry_run else f"dry run: {len(stories)} story(ies)")
 
 
 def cmd_spread(a):
@@ -2621,6 +2680,12 @@ def main(argv=None):
             ["kirti sync --dry-run", "kirti sync", "kirti sync 17"])
     s.add_argument("ids", nargs="*", type=int, metavar="ID", help="Only these posts or stories")
     s.add_argument("--dry-run", action="store_true", help="Fill every dialog, then discard: nothing is scheduled")
+
+    s = cmd("Posts", "covers", "Make stories' covers again in the chosen look", cmd_covers,
+            ["kirti covers --dry-run", "kirti covers", "kirti covers 27 --chips chips.json"])
+    s.add_argument("ids", nargs="*", type=int, metavar="ID", help="Only these posts or stories")
+    s.add_argument("--chips", metavar="FILE", help="A JSON file of story id → chip (what's now done, 2 to 5 words)")
+    s.add_argument("--dry-run", action="store_true", help="Say what each cover would show, make none")
 
     s = cmd("Posts", "spread", "Spread the scheduled posts out again over the posting days", cmd_spread,
             ["kirti spread --dry-run", "kirti spread"])

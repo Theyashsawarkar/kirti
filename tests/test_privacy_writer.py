@@ -221,9 +221,9 @@ class Draft(WriterEnv):
         (self.repo / "assets").mkdir()
         (self.repo / "assets" / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>')
         self.run_cli("write", str(self.harvested()))
-        page = (Path(db.post(db.connect(), 1)["image"]).parent / "card.html").read_text()
+        page = (Path(db.post(db.connect(), 1)["image"]).parent / "cover.html").read_text()
         self.assertIn('src="data:image/svg+xml;base64,', page)
-        self.assertNotIn("<svg", page)
+        self.assertNotIn("<svg", page)       # the tool's own logo is never inlined (only Kīrti's drawn work mark is)
         self.assertNotIn("<script", page)
 
 

@@ -1,6 +1,7 @@
 """Briefs (a work story told from files, not a tool repo) and wins (private achievement notes).
 Made-up words only; the blog is test_blog's made-up repo with a bare remote."""
 import json
+from pathlib import Path
 
 from test_blog import BODY, BlogEnv
 
@@ -73,7 +74,8 @@ class Briefs(BlogEnv):
         con = db.connect()
         b = blog.get(con, 1)
         self.assertEqual((b["state"], b["tool"]), ("draft", ""))
-        self.assertTrue(b["cover"].endswith("image.png"))               # the brief's own picture
+        self.assertTrue(b["cover"].endswith("cover.png"))               # its cover, the brief's own picture in front
+        self.assertIn('class="shot"', (Path(b["cover"]).parent / "cover.html").read_text())
         for p in con.execute("SELECT * FROM posts").fetchall():
             self.assertNotEqual(p["state"], "held", p["held_reason"])
             self.assertIn("/p/how-our-ci-got-five-times-faster/", p["text"])

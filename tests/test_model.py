@@ -387,3 +387,19 @@ class SiteScheduling(unittest.TestCase):
         from kirti import publish
         with self.assertRaises(publish.PublishError):
             publish.schedule_x(None, "text", datetime(2026, 12, 15, 10, 2))
+
+
+class Covers(unittest.TestCase):
+    """The cover's front: the blog post's most telling code block (no browser here)."""
+
+    def test_a_whole_short_block_is_picked_over_a_one_liner(self):
+        from kirti import cover
+        body = "Intro.\n```sh\necho one\n```\nMore.\n```python\na = 1\nb = 2\nprint(a + b)\n```\n"
+        self.assertEqual(cover.code_block(body), ("python", "a = 1\nb = 2\nprint(a + b)"))
+        self.assertIsNone(cover.code_block("No code here."))
+
+    def test_long_blocks_are_cut_with_an_ellipsis_and_words_are_never_split(self):
+        from kirti import cover
+        _lang, text = cover.code_block("```\n" + "\n".join(f"line {i}" for i in range(30)) + "\n```")
+        self.assertEqual(text.splitlines()[-1], "…")
+        self.assertEqual(cover.clip("Builds moved off the server, into GitHub Actions", 30), "Builds moved off the server…")

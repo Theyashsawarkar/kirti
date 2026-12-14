@@ -572,8 +572,8 @@ class Writer(WriterEnv):
         self.assertEqual([p["state"] for p in posts], ["scheduled", "scheduled"])
         earliest = datetime.now() + timedelta(hours=12)
         self.assertTrue(all(datetime.fromisoformat(p["slot"]) > earliest for p in posts))
-        self.assertTrue(posts[0]["image"].endswith("card.png"))
-        self.assertTrue((Path(posts[0]["image"]).parent / "card.html").exists())
+        self.assertTrue(posts[0]["image"].endswith("cover.png"))
+        self.assertTrue((Path(posts[0]["image"]).parent / "cover.html").exists())
         self.assertEqual(con.execute("SELECT state FROM ideas WHERE id=?", (iid,)).fetchone()[0], "written")
         call = json.loads(self.clog.read_text().splitlines()[0])
         self.assertEqual(Path(call["cwd"]).resolve(), self.repo.resolve())
@@ -588,7 +588,9 @@ class Writer(WriterEnv):
         self.drafts.write_text(json.dumps([dict(GOOD, image="assets/screenshots/main.png")]))
         self.run_cli("harvest")
         self.run_cli("write", "1", "--at", "draft")
-        self.assertTrue(db.post(db.connect(), 1)["image"].endswith("main.png"))
+        img = Path(db.post(db.connect(), 1)["image"])
+        self.assertTrue(img.name == "cover.png")                    # the cover, with the screenshot as its front
+        self.assertIn('class="shot"', (img.parent / "cover.html").read_text())
         self.assertIn("main.png", json.loads(self.clog.read_text().splitlines()[0])["prompt"])
         self.assertTrue(writer.screenshot_for(self.repo, {"image": "../../etc/passwd"}) is None)
 

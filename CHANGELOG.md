@@ -2,6 +2,12 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.20.0 (2026-12-14)
+
+- **A cover for every story, the real work as its subject** (`kirti/cover.py`, the look chosen after five rounds of options: "weight and light", in Vayu's Spatial style). The front panel turns toward you in space with light on its top edge: the story's own screenshot or picture when it has one, else its blog post's real code, config or log block (set in the theme's colours, sized to fill the panel), else its facts. Another real screen of the tool waits far behind; a flat glass card carries the tool's logo, the headline, one line from the story and a green chip for what's now done. Every font and picture is inlined (Inter and JetBrains Mono ship in assets/fonts, OFL).
+- The writer gives every story a `chip` and its cover this way; `kirti covers` (`--chips FILE`, `--dry-run`) makes them again for stories not yet up or in a site's queue.
+- `spread` never touches a post in a site's queue.
+
 ## 0.19.1 (2026-12-14)
 
 - Scheduling on the sites, from the first real runs: X's picker is driven by its labels (the composer is hidden from the page tools; focused, Enter or Space opens it); its button reads "Post / Schedule" once a time is set and a layer covers it (clicked through); LinkedIn's clock is found by its icon (once a post is queued it's only a count). A send click the page refuses counts as never clicked, so the post gets Kīrti's timer back at once.

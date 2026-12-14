@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import blog as blogmod
 from . import brief as briefmod
-from . import paths, privacy
+from . import cover, paths, privacy
 
 X_LIMIT, LI_LIMIT, LI_FOLD = 280, 3000, 210
 LI_SHORT = 1200   # with a blog post behind it, the LinkedIn post is the hook, not the story
@@ -70,7 +70,8 @@ CONTRACT = """Answer with one JSON object and nothing else:
 {"topic": "one line, what the post is about",
  "linkedin": "the LinkedIn post",
  "x": "the X post",
- "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"]},
+ "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"],
+          "chip": "what is now fixed or done, 2 to 5 words, at most 28 characters, sentence case, only from the facts"},
  "image": "the file in assets/screenshots/ (listed below) that shows exactly what the post is about, else \"card\"",
  "facts": ["each claim the posts make, with the file or commit it comes from"],
  "guesses": ["each claim about the user's own experience, actions or reasons that the files and commits don't show, or []. Not guesses: examples the text calls examples, and explanations that follow from the code, changelog or commits"],
@@ -669,14 +670,21 @@ def render_card(repo, draft, out):
 
 
 def image_for(repo, idea, draft):
-    """The screenshot the writer picked for this post; else a card made from the post.
-    Each idea has its own folder, so two posts about one tool on one day never share a file."""
-    shot = screenshot_for(repo, draft) if briefmod.folder_of(idea) is None else briefmod.image_of(idea)
-    name = "work" if briefmod.folder_of(idea) is not None else repo.name
+    """The story's cover (kirti/cover.py, "weight and light"): its front is the screenshot the writer picked
+    (or the brief's picture) when there is one, else the blog post's real code or log block, else its facts;
+    another real screen of the tool waits behind. Each idea has its own folder, so two posts about one tool
+    on one day never share a file."""
+    is_brief = briefmod.folder_of(idea) is not None
+    shot = briefmod.image_of(idea) if is_brief else screenshot_for(repo, draft)
+    tool = "" if is_brief else repo.name
+    name = "work" if is_brief else repo.name
     folder = paths.images_dir() / f"{name}-{date.today().isoformat()}-idea{idea['id']}"
-    if shot:
-        folder.mkdir(parents=True, exist_ok=True)
-        dst = folder / shot.name
-        shutil.copy2(shot, dst)
-        return dst
-    return render_card(repo, draft, folder / "card.png")
+    b = draft.get("blog") if isinstance(draft.get("blog"), dict) else {}
+    card = draft.get("card") if isinstance(draft.get("card"), dict) else {}
+    title = b.get("title") or card.get("title") or draft["topic"]
+    line = cover.first_sentence(b.get("summary") or "") or "; ".join((card.get("points") or [])[:1])
+    code = None if shot else cover.code_block(b.get("body") or "")
+    facts = [cover.clip(str(f).split(" (")[0], 66) for f in (card.get("points") or draft.get("facts") or [])][:3]
+    return cover.render(folder / "cover.png", tool=tool, name=site_info(repo).get("name", tool) if tool else "From work",
+                        title=title, line=line, chip=str(card.get("chip") or "")[:28], screenshot=shot, code=code,
+                        facts=facts, back=cover.other_screen(tool, shot) if tool else None, hint=str(repo) if tool else "")
