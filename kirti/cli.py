@@ -31,6 +31,7 @@ from . import (
     paths,
     privacy,
     settings,
+    skills,
     slots,
     tracker,
     wins,
@@ -2581,6 +2582,8 @@ def cmd_doctor(a):
         ok &= bool(found)
     con = _con()
     print(f"✓ store: {paths.db_path()}")
+    for name, ok, what in skills.doctor():   # every skill lives in vishvakarma; Kīrti uses them, never copies
+        print(f"{'✓' if ok else '✗'} skill {name}: {what}")
     for key, s in settings.SETTINGS.items():
         stored = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         if stored:

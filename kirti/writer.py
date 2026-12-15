@@ -28,9 +28,9 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
-from . import akarshan, paths, privacy
 from . import blog as blogmod
 from . import brief as briefmod
+from . import paths, privacy, skills
 
 X_LIMIT, LI_LIMIT, LI_FOLD = 280, 3000, 210
 LI_SHORT = 1200   # with a blog post behind it, the LinkedIn post is the hook, not the story
@@ -750,7 +750,10 @@ def hooks_problems(draft, mark=""):
     exact figure shown before the story (the rule: percentages up front, figures in the middle)."""
     if not isinstance(draft.get("hooks"), dict):
         return ["no hooks (titles and covers) in the answer"]
-    err, warn = akarshan.check(hooks_spec(draft, mark), source_text(draft))
+    try:
+        err, warn = skills.module("akarshan").check(hooks_spec(draft, mark), source_text(draft))
+    except skills.SkillError as e:
+        return [str(e)]
     return err + [w for w in warn if "exact figure" in w]
 
 
@@ -766,8 +769,8 @@ def images_for(repo, idea, draft):
     if os.environ.get("KIRTI_CHROMIUM"):   # Kīrti's own setting (tests: a stand-in) wins
         os.environ["CHROMIUM"] = os.environ["KIRTI_CHROMIUM"]
     try:
-        made = akarshan.render(hooks_spec(draft, mark, logo if logo and Path(logo).is_file() else ""), folder)
-    except (SystemExit, subprocess.CalledProcessError) as e:
+        made = skills.module("akarshan").render(hooks_spec(draft, mark, logo if logo and Path(logo).is_file() else ""), folder)
+    except (SystemExit, subprocess.CalledProcessError, skills.SkillError) as e:
         raise RuntimeError(f"the covers didn't render: {e}") from None
     finally:
         if old is None:
@@ -775,7 +778,7 @@ def images_for(repo, idea, draft):
         else:
             os.environ["CHROMIUM"] = old
     out = {Path(m).stem: Path(m) for m in made}
-    missing = [k for k in akarshan.PLATFORMS if not out.get(k) or not out[k].is_file()]
+    missing = [k for k in skills.module("akarshan").PLATFORMS if not out.get(k) or not out[k].is_file()]
     if missing:
         raise RuntimeError(f"the covers didn't render: no {', '.join(missing)}")
     return out

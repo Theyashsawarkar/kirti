@@ -22,6 +22,21 @@ import subprocess
 from kirti import cli, db, importer, paths, publish, slots, tracker, writer
 
 
+def _skills_dir():
+    """vishvakarma's skills, where every skill lives: a checkout beside Kīrti, else the installed store."""
+    import subprocess
+    beside = Path(__file__).resolve().parent.parent.parent / "vishvakarma" / "skills"
+    if beside.is_dir():
+        return str(beside)
+    try:
+        r = subprocess.run(["vishvakarma", "path", "akarshan"], capture_output=True, text=True, timeout=20, check=False)
+        return str(Path(r.stdout.strip()).parent) if r.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+SKILLS = os.environ.get("KIRTI_TEST_SKILLS") or _skills_dir()
+
 class Env(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -37,6 +52,7 @@ class Env(unittest.TestCase):
             "HOME": str(t / "home"), "XDG_DATA_HOME": str(t / "data"), "XDG_CONFIG_HOME": str(t / "config"),
             "KIRTI_SUTRADHAR": f"{sys.executable} {HERE / 'fake_sutradhar.py'}", "FAKE_LOG": str(self.log),
             "KIRTI_SYSTEMCTL": str(t / "systemctl"), "KIRTI_X_ENABLED": "1", "KIRTI_RETRIES": "0", "KIRTI_SITE_REPO": "", "KIRTI_NO_WAIT": "1", "KIRTI_NO_REAL_LEDGER": "1", "KIRTI_NOTIFY": str(t / "notify"),
+            "KIRTI_SKILLS": SKILLS,
         }
         self.old = {k: os.environ.get(k) for k in [*self.env, "FAKE_GARBLE", "FAKE_FAIL", "FAKE_CHOICE"]}
         os.environ.update(self.env)
