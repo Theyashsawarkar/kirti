@@ -28,9 +28,9 @@ import unicodedata
 from datetime import date
 from pathlib import Path
 
+from . import akarshan, paths, privacy
 from . import blog as blogmod
 from . import brief as briefmod
-from . import cover, infographic, paths, privacy
 
 X_LIMIT, LI_LIMIT, LI_FOLD = 280, 3000, 210
 LI_SHORT = 1200   # with a blog post behind it, the LinkedIn post is the hook, not the story
@@ -65,13 +65,56 @@ class ClaudeTimeout(ClaudeDown):
 class BadAnswer(WriteError):
     """claude answered, but not with the JSON the contract asks for: worth one more try."""
 
+HOOKS_GUIDE = """
+Hooks and covers (the akarshan rules: one story, each place told its own way; every number from the facts):
+"hooks": {"kind": "speed | bug | security | money | launch | howto | design | crash | volume",
+ "heat": 0-3 (0 plain, 1 sharp: the default, 2 vivid: a metaphor or twist, 3 playful: tabloid or meme, over the top
+   on purpose so it reads as fun; never 3 on security or money, never a meme on a win),
+ "metric": "time" (a duration changed) or "rate" (fps, requests per second),
+ "counts": ["an exact figure that IS the hook (236 databases), allowed up front"],
+ "titles": {"search": "the search engine's title: the keyword first, plain, at most 60 characters",
+            "description": "the search description: what the reader gets, at most 155",
+            "og": "the link preview's title: the hook, at most 70"},
+ "cover": {"mood": "red (broke or at risk) | yellow (stuck) | green (a win) | peach (a gotcha) | blue (new)",
+   "number": "the hero, at most 7 characters: a share or ratio (~80%, 5x) or the count that is the hook",
+   "says": "what the number means, at most 6 words", "headline": "the hook, at most 6 words",
+   "chip": "the payoff or the fix, at most 6 words (\"fixed: one database per worker\")",
+   "visual": one of
+     {"type": "bars", "items": [{"label": "before", "value": 39, "mood": "red"}, {"label": "now", "value": 7.9, "mood": "green", "text": "−80%"}]}
+       (a value only sets a bar's length and is never printed; only "text" is),
+     {"type": "artefact", "title": "a failed CI run", "ok_until": 12, "end": 81, "break_at": 12, "ok_label": "fine", "bad_label": "128 files fail", "note": "the database dies here"},
+     {"type": "split", "left_tag": "before", "left": "…", "right_tag": "now", "right": "…"},
+     {"type": "steps", "items": ["up to 4 short steps"]},
+     {"type": "meme", "setup": "Nobody:\\nOur test setup, per file:", "punch": "…"},
+     {"type": "receipt", "title": "…", "items": [{"label": "…", "text": "…", "gone": true}], "total_label": "…", "total": "77%", "stamp": "SAVED"},
+     {"type": "count", "n": 40, "hot": [13, 27]}, or {"type": "none"}},
+ "platforms": {"x": {…}, "og": {…}, "linkedin": {…}, "blog": {…}} (any cover key a platform needs of its own:
+   X can run a step hotter; the link preview shows only the number and the headline)}
+The rules, from the research on headlines and thumbnails:
+- Percentages up front, exact figures in the middle. The blog title, the first 140 characters of the LinkedIn post,
+  the X post's first line and every cover lead with the share or ratio the facts prove (~80% less waiting, 5x),
+  never the exact before -> after: that is the payoff in the middle of the blog post (and after the hook in the
+  posts), with how it was measured. Work a share out from a before and an after on one fact line, read modestly:
+  a range from its end nearer the other number (39-42 -> 7.9 is ~80% less, not 81%), rounded to the nearest
+  unit or down. Credit a share only to what caused it.
+- Say it right: a time cut is "% less time" or "Nx faster", never "% faster" (40 -> 8 min is 80% less time, 5x
+  faster); never "x cheaper". Under 2x: a share; 2-10x: "Nx" or "N% less"; past 10x or a count: the absolute.
+- Statements, not questions, in titles; a question may open a post only with its answer in view.
+- Pick the frame from the kind: speed (the share, how we, the villain), bug (why, the gap, the hunt), security
+  (stakes, loss; heat 0-1; an artefact in red), money (the share per year, contrarian; a receipt), launch (the
+  old way against the new; split), howto (how to, who it's for, a list; steps), design (the gap; split),
+  crash (paradox, absurdity; artefact or meme), volume (the count; count).
+- The cover shows proof, not words: a real before -> after or the real thing marked up wins; words on a
+  background lose. Vary the visual from story to story.
+"""
+
 URL = re.compile(r"https?://\S+")
 CONTRACT = """Answer with one JSON object and nothing else:
 {"topic": "one line, what the post is about",
  "linkedin": "the LinkedIn post",
  "x": "the X post",
  "card": {"title": "a short headline for the image", "points": ["3 short points, under 70 characters each"]},
- "cover": {"big": "…", "sub": "…", "title": "…", "mood": "…", "fix": "…", "chart": {…}} (see the cover rules below),
+ "hooks": {…} (the titles and covers for every place the story goes: see "Hooks and covers" below),
  "image": "the file in assets/screenshots/ (listed below) that shows exactly what the post is about, else \"card\"",
  "facts": ["each claim the posts make, with the file or commit it comes from"],
  "guesses": ["each claim about the user's own experience, actions or reasons that the files and commits don't show, or []. Not guesses: examples the text calls examples, and explanations that follow from the code, changelog or commits"],
@@ -80,7 +123,7 @@ CONTRACT = """Answer with one JSON object and nothing else:
 "achievements" are the author's private notes for their résumé and profiles (they are never posted): one
 to three of the concrete wins in this story, with the real numbers from the facts; [] if there are none.
 
-""" + infographic.GUIDE
+""" + HOOKS_GUIDE
 BLOG_CONTRACT = """ "blog": {"title": "the blog post's title, under 90 characters",
           "summary": "one line under the title and on its card, under 200 characters",
           "category": "one of: CATS",
@@ -681,26 +724,63 @@ def source_text(draft):
                       str(b.get("body", "")), str(draft.get("topic", ""))])
 
 
-def image_for(repo, idea, draft):
-    """The story's cover (kirti/cover.py, "weight and light"): its front is the screenshot the writer picked
-    (or the brief's picture) when there is one, else the blog post's real code or log block, else its facts;
-    another real screen of the tool waits behind. Each idea has its own folder, so two posts about one tool
-    on one day never share a file."""
+def first_lines(text, n=140):
+    """What a reader sees before "…see more" on a phone: the first n characters."""
+    return re.sub(r"\s+", " ", text or "").strip()[:n]
+
+
+def hooks_spec(draft, mark="", logo=""):
+    """The story's akarshan spec: the writer's hooks, with the titles the posts and the blog post already carry."""
+    h = draft.get("hooks") if isinstance(draft.get("hooks"), dict) else {}
+    b = draft.get("blog") if isinstance(draft.get("blog"), dict) else {}
+    titles = {**(h.get("titles") if isinstance(h.get("titles"), dict) else {}),
+              "blog": str(b.get("title") or draft.get("topic") or ""),
+              "linkedin_hook": first_lines(draft.get("linkedin")),
+              "x_hook": (str(draft.get("x") or "").strip().splitlines() or [""])[0]}
+    cov = dict(h.get("cover")) if isinstance(h.get("cover"), dict) else {}
+    if mark and not cov.get("mark"):
+        cov["mark"] = mark
+    if logo:
+        cov["logo"] = str(logo)
+    return {**h, "titles": titles, "cover": cov}
+
+
+def hooks_problems(draft, mark=""):
+    """What's wrong with the story's titles and covers (akarshan's check, against its facts): its errors, and an
+    exact figure shown before the story (the rule: percentages up front, figures in the middle)."""
+    if not isinstance(draft.get("hooks"), dict):
+        return ["no hooks (titles and covers) in the answer"]
+    err, warn = akarshan.check(hooks_spec(draft, mark), source_text(draft))
+    return err + [w for w in warn if "exact figure" in w]
+
+
+def images_for(repo, idea, draft):
+    """The story's covers, one per place (akarshan): "linkedin" and "x" 4:5, "blog" 16:9, "og" 1200x630. Each
+    idea has its own folder, so two posts about one tool on one day never share a file."""
     is_brief = briefmod.folder_of(idea) is not None
-    shot = briefmod.image_of(idea) if is_brief else screenshot_for(repo, draft)
-    tool = "" if is_brief else repo.name
     name = "work" if is_brief else repo.name
     folder = paths.images_dir() / f"{name}-{date.today().isoformat()}-idea{idea['id']}"
-    b = draft.get("blog") if isinstance(draft.get("blog"), dict) else {}
-    card = draft.get("card") if isinstance(draft.get("card"), dict) else {}
-    title = b.get("title") or card.get("title") or draft["topic"]
-    line = cover.first_sentence(b.get("summary") or "") or "; ".join((card.get("points") or [])[:1])
-    code = None if shot else cover.code_block(b.get("body") or "")
-    facts = [cover.clip(str(f).split(" (")[0], 66) for f in (card.get("points") or draft.get("facts") or [])][:3]
-    name_shown = site_info(repo).get("name", tool) if tool else "From work"
-    hook = draft.get("cover") if isinstance(draft.get("cover"), dict) else None
-    if hook and not infographic.problems(hook, source_text(draft)):
-        return cover.render(folder / "cover.png", tool=tool, name=name_shown, cover=hook, hint=str(repo) if tool else "")
-    return cover.render(folder / "cover.png", tool=tool, name=name_shown,
-                        title=title, line=line, chip=str(card.get("chip") or "")[:28], screenshot=shot, code=code,
-                        facts=facts, back=cover.other_screen(tool, shot) if tool else None, hint=str(repo) if tool else "")
+    mark = "work" if is_brief else site_info(repo).get("name", repo.name)
+    logo = "" if is_brief else repo / str(site_info(repo).get("logo", "assets/logo.svg"))
+    old = os.environ.get("CHROMIUM")
+    if os.environ.get("KIRTI_CHROMIUM"):   # Kīrti's own setting (tests: a stand-in) wins
+        os.environ["CHROMIUM"] = os.environ["KIRTI_CHROMIUM"]
+    try:
+        made = akarshan.render(hooks_spec(draft, mark, logo if logo and Path(logo).is_file() else ""), folder)
+    except (SystemExit, subprocess.CalledProcessError) as e:
+        raise RuntimeError(f"the covers didn't render: {e}") from None
+    finally:
+        if old is None:
+            os.environ.pop("CHROMIUM", None)
+        else:
+            os.environ["CHROMIUM"] = old
+    out = {Path(m).stem: Path(m) for m in made}
+    missing = [k for k in akarshan.PLATFORMS if not out.get(k) or not out[k].is_file()]
+    if missing:
+        raise RuntimeError(f"the covers didn't render: no {', '.join(missing)}")
+    return out
+
+
+def image_for(repo, idea, draft):
+    """The LinkedIn cover (for callers that want one picture)."""
+    return images_for(repo, idea, draft)["linkedin"]

@@ -176,7 +176,7 @@ def _busy(fn, budget=None):
         pause = min(pause * 2, 0.5)
 
 
-VERSION = 5   # PRAGMA user_version once the schema and every migration below are in
+VERSION = 6   # PRAGMA user_version once the schema and every migration below are in
 
 COLUMNS = (   # added after the first release: (table, column, definition)
     ("posts", "story", "INTEGER NOT NULL DEFAULT 0"),             # 2026-12-02: stories
@@ -185,6 +185,10 @@ COLUMNS = (   # added after the first release: (table, column, definition)
     ("posts", "run_start", "TEXT NOT NULL DEFAULT ''"),           # … and that run's process start (pid reuse)
     ("ideas", "not_before", "TEXT NOT NULL DEFAULT ''"),          # Later
     ("blogs", "series", "TEXT NOT NULL DEFAULT ''"),             # a key of [series] in blog.toml
+    ("blogs", "og", "TEXT NOT NULL DEFAULT ''"),                 # the link-preview image (1200x630)
+    ("blogs", "seo_title", "TEXT NOT NULL DEFAULT ''"),          # the search engine's title
+    ("blogs", "description", "TEXT NOT NULL DEFAULT ''"),        # the search description
+    ("blogs", "og_title", "TEXT NOT NULL DEFAULT ''"),           # the link preview's title
 )
 
 

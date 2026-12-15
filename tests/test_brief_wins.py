@@ -10,13 +10,20 @@ from kirti import blog, brief, db, paths, wins
 LINK = "https://blogs.example.dev/p/SLUG/"
 WORK_BODY = BODY.replace("More at https://demo.example.dev/ and https://github.com/Theyashsawarkar/demo.\n", "")
 WORK = {"topic": "CI got five times faster",
-        "linkedin": "🚀 Our CI took 40 minutes from merge to live. Now it takes 8.\n\nWhat was wrong:\n" + LINK + "\n\n#DevOps",
-        "x": "🚀 Merge to live: 40 min → 8.\n\n" + LINK,
+        "linkedin": "🚀 Our CI now waits 80% less from merge to live.\n\nThe cause sat in our test setup for months, "
+                    "hiding in plain sight, and it was one line long.\n\nIt took 40 minutes; now it takes 8. What was wrong:\n"
+                    + LINK + "\n\n#DevOps",
+        "x": "🚀 Merge to live, 5x faster.\n\n40 min → 8. " + LINK,
         "card": {"title": "CI: 40 min to 8", "points": ["One database per worker", "Two shards", "Tested images only"]},
-        "cover": {"big": "40 → 8", "sub": "minutes from merge to live", "title": "Our CI took 40 minutes. Now it takes 8.", "mood": "green",
-                  "fix": "", "chart": {"type": "bars", "title": "Merge to live", "rows": [{"label": "CI", "before": 40, "before_text": "40 min", "after": 8, "after_text": "8 min"}]}},
+        "hooks": {"kind": "speed", "heat": 1, "metric": "time",
+                  "titles": {"search": "CI merge to live 5x faster", "description": "A made-up pipeline, told in full.",
+                             "og": "Our CI waits 80% less"},
+                  "cover": {"mood": "green", "number": "80%", "says": "less waiting to go live", "headline": "Our CI waits 80% less",
+                            "chip": "one database per worker", "visual": {"type": "bars", "items": [
+                                {"label": "before", "value": 40, "mood": "red"},
+                                {"label": "now", "value": 8, "mood": "green", "text": "−80%"}]}}},
         "image": "card", "facts": ["40 -> 8 min, report.txt"], "guesses": [],
-        "blog": {"title": "How our CI got five times faster", "summary": "A made-up pipeline, told in full.",
+        "blog": {"title": "How our CI got 5x faster", "summary": "A made-up pipeline, told in full.",
                  "category": "ai", "body": WORK_BODY},
         "achievements": [{"title": "Made a made-up CI five times faster", "detail": "Found the test database leak.",
                           "metrics": ["merge to live 40 -> 8 min"], "tags": ["CI/CD", "Testing"]},
@@ -76,16 +83,28 @@ class Briefs(BlogEnv):
         con = db.connect()
         b = blog.get(con, 1)
         self.assertEqual((b["state"], b["tool"]), ("draft", ""))
-        self.assertTrue(b["cover"].endswith("cover.png"))               # its hook cover
-        self.assertIn("40 → 8", (Path(b["cover"]).parent / "cover.html").read_text())
+        self.assertTrue(b["cover"].endswith("blog.png"))                # its own 16:9 cover
+        self.assertTrue(b["og"].endswith("og.png"))                     # and its link preview
+        self.assertIn("80%", (Path(b["cover"]).parent / "blog.html").read_text())
+        self.assertEqual((b["seo_title"], b["og_title"]), ("CI merge to live 5x faster", "Our CI waits 80% less"))
         for p in con.execute("SELECT * FROM posts").fetchall():
             self.assertNotEqual(p["state"], "held", p["held_reason"])
-            self.assertIn("/p/how-our-ci-got-five-times-faster/", p["text"])
+            self.assertIn("/p/how-our-ci-got-5x-faster/", p["text"])
+            self.assertTrue(p["image"].endswith(f"{p['site']}.png"), p["image"])   # each site its own 4:5 cover
         ws = wins.rows(con)
         self.assertEqual(sorted(w["title"] for w in ws), ["Made a made-up CI five times faster",
                                                          "not an object is still noted"])
         self.assertEqual({w["story"] for w in ws}, {1})
         self.assertIn("merge to live 40 -> 8 min", ws[-1]["metrics"] + ws[0]["metrics"])
+
+    def test_exact_figures_in_a_title_or_hook_hold_the_story(self):
+        up_front = dict(WORK, linkedin="🚀 Our CI took 40 minutes. Now it takes 8.\n\n" + LINK)
+        self.drafts.write_text(json.dumps([up_front, up_front]))
+        idea = self.brief_idea()
+        self.run_cli("write", str(idea["id"]), "--at", "draft")
+        p = db.connect().execute("SELECT * FROM posts ORDER BY id").fetchone()
+        self.assertEqual(p["state"], "held")
+        self.assertIn("exact figure", p["held_reason"])
 
     def test_a_brief_post_naming_something_private_is_held(self):
         paths.config_dir().mkdir(parents=True, exist_ok=True)
@@ -102,8 +121,8 @@ class Briefs(BlogEnv):
         idea = self.brief_idea()
         self.run_cli("write", str(idea["id"]), "--at", "draft")
         out = self.run_cli("blog", "1", "--live")
-        self.assertIn("live at https://blogs.example.dev/p/how-our-ci-got-five-times-faster/", out)
-        self.assertIn("Post: How our CI got five times faster", self.remote_log())
+        self.assertIn("live at https://blogs.example.dev/p/how-our-ci-got-5x-faster/", out)
+        self.assertIn("Post: How our CI got 5x faster", self.remote_log())
         con = db.connect()
         self.assertEqual(blog.get(con, 1)["state"], "live")
         self.assertEqual({r["state"] for r in con.execute("SELECT state FROM posts")}, {"draft"})   # posts wait

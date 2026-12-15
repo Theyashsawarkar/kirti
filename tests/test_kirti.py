@@ -491,8 +491,12 @@ class ListAndImport(Env):
 GOOD = {"topic": "demo 0.2: a made-up release", "linkedin": "🧪 demo 0.2 is out.\n\n✨ It does a thing.\n\n"
         "https://demo.example.dev/\n\n#OpenSource", "x": "🧪 demo 0.2: it does a thing.\n\nhttps://demo.example.dev/",
         "card": {"title": "demo 0.2", "points": ["It does a thing"]}, "facts": ["CHANGELOG 0.2"], "guesses": [],
-        "cover": {"big": "0.2", "sub": "demo's new version", "title": "demo does a thing now", "mood": "green", "fix": "",
-                  "chart": {"type": "compare", "title": "demo", "before": {"head": "Before", "lines": ["It didn't"]}, "now": {"head": "Now", "lines": ["It does a thing"]}}}}
+        "hooks": {"kind": "launch", "heat": 1,
+                  "titles": {"search": "demo 0.2: it does a thing", "description": "A made-up release of demo.",
+                             "og": "demo does a thing now"},
+                  "cover": {"mood": "blue", "number": "0.2", "says": "demo's new version", "headline": "demo does a thing now",
+                            "chip": "out now", "visual": {"type": "split", "left_tag": "before", "left": "It didn't",
+                                                          "right_tag": "now", "right": "It does a thing"}}}}
 
 
 class WriterEnv(Env):
@@ -574,8 +578,8 @@ class Writer(WriterEnv):
         self.assertEqual([p["state"] for p in posts], ["scheduled", "scheduled"])
         earliest = datetime.now() + timedelta(hours=12)
         self.assertTrue(all(datetime.fromisoformat(p["slot"]) > earliest for p in posts))
-        self.assertTrue(posts[0]["image"].endswith("cover.png"))
-        self.assertTrue((Path(posts[0]["image"]).parent / "cover.html").exists())
+        self.assertEqual([Path(p["image"]).name for p in posts], ["linkedin.png", "x.png"])   # each its own cover
+        self.assertTrue((Path(posts[0]["image"]).parent / "linkedin.html").exists())
         self.assertEqual(con.execute("SELECT state FROM ideas WHERE id=?", (iid,)).fetchone()[0], "written")
         call = json.loads(self.clog.read_text().splitlines()[0])
         self.assertEqual(Path(call["cwd"]).resolve(), self.repo.resolve())
@@ -591,8 +595,8 @@ class Writer(WriterEnv):
         self.run_cli("harvest")
         self.run_cli("write", "1", "--at", "draft")
         img = Path(db.post(db.connect(), 1)["image"])
-        self.assertTrue(img.name == "cover.png")                    # the hook cover: a drawn chart, never the raw shot
-        self.assertIn('class="big"', (img.parent / "cover.html").read_text())
+        self.assertTrue(img.name == "linkedin.png")                 # the drawn cover, never the raw shot
+        self.assertIn('class="hero"', (img.parent / "linkedin.html").read_text())
         self.assertIn("main.png", json.loads(self.clog.read_text().splitlines()[0])["prompt"])
         self.assertTrue(writer.screenshot_for(self.repo, {"image": "../../etc/passwd"}) is None)
 

@@ -497,6 +497,19 @@ def _where(p):
         p["scheduler"], "to be posted by you, outside Kīrti")
 
 
+def _last_visuals(con, n=3):
+    """The cover visuals of the newest stories, oldest first (akarshan varies the look from them)."""
+    out = []
+    for (src,) in con.execute("SELECT source FROM posts WHERE site='linkedin' AND story=id ORDER BY id DESC LIMIT ?", (n,)):
+        try:
+            v = (((json.loads(src or "{}").get("hooks") or {}).get("cover") or {}).get("visual") or {}).get("type")
+        except ValueError:
+            v = None
+        if v:
+            out.append(v)
+    return out[::-1]
+
+
 def _outside_hint(p):
     pid = p["id"]
     return (f"#{pid} is scheduled {_where(p)}: change it there, or `kirti mark-posted {pid}` once it's out. "
@@ -1664,14 +1677,17 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
     if not privacy.count():
         problems.append(privacy.NO_PATTERNS)
     problems += privacy.unreadable()   # a list that can't be read holds every draft (fail closed)
-    image = ""
-    bad_cover = infographic.problems(draft.get("cover"), writer.source_text(draft))
-    if bad_cover:   # the cover rule: no proper cover, no slot
-        problems.append("the cover: " + "; ".join(bad_cover[:4]))
-    try:
-        image = str(writer.image_for(repo, dict(idea), draft))
-    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
-        problems.append(f"no image: {e}")
+    images = {}
+    if isinstance(draft.get("hooks"), dict):   # so no two stories in a row look alike
+        draft["hooks"]["last_visuals"] = _last_visuals(con)
+    bad_hooks = writer.hooks_problems(draft)
+    if bad_hooks:   # the cover rule: no proper titles and covers, no slot
+        problems.append("the hooks: " + "; ".join(bad_hooks[:4]))
+    else:
+        try:
+            images = {k: str(v) for k, v in writer.images_for(repo, dict(idea), draft).items()}
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            problems.append(f"no covers: {e}")
     level = db.setting(con, "auto_level")
     if problems:
         state, why = "held", "; ".join(problems)
@@ -1689,6 +1705,7 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
         except ScheduleError as e:
             state, why = "held", f"not scheduled: {e}"
     source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
+              "hooks": writer.hooks_spec(draft) if isinstance(draft.get("hooks"), dict) else {},
               "guesses": draft.get("guesses", [])}
     made, noted = [], []
     try:   # the idea first: this takes the write lock, so the claim check and the posts are one step
@@ -1699,14 +1716,15 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
                                   "check its other story before approving this one")
         for site in sites:
             pid = db.add_post(con, topic=draft["topic"].strip() or idea["title"], site=site, text=draft[site].strip(),
-                              kind=idea["kind"], tool=idea["tool"], image=image, state="draft", source=source,
+                              kind=idea["kind"], tool=idea["tool"], image=images.get(site, ""), state="draft", source=source,
                               story=made[0] if made else 0, commit=False)
             made.append(pid)
             if state == "held":
                 db.update_post(con, pid, state="held", held_reason=why, commit=False)
         if post_blog:
             blog.save(con, made[0], post_blog[0], post_blog[1],
-                      tool="" if is_brief else writer.site_info(repo).get("name", idea["tool"]), cover=image, commit=False)
+                      tool="" if is_brief else writer.site_info(repo).get("name", idea["tool"]), cover=images.get("blog", ""),
+                      og=images.get("og", ""), share=(draft.get("hooks") or {}).get("titles"), commit=False)
         noted = wins.from_draft(con, draft, idea=iid, story=made[0])   # private notes, never posted
         db.event(con, "idea", iid, "written" if mine else "written again (held)", posts=made, state=state)
         con.commit()

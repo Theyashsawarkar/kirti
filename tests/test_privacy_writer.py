@@ -214,14 +214,14 @@ class Draft(WriterEnv):
         for iid in ids:
             self.run_cli("write", str(iid), "--at", "draft")
         imgs = {r[0] for r in db.connect().execute("SELECT image FROM posts")}
-        self.assertEqual(len(imgs), 2)
+        self.assertEqual(len(imgs), 4)                     # two stories, each LinkedIn and X its own
         self.assertTrue(all(Path(i).exists() for i in imgs))
 
     def test_the_logo_is_an_image_never_inline_svg(self):
         (self.repo / "assets").mkdir()
         (self.repo / "assets" / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>x()</script></svg>')
         self.run_cli("write", str(self.harvested()))
-        page = (Path(db.post(db.connect(), 1)["image"]).parent / "cover.html").read_text()
+        page = (Path(db.post(db.connect(), 1)["image"]).parent / "linkedin.html").read_text()
         self.assertIn('src="data:image/svg+xml;base64,', page)
         self.assertNotIn("x()", page)        # the tool's own logo is never inlined (Kīrti's own charts are)
         self.assertNotIn("<script>x()", page)  # the logo's own script never gets in

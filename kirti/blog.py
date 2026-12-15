@@ -137,11 +137,15 @@ def public_texts(b):
     return [("blog title", b.get("title")), ("blog summary", b.get("summary")), ("blog post", b.get("body"))]
 
 
-def save(con, story, slug, b, tool="", cover="", commit=True):
-    con.execute("INSERT INTO blogs(story,slug,title,summary,category,series,tool,body,cover,state,created,updated)"
-                " VALUES(?,?,?,?,?,?,?,?,?,'draft',?,?)",
+def save(con, story, slug, b, tool="", cover="", commit=True, og="", share=None):
+    """share: the post's own search title, description and link-preview title (akarshan's "search",
+    "description", "og")."""
+    share = share if isinstance(share, dict) else {}
+    con.execute("INSERT INTO blogs(story,slug,title,summary,category,series,tool,body,cover,og,seo_title,description,"
+                "og_title,state,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?)",
                 (story, slug, b["title"].strip(), b["summary"].strip(), b["category"], str(b.get("series") or ""), tool,
-                 b["body"].strip() + "\n", str(cover or ""), db.now(), db.now()))
+                 b["body"].strip() + "\n", str(cover or ""), str(og or ""), str(share.get("search") or "").strip(),
+                 str(share.get("description") or "").strip(), str(share.get("og") or "").strip(), db.now(), db.now()))
     db.event(con, "blog", story, "created", slug=slug)
     if commit:
         con.commit()
@@ -167,17 +171,31 @@ def markdown(b, day=None):
     """The post file the blog builds from."""
     meta = [f"title = {_toml_str(b['title'])}", f"summary = {_toml_str(b['summary'])}",
             f"date = {(day or date.today()).isoformat()}", f"category = {_toml_str(b['category'])}"]
-    try:
-        ser = b["series"]          # a row from before the series column, or a plain dict without it
-    except (KeyError, IndexError):
-        ser = ""
+    ser = _field(b, "series")
     if ser:
         meta.append(f"series = {_toml_str(ser)}")
+    for key, field in (("seo_title", "seo_title"), ("description", "description"), ("og_title", "og_title")):
+        if _field(b, field):
+            meta.append(f"{key} = {_toml_str(_field(b, field))}")
+    if _field(b, "og"):
+        meta.append(f"og = {_toml_str(og_name(b))}")
     if b["tool"]:
         meta.append(f"tool = {_toml_str(b['tool'])}")
     if b["cover"]:
         meta.append(f"cover = {_toml_str(cover_name(b))}")
     return "+++\n" + "\n".join(meta) + "\n+++\n" + b["body"]
+
+
+def _field(b, k):
+    """A column that rows from before it was added, or plain dicts, may not have."""
+    try:
+        return b[k] or ""
+    except (KeyError, IndexError):
+        return ""
+
+
+def og_name(b):
+    return f"{b['slug']}-og{Path(_field(b, 'og')).suffix or '.png'}" if _field(b, "og") else ""
 
 
 def cover_name(b):
@@ -208,6 +226,10 @@ def check_builds(r, b):
             b["cover"] = str(stand_in)
         (posts / "media").mkdir(exist_ok=True)
         shutil.copy2(b["cover"], posts / "media" / cover_name(b))
+        if _field(b, "og") and Path(b["og"]).is_file():
+            shutil.copy2(b["og"], posts / "media" / og_name(b))
+        else:
+            b["og"] = ""
         (posts / f"{b['slug']}.md").write_text(markdown(b))
         res = _run([sys.executable, "-I", str(r / "scripts" / "build.py"), "--posts", str(posts),
                     "--out", str(Path(tmp) / "docs")], r, BUILD_TIMEOUT)
@@ -360,6 +382,13 @@ def _write_and_push(r, b, say):
             raise BlogError(f"the cover {src} is gone")
         dst = r / "posts" / "media" / cover_name(b)
         dst.parent.mkdir(exist_ok=True)
+        shutil.copy2(src, dst)
+        files.append(dst)
+    if _field(b, "og"):
+        src = Path(b["og"])
+        if not src.is_file():
+            raise BlogError(f"the link-preview image {src} is gone")
+        dst = r / "posts" / "media" / og_name(b)
         shutil.copy2(src, dst)
         files.append(dst)
     res = _run([sys.executable, "-I", str(r / "scripts" / "build.py")], r, BUILD_TIMEOUT)
