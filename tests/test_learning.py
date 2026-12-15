@@ -57,3 +57,21 @@ class Research(Env):
         reg = research.load_register()
         self.assertEqual(len(reg["findings"]), 1)
         self.assertEqual(len(reg["runs"]), 2)
+
+
+class Readings(Env):
+    def test_readings_without_views_or_too_late_are_never_used(self):
+        con = db.connect()
+        pid = db.add_post(con, topic="t", site="x", text="x", state="posted",
+                          source={"draw": {"x": {"frame": {"value": "share", "p": 0.25}}}})
+        con.execute("UPDATE posts SET posted_at='2026-12-01T10:00:00' WHERE id=?", (pid,))
+        for hours, views in ((72, 0), (400, 900)):
+            con.execute("INSERT INTO outcomes(post,site,hours,views,likes,comments,reposts,taken) VALUES(?,?,?,?,?,?,?,?)",
+                        (pid, "x", hours, views, 3, 0, 0, "2026-12-04T10:00:00"))
+        con.commit()
+        self.assertEqual(learning.outcomes(con), [])
+        con.execute("INSERT INTO outcomes(post,site,hours,views,likes,comments,reposts,taken) VALUES(?,?,?,?,?,?,?,?)",
+                    (pid, "x", 70, 300, 3, 0, 0, "2026-12-04T08:00:00"))
+        con.commit()
+        out = learning.outcomes(con)
+        self.assertEqual(out[0]["choices"], {"frame": "share"})                # the draw saved with the version

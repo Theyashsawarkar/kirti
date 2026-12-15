@@ -60,6 +60,7 @@ def _at(con, site, day=None):
         return base
     mins = base.hour * 60 + base.minute
     lo, hi = max(0, mins - 45), min(23 * 60 + 45, mins + 75)
+    lo, hi = -(-lo // 15) * 15, hi // 15 * 15          # on quarter hours: X's scheduler offers only those
     window = f"{lo // 60:02d}:{lo % 60:02d}-{hi // 60:02d}:{hi % 60:02d}"
     recent = [pace.post_time(day - timedelta(days=k), window) for k in (2, 1)]
     return pace.post_time(day, window, quarter=True, recent=recent).time()

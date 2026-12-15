@@ -16,13 +16,14 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import (
     __version__,
     blog,
     brief,
+    bundle,
     db,
     harvest,
     importer,
@@ -149,7 +150,32 @@ def recover_stale(con):
             con.commit()
             done.append(p["id"])
             _tell_outcome(p, state, why)
+    _recover_rewrites(con)
     return done
+
+
+def _rewriting_dir():
+    return paths.data_dir() / "rewriting"
+
+
+def _recover_rewrites(con):
+    """A `kirti rewrite` that died (a kill, a crash, a power cut) left its story held: put it back as it was."""
+    d = _rewriting_dir()
+    if not d.is_dir():
+        return
+    for f in d.glob("*.json"):
+        try:
+            hold = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if _run_alive(hold.get("pid"), hold.get("start")) is not False:
+            continue
+        for pid, (state, sched, reason) in (hold.get("snap") or {}).items():
+            con.execute("UPDATE posts SET state=?, scheduler=?, held_reason=?, updated=? WHERE id=? AND state='held' "
+                        "AND held_reason=?", (state, sched, reason, db.now(), int(pid), hold.get("reason")))
+        con.commit()
+        f.unlink(missing_ok=True)
+        _notify("Kīrti: a rewrite stopped", f"story {f.stem} was put back as it was", urgent=False)
 
 
 TIMER_SETTLE = timedelta(minutes=5)   # a timer's run that left its post scheduled this long ago is over
@@ -628,6 +654,11 @@ def cmd_mark_posted(a):
         sys.exit(1)
 
 
+def _being_rewritten(p):
+    if p and p["state"] == "held" and str(p["held_reason"] or "").startswith(REWRITING):
+        _die(f"#{p['id']} is being written again (kirti rewrite): wait for it to finish")
+
+
 def cmd_edit(a):
     """Change a post's text and/or topic. The contract (the window's editor uses it):
 
@@ -646,6 +677,7 @@ def cmd_edit(a):
     p = db.post(con, a.id)
     if not p:
         _die(f"no post {a.id}")
+    _being_rewritten(p)
     text = _read(a.text) if a.text is not None else None
     if text is not None and not text.strip():
         _die("the new text is empty")
@@ -714,6 +746,169 @@ def cmd_edit(a):
         sys.exit(1)
 
 
+REWRITE_MARGIN = timedelta(hours=13)   # the 12-hour veto notice must cover the new text, plus the rewrite's own time
+REWRITING = "being written again (kirti rewrite)"
+
+
+def cmd_rewrite(a):
+    """Write a story again, whole, with the staged skills (facts, the blog post, titles and covers, the posts),
+    keeping its day, its blog post's address, category and series. For a story in a site's queue: cancel it there
+    first, then --take-over (its versions go back on Kīrti's timers until `kirti sync`).
+    While it writes, the story's open versions are held (only if they're still as read), so a timer or a sync
+    can't send or queue the old text meanwhile; any failure puts them back exactly as they were."""
+    con = _con()
+    recover_stale(con)
+    p = db.post(con, a.id)
+    if not p:
+        _die(f"no post {a.id}")
+    story = db.story_posts(con, p["story"])
+    if any(v["state"] in ("posted", "posting", "unsure") for v in story):
+        _die(f"#{a.id}'s story is already (partly) out: a rewrite would change what a published post links to")
+    for v in story:
+        _being_rewritten(v)
+    open_ = list(story)
+    outside = [v for v in open_ if _outside(v)]
+    if outside and not a.take_over:
+        _die(f"#{outside[0]['id']} is scheduled {_where(outside[0])}: cancel it there first, then add --take-over")
+    soon = datetime.now() + REWRITE_MARGIN
+    for v in open_:
+        if v["state"] == "scheduled" and v["slot"] and datetime.fromisoformat(v["slot"]) <= soon:
+            _die(f"#{v['id']} goes out at {v['slot']}: too soon to write it again (its veto notice must cover the new text)")
+    if not privacy.count():
+        _die(privacy.NO_PATTERNS)
+    if privacy.unreadable():
+        _die("; ".join(privacy.unreadable()))
+    src = json.loads(p["source"] or "{}")
+    if isinstance(src, str):
+        src = json.loads(src or "{}")
+    idea = con.execute("SELECT * FROM ideas WHERE id=?", (src.get("idea") or 0,)).fetchone()
+    b = blog.get(con, p["story"])
+    r = blog.repo(con)
+    if b and not r:
+        _die("the blog repo isn't there (blog_repo setting)")
+    if b and b["state"] == "live" and (b["published_at"] or "9")[:10] <= date.today().isoformat():
+        _die(f"#{a.id}'s blog post is already listed on the blog: the story is out")
+    if not idea:   # a story added by hand: its sources are what's already true about it, its blog post and facts
+        folder = paths.data_dir() / "stories" / f"sources-{p['story']}"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "facts.md").write_text("# Facts\n\n" + "\n".join(f"- {f}" for f in src.get("facts", [])) + "\n")
+        if b:
+            (folder / "blog-post.md").write_text(f"# {b['title']}\n\n{b['summary']}\n\n{b['body']}")
+        idea = {"id": f"story{p['story']}", "title": p["topic"], "kind": "work", "tool": "",
+                "body": "\n".join(map(str, src.get("facts", []))), "source": json.dumps({"brief": str(folder)})}
+    is_brief = brief.folder_of(idea) is not None
+    folder = brief.folder_of(idea) or _repo_for(con, idea)
+    if not folder or not Path(folder).exists():
+        _die(f"#{a.id}'s story has no brief or repo left to read")
+    info = None
+    if b:
+        info = {**writer.blog_info(folder, r, brief=is_brief), "link": blog.url(r, b["slug"]),
+                "cats": {b["category"]: blog.categories(r).get(b["category"], b["category"])},
+                "series": {b["series"]: ""} if b["series"] else {}}
+    # hold the open versions while it writes, only if each is still exactly as read; the hold names this run,
+    # and what it was is saved, so a run that dies is put back by the next one (_recover_rewrites)
+    snap = {v["id"]: (v["state"], v["scheduler"], v["held_reason"]) for v in open_}
+    reason = f"{REWRITING} [run {os.getpid()}]"
+    hold_file = _rewriting_dir() / f"{p['story']}.json"
+    hold_file.parent.mkdir(parents=True, exist_ok=True)
+    hold_file.write_text(json.dumps({"pid": os.getpid(), "start": _pid_start(os.getpid()), "reason": reason,
+                                     "snap": {str(k): v for k, v in snap.items()}}))
+    for v in open_:
+        n = con.execute("UPDATE posts SET state='held', held_reason=?, updated=? WHERE id=? AND state=? AND scheduler=?",
+                        (reason, db.now(), v["id"], v["state"], v["scheduler"])).rowcount
+        if n != 1:
+            con.rollback()
+            hold_file.unlink(missing_ok=True)
+            _die(f"#{v['id']} changed while starting (a timer or a sync?): try again")
+    con.commit()
+
+    def put_back(why):
+        """Every version still held by this run, as it was; a version the user changed meanwhile (a skip) stays so."""
+        con.rollback()
+        for pid, (state, sched, was) in snap.items():
+            con.execute("UPDATE posts SET state=?, scheduler=?, held_reason=?, updated=? WHERE id=? AND state='held' "
+                        "AND held_reason=?", (state, sched, was, db.now(), pid, reason))
+        con.commit()
+        hold_file.unlink(missing_ok=True)
+        _die(f"#{a.id} wasn't changed: {why}")
+
+    try:
+        _rewrite_held(a, con, p, open_, outside, snap, reason, src, idea, b, r, folder, is_brief, info, put_back)
+    except SystemExit:
+        raise
+    except BaseException as e:   # noqa: BLE001 (anything else, Ctrl-C included: the story goes back as it was)
+        put_back(f"{type(e).__name__}: {e}")
+    hold_file.unlink(missing_ok=True)
+
+
+def _rewrite_held(a, con, p, open_, outside, snap, reason, src, idea, b, r, folder, is_brief, info, put_back):
+    """The part of a rewrite that runs while the story is held (see cmd_rewrite)."""
+    print(f"#{a.id}: writing the story again in stages…", flush=True)
+    anchor = {"topic": p["topic"], "facts": src.get("facts", []),
+              **({"blog_title": b["title"], "blog_summary": b["summary"], "blog_body": b["body"]} if b else {})}
+    try:
+        draft, problems = stages.write(dict(idea), folder, info, con=con, voice=writer.voice(), story_id=p["story"],
+                                       anchor=anchor)
+    except (skills.SkillError, WriteError, bundle.BundleError, OSError) as e:
+        put_back(str(e))
+    if problems:
+        put_back("; ".join(problems[:4]))
+    if draft.get("guesses"):
+        put_back("it guesses at your own experience: " + "; ".join(map(str, draft["guesses"]))[:300])
+    try:   # a fresh folder: a failed render never touches the pictures the story has now
+        images = {k: str(v) for k, v in writer.images_for(folder, dict(idea), draft,
+                                                          tag=f"r{datetime.now():%H%M%S}").items()}
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        put_back(f"no covers ({e})")
+    nb, h = draft.get("blog") or {}, (draft.get("hooks") or {}).get("titles") or {}
+    if b:
+        err = blog.check_builds(r, {**dict(b), "title": nb["title"], "summary": nb["summary"], "body": nb["body"],
+                                    "cover": images.get("blog", ""), "og": images.get("og", "")})
+        if err:
+            put_back(f"the blog post doesn't build: {err}")
+    src = {**src, "facts": draft.get("facts", []), "guesses": [], "hooks": writer.hooks_spec(draft),
+           "bundle": draft.get("bundle", ""),
+           "draw": {pl: {k: {"value": v["value"], "p": v["p"]} for k, v in d.items()}
+                    for pl, d in (draft.get("draw") or {}).items()}}
+    for v in open_:   # one transaction: every version still held by this run, or nothing changes
+        state, sched, was = snap[v["id"]]
+        n = con.execute("UPDATE posts SET text=?, image=?, source=?, topic=?, state=?, scheduler=?, held_reason=?, "
+                        "updated=? WHERE id=? AND state='held' AND held_reason=?",
+                        (draft[v["site"]].strip(), images.get(v["site"], v["image"]), json.dumps(src),
+                         draft.get("topic") or v["topic"], state, "kirti" if v in outside else sched, was, db.now(),
+                         v["id"], reason)).rowcount
+        if n != 1:
+            put_back(f"#{v['id']} changed while it was being written (skipped or edited): nothing was changed")
+        db.event(con, "post", v["id"], "rewritten", bundle=src["bundle"])
+    if b:
+        con.execute("UPDATE blogs SET title=?, summary=?, body=?, cover=?, og=?, seo_title=?, description=?, og_title=?, "
+                    "updated=? WHERE story=?",
+                    (nb["title"].strip(), nb["summary"].strip(), nb["body"].strip() + "\n", images.get("blog", b["cover"]),
+                     images.get("og", ""), str(h.get("search", "")), str(h.get("description", "")), str(h.get("og", "")),
+                     db.now(), p["story"]))
+        blog.reopen(con, p["story"], commit=False)
+    con.commit()
+    failed = []
+    for v in outside:   # back on Kīrti's timers until `kirti sync` queues them on the sites again
+        if snap[v["id"]][0] == "scheduled" and v["slot"]:
+            try:
+                _schedule(con, v["id"], datetime.fromisoformat(v["slot"]))
+            except Exception as e:  # noqa: BLE001 (held below: one version must never go without the other)
+                failed.append(f"#{v['id']}: {e}")
+    if failed:
+        for v in open_:
+            db.update_post(con, v["id"], state="held", held_reason="its timer wasn't set again after a rewrite: "
+                           + "; ".join(failed)[:200])
+        _die("the story is held: " + "; ".join(failed))
+    if b and b["state"] in ("pushed", "live", "dated"):
+        try:
+            first = (b["published_at"] or "")[:10]
+            print(f"blog post updated at {blog.ensure_live(con, p['story'], day=date.fromisoformat(first) if first else None)}")
+        except blog.BlogError as e:
+            _warn(f"the blog post's change didn't go live yet ({e}); it goes out before the story's posts")
+    print(f"#{a.id}: rewritten ({', '.join(str(v['id']) for v in open_)}); `kirti sync` puts it on the sites")
+
+
 def cmd_revise(a):
     """Change a story the way the user asked, in words: Kīrti's writer changes only that, from the story's
     own files and facts, and every text is checked again. A scheduled version keeps its slot; a skipped,
@@ -724,6 +919,8 @@ def cmd_revise(a):
     p = db.post(con, a.id)
     if not p:
         _die(f"no post {a.id}")
+    for v in db.story_posts(con, p["story"]):
+        _being_rewritten(v)
     ask = a.ask.strip()
     if not ask:
         _die("say what to change")
@@ -1718,6 +1915,8 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
     source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
               "hooks": writer.hooks_spec(draft) if isinstance(draft.get("hooks"), dict) else {},
               "bundle": draft.get("bundle", ""),
+              "draw": {pl: {k: {"value": v["value"], "p": v["p"]} for k, v in d.items()}
+                       for pl, d in (draft.get("draw") or {}).items()},
               "guesses": draft.get("guesses", [])}
     made, noted = [], []
     try:   # the idea first: this takes the write lock, so the claim check and the posts are one step
@@ -1854,6 +2053,10 @@ def cmd_approve(a):
         p = db.post(con, pid)
         if not p:
             _warn(f"no post {pid}")
+            bad = True
+            continue
+        if p["state"] == "held" and str(p["held_reason"] or "").startswith(REWRITING):
+            _warn(f"#{pid} is being written again (kirti rewrite): wait for it to finish")
             bad = True
             continue
         if p["state"] not in ("draft", "held", "failed"):
@@ -2142,20 +2345,32 @@ def _network_skill():
     return (Path.home() / ".claude/skills/mitralabha").resolve()
 
 
-def _todays_pace(focus=""):
-    """(focus, quiet): today's plan from the sahaja skill, added to the run's focus: how many new people on each
-    site (varied day to day inside network.toml's daily limits) and the gaps to leave between actions. quiet is
-    True on a day sahaja leaves empty."""
+def _todays_caps():
+    """(linkedin, x): today's new-people caps from sahaja, inside network.toml's daily limits; None without sahaja."""
     try:
         pace = skills.module("sahaja")
         cfg = netcfg.load()
     except Exception:   # noqa: BLE001 (no sahaja or no config: the skill's own limits stand)
-        return focus, False
+        return None
     today = datetime.now().date()
-    li = pace.day_volume(today, int(cfg.get("linkedin_per_day", 15)))
-    x = pace.day_volume(today, int(cfg.get("x_per_day", 15)))
-    if li == 0 and x == 0:
-        return focus, True
+    return (pace.day_volume(today, int(cfg.get("linkedin_per_day", 15))),
+            pace.day_volume(today, int(cfg.get("x_per_day", 15))))
+
+
+def _todays_pace(focus=""):
+    """(focus, quiet): today's plan from the sahaja skill, added to the run's focus: how many new people on each
+    site (varied day to day inside network.toml's daily limits) and the gaps to leave between actions. quiet is
+    True on a day sahaja leaves empty."""
+    caps = _todays_caps()
+    if caps is None:
+        return focus, False
+    li, x = caps
+    today = datetime.now().date()
+    pace = skills.module("sahaja")
+    if li == 0 and x == 0:   # a quiet day: no new people, but who accepted still gets their hello
+        plan = ("Today is a quiet day (sahaja): reach no new people on either site; only say hello to who accepted, "
+                "as the skill's 'Say hello to who accepted' section says, reading each profile first.")
+        return (f"{focus}. {plan}" if focus else plan), False
     gaps = ", ".join(f"{g:g}" for g in pace.gaps(min(li + x, 30), seed=today.isoformat()))
     plan = (f"Today's pace (sahaja; act like a person, not a clock): at most {li} new people on LinkedIn and {x} on "
             f"X today. Before each action read the page (scroll, look at the profile). Between actions wait these "
@@ -2229,7 +2444,9 @@ def cmd_net_run(a):
         config = tmp
     old_term = _catch_sigterm()   # SIGTERM unwinds, so the config copy is removed (main exits 143)
     try:
-        r = subprocess.run([sys.executable, str(net), "--config", config, *out], cwd=data, check=False)
+        caps = _todays_caps()   # the day's plan is enforced by net.py itself, not only told to the agent
+        env = {**os.environ, **({"NET_TODAY_CAP_LINKEDIN": str(caps[0]), "NET_TODAY_CAP_X": str(caps[1])} if caps else {})}
+        r = subprocess.run([sys.executable, str(net), "--config", config, *out], cwd=data, check=False, env=env)
     finally:
         _restore_sigterm(old_term)
         if tmp:
@@ -2418,13 +2635,7 @@ def cmd_outreach(a):
             started = ""
         held = "; ".join(f"pid {pid}: {cmd}" for pid, cmd in _lock_holders(lock))
         _die(f"an outreach run is already going{started}" + (f"; the lock is held by {held}" if held else ""))
-    focus, quiet = _todays_pace(a.focus)
-    if quiet:   # sahaja: now and then a quiet day, like a person's
-        lock.unlink(missing_ok=True)
-        os.close(fd)
-        print("a quiet day: no outreach today (sahaja varies the days, inside your limits)")
-        return
-    a.focus = focus
+    a.focus, _quiet = _todays_pace(a.focus)
     data = _network_dir().resolve()
     log = paths.data_dir() / f"outreach-{datetime.now():%Y-%m-%d-%H%M}.log"
     ok = False
@@ -2926,6 +3137,11 @@ def main(argv=None):
     s.add_argument("ids", type=int, nargs="+", metavar="ID", help="The wins' ids")
 
     # ── Network
+    s = cmd("Posts", "rewrite", "Write a story again, whole, with the staged skills; keeps its day and blog address",
+            cmd_rewrite, ["kirti rewrite 12", "kirti rewrite 12 --take-over"])
+    s.add_argument("id", type=int, help="A post of the story")
+    s.add_argument("--take-over", action="store_true",
+                   help="It's in a site's queue and you cancelled it there: put it back on Kīrti's timers")
     s = cmd("Posts", "learn", "Learn from reach: the weekly fit that sets the next draws' odds (slow on purpose)",
             cmd_learn, ["kirti learn", "kirti learn --install"])
     g = s.add_mutually_exclusive_group()

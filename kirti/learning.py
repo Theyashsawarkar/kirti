@@ -13,11 +13,11 @@ from datetime import datetime, timedelta
 
 from . import bundle, paths, skills
 
-HORIZON, EARLIEST = 72.0, 48.0
+HORIZON, EARLIEST, LATEST = 72.0, 48.0, 120.0
 
 
 def _metric(r):
-    views = max(1, r["views"])
+    views = r["views"]           # > 0: readings without a view count are never used
     return (r["likes"] + 2 * r["reposts"] + 3 * r["comments"]) / views * 1000
 
 
@@ -27,6 +27,9 @@ def _choices(con, p):
         src = json.loads(src or "{}")
     if not isinstance(src, dict):
         return {}
+    own = (src.get("draw") or {}).get(p["site"]) if isinstance(src.get("draw"), dict) else None
+    if isinstance(own, dict) and own:   # the draw this version was made with, saved with it
+        return {k: v.get("value") for k, v in own.items() if isinstance(v, dict)}
     key = src.get("bundle")
     if key:
         try:
@@ -43,8 +46,8 @@ def outcomes(con):
     rows = con.execute("SELECT * FROM posts WHERE state='posted' AND posted_at!=''").fetchall()
     out = []
     for p in rows:
-        snaps = con.execute("SELECT * FROM outcomes WHERE post=? AND hours>=? ORDER BY ABS(hours-?) LIMIT 1",
-                            (p["id"], EARLIEST, HORIZON)).fetchone()
+        snaps = con.execute("SELECT * FROM outcomes WHERE post=? AND hours>=? AND hours<=? AND views>0 "
+                            "ORDER BY ABS(hours-?) LIMIT 1", (p["id"], EARLIEST, LATEST, HORIZON)).fetchone()
         if not snaps:
             continue
         choices = _choices(con, p)

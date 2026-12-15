@@ -134,7 +134,9 @@ def problems(b, cats, series_keys=None):
 
 def public_texts(b):
     b = b if isinstance(b, dict) else {}
-    return [("blog title", b.get("title")), ("blog summary", b.get("summary")), ("blog post", b.get("body"))]
+    return [("blog title", b.get("title")), ("blog summary", b.get("summary")), ("blog post", b.get("body")),
+            ("search title", b.get("seo_title")), ("search description", b.get("description")),
+            ("link-preview title", b.get("og_title"))]
 
 
 def save(con, story, slug, b, tool="", cover="", commit=True, og="", share=None):

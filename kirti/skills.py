@@ -25,7 +25,7 @@ class SkillError(RuntimeError):
 
 # What Kīrti calls in each skill's script: a skill without these is too old (update vishvakarma).
 NEEDS = {
-    "akarshan": ("hooks", ("check", "render", "derived", "page", "PLATFORMS")),
+    "akarshan": ("hooks", ("check", "render", "derived", "page", "PLATFORMS", "_texts", "scale_numbers")),
     "tattvabodha": ("facts", ("check", "shares", "allowed_numbers", "measured")),
     "maryada": ("guard", ("check",)),
     "kathashilpa": ("blog", ("check",)),

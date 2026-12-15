@@ -84,3 +84,90 @@ class Staged(BlogEnv):
     def test_the_setting_takes_only_its_choices(self):
         with self.assertRaises(ValueError):
             settings.SETTINGS["writer"].check("fast")
+
+
+class Rewrite(Staged):
+    def test_a_story_is_written_again_keeping_its_day_and_address(self):
+        _iid, _ = self.write()
+        con = db.connect()
+        before = {p["id"]: dict(p) for p in con.execute("SELECT * FROM posts")}
+        slug = con.execute("SELECT slug FROM blogs").fetchone()[0]
+        url = "https://blogs.example.dev/p/" + slug + "/"
+        again = json.loads(json.dumps(STAGED).replace(LINK, url))
+        again["stages"]["posts"]["linkedin"] = again["stages"]["posts"]["linkedin"].replace("Every merge", "Each merge")
+        self.drafts.write_text(json.dumps([again]))
+        out = self.run_cli("rewrite", "1")
+        self.assertIn("rewritten", out)
+        con = db.connect()
+        for p in con.execute("SELECT * FROM posts"):
+            self.assertEqual(p["slot"], before[p["id"]]["slot"])                       # its day is kept
+            self.assertTrue(p["image"].endswith(f"{p['site']}.png"), p["image"])
+        li = con.execute("SELECT text FROM posts WHERE site='linkedin'").fetchone()[0]
+        self.assertTrue(li.startswith("Each merge"))
+        b = con.execute("SELECT * FROM blogs").fetchone()
+        self.assertEqual(b["slug"], slug)                                              # its address is kept
+        self.assertTrue(b["og"].endswith("og.png"))
+        self.assertEqual(b["seo_title"], "A made-up CI, ~80% less waiting")
+
+
+class Hardening(Staged):
+    def test_a_rewrite_that_fails_puts_the_story_back_exactly(self):
+        self.write()
+        con = db.connect()
+        before = {p["id"]: (p["state"], p["scheduler"], p["text"]) for p in con.execute("SELECT * FROM posts")}
+        bad = json.loads(json.dumps(STAGED))
+        bad["stages"]["posts"]["x"] = "It took 39 minutes, now 7.9. Follow for more!"   # refused at every try
+        self.drafts.write_text(json.dumps([bad]))
+        out = self.run_cli("rewrite", "1")
+        self.assertIn("wasn't changed", out)
+        after = {p["id"]: (p["state"], p["scheduler"], p["text"]) for p in db.connect().execute("SELECT * FROM posts")}
+        self.assertEqual(after, before)
+
+    def test_a_story_partly_out_or_due_soon_isnt_rewritten(self):
+        self.write()
+        con = db.connect()
+        con.execute("UPDATE posts SET state='posted' WHERE id=2")
+        con.commit()
+        self.assertIn("already (partly) out", self.run_cli("rewrite", "1"))
+        con.execute("UPDATE posts SET state='scheduled', slot=? WHERE story=1",
+                    ((__import__("datetime").datetime.now() + __import__("datetime").timedelta(minutes=10)).isoformat(timespec="minutes"),))
+        con.commit()
+        self.assertIn("too soon", self.run_cli("rewrite", "1"))
+
+    def test_a_private_word_on_any_platforms_cover_is_held(self):
+        priv = self.t / "config" / "kirti"
+        priv.mkdir(parents=True, exist_ok=True)
+        (priv / "private.txt").write_text("Made-up Corp\n")
+        leak = json.loads(json.dumps(STAGED))
+        leak["stages"]["hooks"]["platforms"] = {"linkedin": {"headline": "Made-up Corp waits less"}}
+        self.drafts.write_text(json.dumps([leak]))
+        self.write()
+        p = db.connect().execute("SELECT * FROM posts ORDER BY id").fetchone()
+        self.assertEqual(p["state"], "held")
+
+    def test_a_malformed_answer_is_retried_not_a_crash(self):
+        bad = json.loads(json.dumps(STAGED))
+        bad["stages"]["hooks"] = {"cover": "oops"}
+        self.drafts.write_text(json.dumps([bad]))
+        _, out = self.write()
+        self.assertNotIn("Traceback", out)
+        p = db.connect().execute("SELECT * FROM posts ORDER BY id").fetchone()
+        self.assertEqual(p["state"], "held")
+
+    def test_a_rewrite_whose_run_died_is_put_back(self):
+        self.write()
+        con = db.connect()
+        before = {p["id"]: (p["state"], p["scheduler"]) for p in con.execute("SELECT * FROM posts")}
+        reason = "being written again (kirti rewrite) [run 999999]"
+        con.execute("UPDATE posts SET state='held', held_reason=?", (reason,))
+        con.commit()
+        self.assertIn("being written again", self.run_cli("approve", "1"))      # refused while held by a rewrite
+        d = self.t / "data" / "kirti" / "rewriting"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "1.json").write_text(json.dumps({"pid": 999999, "start": "1", "reason": reason,
+                                              "snap": {str(k): [s, sc, ""] for k, (s, sc) in before.items()}}))
+        from kirti import cli
+        cli.recover_stale(db.connect())
+        after = {p["id"]: (p["state"], p["scheduler"]) for p in db.connect().execute("SELECT * FROM posts")}
+        self.assertEqual(after, before)
+        self.assertFalse((d / "1.json").exists())

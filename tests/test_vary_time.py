@@ -29,3 +29,10 @@ class VaryTime(Env):
         con = db.connect()
         li = slots.free_slots(con, "linkedin", after=datetime(2026, 12, 1, 6, 0), n=5)
         self.assertEqual({s.strftime("%H:%M") for s in li}, {"10:00"})
+
+    def test_a_set_time_off_the_quarter_still_gives_quarter_hours(self):
+        con = db.connect()
+        db.set_setting(con, "slot.x", "10:05")
+        db.set_setting(con, "slot.linkedin", "10:05")
+        for s in slots.free_slots(con, "x", after=datetime(2026, 12, 1, 6, 0), n=10):
+            self.assertEqual(s.minute % 15, 0, s)

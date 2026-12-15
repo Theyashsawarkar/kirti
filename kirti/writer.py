@@ -738,7 +738,7 @@ def hooks_spec(draft, mark="", logo=""):
               "linkedin_hook": first_lines(draft.get("linkedin")),
               "x_hook": (str(draft.get("x") or "").strip().splitlines() or [""])[0]}
     cov = dict(h.get("cover")) if isinstance(h.get("cover"), dict) else {}
-    if mark and not cov.get("mark"):
+    if mark:   # the tool's own name: never the model's
         cov["mark"] = mark
     if logo:
         cov["logo"] = str(logo)
@@ -757,12 +757,12 @@ def hooks_problems(draft, mark=""):
     return err + [w for w in warn if "exact figure" in w]
 
 
-def images_for(repo, idea, draft):
+def images_for(repo, idea, draft, tag=""):
     """The story's covers, one per place (akarshan): "linkedin" and "x" 4:5, "blog" 16:9, "og" 1200x630. Each
     idea has its own folder, so two posts about one tool on one day never share a file."""
     is_brief = briefmod.folder_of(idea) is not None
     name = "work" if is_brief else repo.name
-    folder = paths.images_dir() / f"{name}-{date.today().isoformat()}-idea{idea['id']}"
+    folder = paths.images_dir() / f"{name}-{date.today().isoformat()}-idea{idea['id']}{'-' + tag if tag else ''}"
     mark = "work" if is_brief else site_info(repo).get("name", repo.name)
     logo = "" if is_brief else repo / str(site_info(repo).get("logo", "assets/logo.svg"))
     old = os.environ.get("CHROMIUM")
