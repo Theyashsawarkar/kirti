@@ -89,6 +89,25 @@ class Blog(BlogEnv):
         self.assertIn("kirti blog 1", self.run_cli("show", "1"))
         self.assertIn('title = "How demo stopped breaking"', self.run_cli("blog", "1"))
 
+    def test_a_story_is_filed_into_a_series_and_its_post_out_is_pushed_again(self):
+        (self.blog / "blog.toml").write_text('domain = "blogs.example.dev"\n[categories.linux]\ntitle = "Linux desktop"\n'
+                                             '[categories.cloud]\ntitle = "Cloud & DevOps"\n'
+                                             '[series.aws]\ntitle = "Shipping on AWS"\nblurb = "Made up."\ncategory = "cloud"\n')
+        self.write()
+        self.assertIn("aws = Shipping on AWS: Made up.", json.loads(self.clog.read_text().splitlines()[0])["prompt"])
+        self.assertIn("the blog series must be empty or one of: aws", self.run_cli("blog", "1", "--series", "nope"))
+        self.assertEqual(blog.get(db.connect(), 1)["series"], "")
+        self.run_cli("blog", "1", "--live")
+        out = self.run_cli("blog", "1", "--category", "cloud", "--series", "aws")
+        self.assertIn("filed under cloud, series aws", out)
+        self.assertIn("blog post updated at https://blogs.example.dev/p/how-demo-stopped-breaking/", out)
+        md = (self.blog / "posts" / "how-demo-stopped-breaking.md").read_text()
+        self.assertIn('category = "cloud"', md)
+        self.assertIn('series = "aws"', md)
+        self.assertEqual(blog.get(db.connect(), 1)["state"], "live")
+        self.run_cli("blog", "1", "--series", "")          # taken out again
+        self.assertNotIn("series =", (self.blog / "posts" / "how-demo-stopped-breaking.md").read_text())
+
     def test_publishing_puts_the_blog_post_live_first_once(self):
         ghlog = self.t / "gh.log"
         gh = self.t / "gh-site"

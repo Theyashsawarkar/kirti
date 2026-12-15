@@ -84,6 +84,7 @@ to three of the concrete wins in this story, with the real numbers from the fact
 BLOG_CONTRACT = """ "blog": {"title": "the blog post's title, under 90 characters",
           "summary": "one line under the title and on its card, under 200 characters",
           "category": "one of: CATS",
+          "series": "empty, or the key of a series this story belongs to (SERIES)",
           "body": "the blog post in Markdown, 500 to 1500 words: no title line; '## ' sections, code blocks, lists, > quotes"},
 """
 
@@ -349,7 +350,8 @@ def _contract(blog):
     if not blog:
         return CONTRACT
     head, rest = CONTRACT.split("\n", 1)
-    return head + "\n" + BLOG_CONTRACT.replace("CATS", ", ".join(blog["cats"])) + rest
+    ser = "; ".join(f"{k} = {v}" for k, v in (blog.get("series") or {}).items()) or "none yet: leave it empty"
+    return head + "\n" + BLOG_CONTRACT.replace("CATS", ", ".join(blog["cats"])).replace("SERIES", ser) + rest
 
 
 def shape(draft):
@@ -393,7 +395,7 @@ def check(draft, link, generic=False, blog=None):
     """What's wrong with a draft, as sentences the writer can act on ([] = fine)."""
     errs = shape(draft)
     if not errs and blog:
-        errs = blogmod.problems(draft.get("blog"), blog["cats"])
+        errs = blogmod.problems(draft.get("blog"), blog["cats"], blog.get("series"))
     if errs:
         return errs
     li, x = draft["linkedin"].strip(), draft["x"].strip()
@@ -482,11 +484,12 @@ def blog_info(repo, blog_repo, brief=False):
         return None
     if brief:
         return {"link": blogmod.link_template(blog_repo), "base": blogmod.base(blog_repo), "tool_link": "",
-                "cats": blogmod.categories(blog_repo), "owner": "Theyashsawarkar"}
+                "cats": blogmod.categories(blog_repo), "series": blogmod.series(blog_repo), "owner": "Theyashsawarkar"}
     tool_link = site_url(repo)
     m = re.search(r"github\.com/([^/]+)", _git(repo, "remote", "get-url", "origin") or "")
     return {"link": blogmod.link_template(blog_repo), "base": blogmod.base(blog_repo), "tool_link": tool_link,
-            "cats": blogmod.categories(blog_repo), "owner": m.group(1) if m else "Theyashsawarkar"}
+            "cats": blogmod.categories(blog_repo), "series": blogmod.series(blog_repo),
+            "owner": m.group(1) if m else "Theyashsawarkar"}
 
 
 def write(idea, repo, generic=False, budget=CLAUDE_BUDGET, blog_repo=None):

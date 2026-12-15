@@ -24,6 +24,7 @@ Chart types (every number in them comes from the story's facts; `check()` holds 
 `tone` is bad, wait, ok or plain.
 """
 import html
+import math
 import re
 
 MOODS = {"red": "#f38ba8", "yellow": "#f9e2af", "green": "#a6e3a1", "peach": "#fab387"}
@@ -254,6 +255,51 @@ def _texts(x):
         yield str(x)
 
 
+def _down(x, step=1):
+    return int(math.floor(x / step + 1e-9) * step)
+
+
+_RANGE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[–-]\s*(\d[\d,]*(?:\.\d+)?)")
+
+
+def _quantities(line):
+    """The numbers on a line as (low, high): a range like 39–42 is one measurement, a single number is (n, n)."""
+    out, spans = [], []
+    for m in _RANGE.finditer(line):
+        lo, hi = sorted((float(_norm(m.group(1))), float(_norm(m.group(2)))))
+        out.append((lo, hi))
+        spans.append(m.span())
+    for m in _NUM.finditer(line):
+        if re.match(r"\s*(?:x\b|×|%)", line[m.end():]):   # already a ratio or a share, not a measurement
+            continue
+        if not any(a <= m.start() < b for a, b in spans):
+            v = float(_norm(m.group()))
+            out.append((v, v))
+    return [q for q in out if q[0] > 0]
+
+
+def derived(source):
+    """Numbers a cover may show that the facts don't spell out but prove: from two measurements on the same
+    line (a before and an after), the share less or more, the ratio, the difference, and a monthly figure as a
+    year. Always the modest reading: a range counts from its end nearer the other number; a result may be
+    rounded to the nearest unit (79.7% as ~80%), but to 5 or 10 and to one decimal only DOWN."""
+    out = set()
+    for line in (source or "").splitlines():
+        qs = _quantities(line)
+        for x in qs:
+            for y in qs:
+                big, small = x[0], y[1]            # the bigger one's low end, the smaller one's high end
+                if small <= 0 or big <= small:
+                    continue
+                for pct in ((big - small) / big * 100, (big - small) / small * 100):   # % less, % more
+                    out |= {str(_down(pct, k)) for k in (1, 5, 10)} | {str(round(pct))}   # ~80% for 79.7
+                r = big / small                                                        # 5x, 4.3x
+                out |= {str(_down(r)), str(round(r)), _norm(f"{math.floor(r * 10 + 1e-9) / 10:.1f}")}
+                out |= {str(_down(big - small)), _norm(f"{math.floor((big - small) * 10 + 1e-9) / 10:.1f}")}
+                out |= {str(_down((big - small) * 12, k)) for k in (1, 10)}           # per month, as a year
+    return out
+
+
 def problems(cover, source):
     """What's wrong with a cover: missing parts, an unknown chart or mood, and every number it shows that the
     story's own text (facts, blog post) doesn't have. A chart's scale numbers count too."""
@@ -274,6 +320,7 @@ def problems(cover, source):
         out.append("big is over 9 characters")
     have = {_norm(n) for n in _NUM.findall(source or "")}
     have |= {d for w, d in WORDS.items() if re.search(rf"\b{w}\b", source or "", re.IGNORECASE)}
+    have |= derived(source)
     seen = set()
     for t in _texts({k: v for k, v in cover.items()}):
         for n in _NUM.findall(t):

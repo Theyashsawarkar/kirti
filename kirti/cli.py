@@ -306,6 +306,27 @@ def cmd_blog(a):
     b = blog.get(con, p["story"])
     if not b:
         _die(f"#{a.id}'s story has no blog post")
+    if getattr(a, "category", None) is not None or getattr(a, "series", None) is not None:
+        r = blog.repo(con)
+        if not r:
+            _die("no blog repo is set (kirti set blog_repo …)")
+        cat = a.category if a.category is not None else b["category"]
+        ser = a.series if a.series is not None else b["series"]
+        bad = blog.problems({**dict(b), "category": cat, "series": ser}, blog.categories(r), blog.series(r))
+        if bad:
+            _die("; ".join(bad))
+        con.execute("UPDATE blogs SET category=?, series=?, updated=? WHERE story=?", (cat, ser, db.now(), p["story"]))
+        db.event(con, "blog", p["story"], "filed", category=cat, series=ser)
+        was_out = b["state"] in ("pushed", "live")
+        blog.reopen(con, p["story"], commit=False)
+        con.commit()
+        print(f"#{a.id}: blog post filed under {cat}" + (f", series {ser}" if ser else ""))
+        if was_out:
+            try:
+                print(f"blog post updated at {blog.ensure_live(con, p['story'])}")
+            except blog.BlogError as e:
+                _warn(f"the change didn't go live yet ({e}); it goes out before the story's posts")
+        return
     if getattr(a, "live", False):
         try:
             link = blog.ensure_live(con, p["story"])
@@ -722,7 +743,7 @@ def cmd_revise(a):
         _die(f"#{a.id} wasn't changed: {e}")
     if b and a.blog:
         nb = draft["blog"]
-        problems += blog.problems(nb, blog.categories(r))
+        problems += blog.problems({**nb, "series": nb.get("series", b["series"])}, blog.categories(r), blog.series(r))
         if not problems:
             err = blog.check_builds(r, {**dict(b), **nb})
             if err:
@@ -742,9 +763,9 @@ def cmd_revise(a):
             _warn(f"#{v['id']} ({v['site']}) is already posted: its change isn't used")
     if b and a.blog:
         nb = draft["blog"]
-        con.execute("UPDATE blogs SET title=?, summary=?, category=?, body=?, updated=? WHERE story=?",
-                    (nb["title"].strip(), nb["summary"].strip(), nb["category"], nb["body"].strip() + "\n",
-                     db.now(), p["story"]))
+        con.execute("UPDATE blogs SET title=?, summary=?, category=?, series=?, body=?, updated=? WHERE story=?",
+                    (nb["title"].strip(), nb["summary"].strip(), nb["category"], str(nb.get("series", b["series"]) or ""),
+                     nb["body"].strip() + "\n", db.now(), p["story"]))
         blog.reopen(con, p["story"], commit=False)
         db.event(con, "blog", p["story"], "revised", ask=ask[:500])
     con.commit()
@@ -1636,7 +1657,7 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
             draft[site] = draft[site].replace(link, real)
         draft["link"] = real
         post_blog = (slug, b)
-        if not blog.problems(b, blog.categories(blog_repo)):
+        if not blog.problems(b, blog.categories(blog_repo), blog.series(blog_repo)):
             err = blog.check_builds(blog_repo, {**b, "slug": slug, "tool": "", "cover": ""})
             if err:
                 problems.append(f"the blog post doesn't build: {err}")
@@ -2614,11 +2635,14 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="Print them as JSON")
 
     s = cmd("Posts", "blog", "Show a story's blog post (it goes live before the story is posted), or replace it",
-            cmd_blog, ["kirti blog 12", "kirti blog 12 --body post.md", "kirti blog 12 --live"])
+            cmd_blog, ["kirti blog 12", "kirti blog 12 --body post.md", "kirti blog 12 --live",
+                       "kirti blog 12 --category cloud --series aws"])
     s.add_argument("id", type=int, help="A post of the story")
     s.add_argument("--body", help="A Markdown file (or text) to replace the blog post's body, while it's a draft")
     s.add_argument("--live", action="store_true",
                    help="Put the blog post live now (pushed and seen answering); the posts keep their slots")
+    s.add_argument("--category", help="File it under another category (a key of blog.toml's [categories])")
+    s.add_argument("--series", help="Make it a part of a series (a key of blog.toml's [series]; '' takes it out)")
 
     s = cmd("Posts", "show", "Show one post in full", cmd_show, ["kirti show 12", "kirti show 12 --json"])
     s.add_argument("id", type=int, metavar="ID", help="The post's id (from kirti list)")

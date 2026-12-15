@@ -68,6 +68,12 @@ def categories(r):
     return {k: str(v.get("title", k)) for k, v in (config(r).get("categories") or {}).items()}
 
 
+def series(r):
+    """{key: "title: blurb"} from blog.toml's [series]: posts that name one are its parts, in date order."""
+    return {k: f"{v.get('title', k)}: {v.get('blurb', '')}".strip(": ")
+            for k, v in (config(r).get("series") or {}).items()}
+
+
 def link_template(r):
     return f"{base(r)}/p/{SLUG_MARK}/"
 
@@ -96,7 +102,7 @@ def free_slug(con, r, title):
 
 # ───────────────────────── the draft ─────────────────────────
 
-def problems(b, cats):
+def problems(b, cats, series_keys=None):
     """What's wrong with a draft's blog part, as sentences the writer can act on ([] = fine)."""
     if not isinstance(b, dict):
         return ["'blog' must be {\"title\", \"summary\", \"category\", \"body\"}"]
@@ -110,6 +116,9 @@ def problems(b, cats):
         errs.append(f"the blog summary is {len(b['summary'])} characters; keep it under {SUMMARY_MAX}")
     if b["category"] not in cats:
         errs.append(f"the blog category must be one of {', '.join(cats)}")
+    ser = b.get("series") or ""
+    if not isinstance(ser, str) or (ser and ser not in (series_keys or {})):
+        errs.append("the blog series must be empty or one of: " + (", ".join(series_keys or {}) or "(none yet)"))
     words = len(re.findall(r"\w+", b["body"]))
     if words < MIN_WORDS:
         errs.append(f"the blog post is {words} words; write at least {MIN_WORDS}: it's where the detail goes")
@@ -129,10 +138,10 @@ def public_texts(b):
 
 
 def save(con, story, slug, b, tool="", cover="", commit=True):
-    con.execute("INSERT INTO blogs(story,slug,title,summary,category,tool,body,cover,state,created,updated)"
-                " VALUES(?,?,?,?,?,?,?,?,'draft',?,?)",
-                (story, slug, b["title"].strip(), b["summary"].strip(), b["category"], tool, b["body"].strip() + "\n",
-                 str(cover or ""), db.now(), db.now()))
+    con.execute("INSERT INTO blogs(story,slug,title,summary,category,series,tool,body,cover,state,created,updated)"
+                " VALUES(?,?,?,?,?,?,?,?,?,'draft',?,?)",
+                (story, slug, b["title"].strip(), b["summary"].strip(), b["category"], str(b.get("series") or ""), tool,
+                 b["body"].strip() + "\n", str(cover or ""), db.now(), db.now()))
     db.event(con, "blog", story, "created", slug=slug)
     if commit:
         con.commit()
@@ -158,6 +167,12 @@ def markdown(b, day=None):
     """The post file the blog builds from."""
     meta = [f"title = {_toml_str(b['title'])}", f"summary = {_toml_str(b['summary'])}",
             f"date = {(day or date.today()).isoformat()}", f"category = {_toml_str(b['category'])}"]
+    try:
+        ser = b["series"]          # a row from before the series column, or a plain dict without it
+    except (KeyError, IndexError):
+        ser = ""
+    if ser:
+        meta.append(f"series = {_toml_str(ser)}")
     if b["tool"]:
         meta.append(f"tool = {_toml_str(b['tool'])}")
     if b["cover"]:

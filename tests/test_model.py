@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from kirti import infographic, writer
 from kirti import model as M
-from kirti import writer
 
 NOW = datetime(2026, 12, 3, 12, 0)
 
@@ -407,6 +407,18 @@ class Covers(unittest.TestCase):
 
 class Hooks(unittest.TestCase):
     """A cover's hook and chart: every number must be the story's own."""
+
+    def test_a_share_or_ratio_the_facts_prove_is_allowed_read_modestly(self):
+        facts = "Merge to live 39–42 min -> 7.9 min (5x faster)\nServer $96 → ~$22 a month\nTests 2 of 4 runs failed"
+        d = infographic.derived(facts)
+        for ok in ("80", "79", "75", "4.9", "5", "31", "77", "888", "880"):
+            self.assertIn(ok, d, ok)
+        for bad in ("81", "85", "90", "890"):   # the slow end of a range, or rounded up past the unit
+            self.assertNotIn(bad, d, bad)
+        self.assertNotIn("87", infographic.derived("39 min, and 5x faster"))   # a ratio isn't a measurement
+        self.assertNotIn("80", infographic.derived("39 min\n7.9 min"))       # only from one fact line
+        cover = {**self.GOOD, "big": "80%", "sub": "less waiting on every merge"}
+        self.assertEqual(infographic.problems(cover, facts + "\n128 test files failed after minute 12, 81 min"), [])
 
     GOOD = {  # noqa: RUF012 (read only)
             "big": "128", "sub": "test files failed after minute 12", "title": "Our test database died at minute 12",
