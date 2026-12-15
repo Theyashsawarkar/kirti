@@ -27,12 +27,15 @@ from . import (
     harvest,
     importer,
     infographic,
+    learning,
     netcfg,
     paths,
     privacy,
+    research,
     settings,
     skills,
     slots,
+    stages,
     tracker,
     wins,
     writer,
@@ -578,7 +581,7 @@ def _keep_together(con, pid, slot):
     for o in db.story_posts(con, p["story"]):
         if o["id"] == pid or o["state"] != "scheduled":
             continue
-        when = datetime.combine(slot.date(), slots._at(con, o["site"]))
+        when = datetime.combine(slot.date(), slots._at(con, o["site"], slot.date()))
         if o["slot"] and datetime.fromisoformat(o["slot"]) == when:
             continue
         if when <= datetime.now():
@@ -1028,7 +1031,7 @@ def cmd_spread(a):
         day = day_of.get(r["story"] or r["id"])
         if day is None:
             continue
-        when = datetime.combine(day, slots._at(con, r["site"]))
+        when = datetime.combine(day, slots._at(con, r["site"], day))
         old = datetime.fromisoformat(r["slot"])
         if when <= earliest or when == old:
             continue
@@ -1659,7 +1662,14 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
         raise WriteError(f"{repo.name} isn't a public repo (or GitHub didn't answer); Kīrti doesn't post about it")
     print(f"idea #{iid}: writing ({'its brief' if is_brief else repo.name})…", flush=True)
     blog_repo = blog.repo(con)
-    draft, problems = writer.write(dict(idea), repo, budget=budget, blog_repo=blog_repo)
+    if db.setting(con, "writer") == "staged":   # a call per skill, each checked (kirti/stages.py)
+        info = writer.blog_info(repo, blog_repo, brief=is_brief) if blog_repo else None
+        try:
+            draft, problems = stages.write(dict(idea), repo, info, con=con, budget=budget, voice=writer.voice())
+        except skills.SkillError as e:
+            draft, problems = {"topic": idea["title"], "linkedin": "", "x": ""}, [str(e)]
+    else:
+        draft, problems = writer.write(dict(idea), repo, budget=budget, blog_repo=blog_repo)
     post_blog = None
     b = draft.get("blog") if isinstance(draft.get("blog"), dict) else {}
     if blog_repo and not all(isinstance(b.get(k), str) and b[k].strip() for k in ("title", "summary", "category", "body")):
@@ -1707,6 +1717,7 @@ def _write_claimed(con, idea, at, budget=writer.CLAUDE_BUDGET, me=(0, "")):
             state, why = "held", f"not scheduled: {e}"
     source = {**json.loads(idea["source"] or "{}"), "idea": iid, "facts": draft.get("facts", []),
               "hooks": writer.hooks_spec(draft) if isinstance(draft.get("hooks"), dict) else {},
+              "bundle": draft.get("bundle", ""),
               "guesses": draft.get("guesses", [])}
     made, noted = [], []
     try:   # the idea first: this takes the write lock, so the claim check and the posts are one step
@@ -2118,13 +2129,38 @@ def _network_skill():
     """The network skill's folder (vishvakarma's copy), resolved: rules are written for real paths."""
     if os.environ.get("KIRTI_NETWORK_SKILL"):
         return Path(os.environ["KIRTI_NETWORK_SKILL"]).expanduser().resolve()
+    for name in ("mitralabha", "network"):   # mitralābha, once the network skill
+        try:
+            r = subprocess.run(["vishvakarma", "path", name], capture_output=True, text=True, timeout=20, check=False)
+            if r.returncode == 0 and r.stdout.strip() and Path(r.stdout.strip()).is_dir():
+                return Path(r.stdout.strip()).resolve()
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    for name in ("mitralabha", "network"):
+        if (Path.home() / ".claude/skills" / name).is_dir():
+            return (Path.home() / ".claude/skills" / name).resolve()
+    return (Path.home() / ".claude/skills/mitralabha").resolve()
+
+
+def _todays_pace(focus=""):
+    """(focus, quiet): today's plan from the sahaja skill, added to the run's focus: how many new people on each
+    site (varied day to day inside network.toml's daily limits) and the gaps to leave between actions. quiet is
+    True on a day sahaja leaves empty."""
     try:
-        r = subprocess.run(["vishvakarma", "path", "network"], capture_output=True, text=True, timeout=20, check=False)
-        if r.returncode == 0 and r.stdout.strip() and Path(r.stdout.strip()).is_dir():
-            return Path(r.stdout.strip()).resolve()
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return (Path.home() / ".claude/skills/network").resolve()
+        pace = skills.module("sahaja")
+        cfg = netcfg.load()
+    except Exception:   # noqa: BLE001 (no sahaja or no config: the skill's own limits stand)
+        return focus, False
+    today = datetime.now().date()
+    li = pace.day_volume(today, int(cfg.get("linkedin_per_day", 15)))
+    x = pace.day_volume(today, int(cfg.get("x_per_day", 15)))
+    if li == 0 and x == 0:
+        return focus, True
+    gaps = ", ".join(f"{g:g}" for g in pace.gaps(min(li + x, 30), seed=today.isoformat()))
+    plan = (f"Today's pace (sahaja; act like a person, not a clock): at most {li} new people on LinkedIn and {x} on "
+            f"X today. Before each action read the page (scroll, look at the profile). Between actions wait these "
+            f"seconds, in order, with sutradhar's wait step: {gaps}. Never send the same note twice.")
+    return (f"{focus}. {plan}" if focus else plan), False
 
 
 def outreach_cmd(skill, data, focus=""):
@@ -2323,6 +2359,47 @@ def _lock_holders(lock):
     return out
 
 
+def cmd_learn(a):
+    """ānvīkṣikī's weekly fit: each posted version's 72-hour reading, against its platform's recent median, gives
+    the odds the next stories' draws use (anvikshiki-state.json). Slow on purpose: odds move only on strong evidence."""
+    if a.install or a.uninstall:
+        try:
+            return slots.periodic_timer("learn", "the weekly learning fit", "learn", "Sun *-*-* 03:30:00",
+                                        delay="90min", timeout_min=10, install=a.install)
+        except slots.ArmError as e:
+            _die(str(e))
+    con = _con()
+    try:
+        state = learning.learn(con)
+    except skills.SkillError as e:
+        _die(str(e))
+    if not state:
+        print("nothing to learn from yet: no posted version has a reading 48 hours or more in")
+        return
+    for platform, st in state.items():
+        moved = {f: o for f, o in st["odds"].items() if len({round(v, 3) for v in o.values()}) > 1}
+        print(f"{platform}: {st['posts']} posts; " + ("odds moved for " + ", ".join(moved) if moved
+                                                      else "not enough evidence to move any odds yet (that's expected early)"))
+
+
+def cmd_research(a):
+    """ānvīkṣikī's monthly research: new published work, graded, kept as hypotheses; never edits a skill."""
+    if a.install or a.uninstall:
+        try:
+            return slots.periodic_timer("research", "the monthly research read", "research", "*-*-01 04:00:00",
+                                        delay="4h", timeout_min=30, install=a.install)
+        except slots.ArmError as e:
+            _die(str(e))
+    try:
+        new, out = research.run(research.default_ask)
+    except (skills.SkillError, RuntimeError, OSError, ValueError) as e:
+        _die(str(e))
+    good = [f for f in new if f["grade"] in ("moderate", "high") and f.get("proposal")]
+    print(f"{len(new)} new finding(s), {len(good)} worth testing; proposals: {out}")
+    if good:
+        _notify("Kīrti: new research to test", f"{len(good)} graded finding(s) worth testing; see {out.name}")
+
+
 def cmd_outreach(a):
     """Today's outreach: the network skill, run by Claude in your browser, within the limits in network.toml."""
     if a.install or a.uninstall:
@@ -2341,6 +2418,13 @@ def cmd_outreach(a):
             started = ""
         held = "; ".join(f"pid {pid}: {cmd}" for pid, cmd in _lock_holders(lock))
         _die(f"an outreach run is already going{started}" + (f"; the lock is held by {held}" if held else ""))
+    focus, quiet = _todays_pace(a.focus)
+    if quiet:   # sahaja: now and then a quiet day, like a person's
+        lock.unlink(missing_ok=True)
+        os.close(fd)
+        print("a quiet day: no outreach today (sahaja varies the days, inside your limits)")
+        return
+    a.focus = focus
     data = _network_dir().resolve()
     log = paths.data_dir() / f"outreach-{datetime.now():%Y-%m-%d-%H%M}.log"
     ok = False
@@ -2842,6 +2926,16 @@ def main(argv=None):
     s.add_argument("ids", type=int, nargs="+", metavar="ID", help="The wins' ids")
 
     # ── Network
+    s = cmd("Posts", "learn", "Learn from reach: the weekly fit that sets the next draws' odds (slow on purpose)",
+            cmd_learn, ["kirti learn", "kirti learn --install"])
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--install", action="store_true", help="Run it every Sunday night (a systemd timer)")
+    g.add_argument("--uninstall", action="store_true", help="Stop running it weekly")
+    s = cmd("Posts", "research", "Read new published research, graded, kept as hypotheses (never edits a skill)",
+            cmd_research, ["kirti research", "kirti research --install"])
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--install", action="store_true", help="Run it on the 1st of every month (a systemd timer)")
+    g.add_argument("--uninstall", action="store_true", help="Stop running it monthly")
     s = cmd("Network", "outreach", "Run today's outreach: the network skill in your browser, within your limits",
             cmd_outreach, ["kirti outreach", "kirti outreach --focus 'LinkedIn only'", "kirti outreach --install"])
     s.add_argument("--focus", default="", help="Tell the run what to focus on, e.g. 'LinkedIn only'")

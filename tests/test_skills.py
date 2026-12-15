@@ -43,7 +43,7 @@ class Find(unittest.TestCase):
         os.environ.pop("KIRTI_SKILLS", None)
         with self.assertRaisesRegex(skills.SkillError, "comes with vishvakarma"):
             skills.path("akarshan")
-        self.assertEqual([ok for _, ok, _ in skills.doctor()], [False])
+        self.assertFalse(any(ok for _, ok, _ in skills.doctor()))            # every skill missing, each named
 
     def test_an_older_skill_is_named_not_used(self):
         old = self.t / "akarshan"

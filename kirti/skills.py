@@ -26,7 +26,15 @@ class SkillError(RuntimeError):
 # What Kīrti calls in each skill's script: a skill without these is too old (update vishvakarma).
 NEEDS = {
     "akarshan": ("hooks", ("check", "render", "derived", "page", "PLATFORMS")),
+    "tattvabodha": ("facts", ("check", "shares", "allowed_numbers", "measured")),
+    "maryada": ("guard", ("check",)),
+    "kathashilpa": ("blog", ("check",)),
+    "sukti": ("posts", ("check",)),
+    "anvikshiki": ("learn", ("eligible", "draw", "fit")),
+    "sahaja": ("pace", ("post_time", "day_volume", "gaps")),
 }
+# Skills only told to the model (no script Kīrti calls).
+TEXT_ONLY = ("vagmita",)
 
 
 def _env_name(name):
@@ -88,6 +96,11 @@ def module(name):
 def doctor():
     """(name, ok, what) for each skill Kīrti uses."""
     out = []
+    for name in TEXT_ONLY:
+        try:
+            out.append((name, True, str(path(name))))
+        except SkillError as e:
+            out.append((name, False, str(e)))
     for name in NEEDS:
         try:
             module(name)

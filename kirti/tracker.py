@@ -65,6 +65,9 @@ def record(con, p, m, url=""):
     curve = [pt for pt in old.get("curve", []) if pt[0] < hours - 0.5] + [[hours, m["views"]]]
     new = {**m, "at": db.now(), "curve": curve[-40:]}
     fields = {"metrics": json.dumps(new)}
+    con.execute("INSERT INTO outcomes(post,site,hours,views,likes,comments,reposts,taken) VALUES(?,?,?,?,?,?,?,?)",
+                (p["id"], p["site"], hours, int(m.get("views") or 0), int(m.get("likes") or 0),
+                 int(m.get("comments") or 0), int(m.get("reposts") or 0), db.now()))
     if url and not p["url"]:
         fields["url"] = url
     con.execute(f"UPDATE posts SET {', '.join(k + '=?' for k in fields)} WHERE id=?", (*fields.values(), p["id"]))

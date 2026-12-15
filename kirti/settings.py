@@ -61,6 +61,10 @@ SETTINGS = {s.key: s for s in (
     Setting("auto_level", "choice", "Choose how much Kīrti does alone: off (nothing), ask (drafts wait for you), "
             "veto (posts unless you skip the notice), full", choices=LEVELS),
     Setting("per_week", "int", "Limit posts per site per week", 1, 7),
+    Setting("vary_time", "choice", "Choose whether posting times vary day to day around the set time (sahaja: "
+            "on) or go out on the set minute every day (off)", choices=("on", "off")),
+    Setting("writer", "choice", "Choose how a story is written: single (one model call) or staged (a call per "
+            "skill: facts, blog post, then titles and posts side by side, each checked)", choices=("single", "staged")),
     Setting("days", "days", "Choose the days posts go out on"),
     Setting("slot.linkedin", "time", "Set the time LinkedIn posts go out"),
     Setting("slot.x", "time", "Set the time X posts go out"),

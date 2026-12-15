@@ -58,7 +58,7 @@ def skill_version(folder):
 
 class Bundle:
     def __init__(self, story, root=None):
-        self.story = int(story)
+        self.story = str(story)              # a story's id, or "idea-<id>" while it's being written
         self.dir = Path(root or paths.data_dir() / "stories") / str(self.story)
         self.dir.mkdir(parents=True, exist_ok=True)
 

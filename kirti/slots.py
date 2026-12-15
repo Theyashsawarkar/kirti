@@ -28,6 +28,11 @@ class NoSlot(RuntimeError):
     """No free slot: the days or per_week settings leave none."""
 
 
+def _vary(con):
+    """Whether posting times vary (the vary_time setting; KIRTI_VARY_TIME overrides it, for tests)."""
+    return (os.environ.get("KIRTI_VARY_TIME") or _get(con, "vary_time")) == "on"
+
+
 def _get(con, key):
     """A setting as it should be: one stored before settings were checked falls back to the default."""
     try:
@@ -40,9 +45,24 @@ def _days(con):
     return {DAYS.index(d) for d in _get(con, "days").split(",") if d in DAYS}
 
 
-def _at(con, site):
+def _at(con, site, day=None):
+    """The site's posting time: its setting, or on a given day (with vary_time on) a time sahaja draws for that
+    day inside a window around it (45 min before to 75 min after), so posts don't go out on the same minute
+    every day. Seeded by the day and the window: both sites with the same setting get the same time."""
     h, m = _get(con, f"slot.{site}").split(":")
-    return time(int(h), int(m))
+    base = time(int(h), int(m))
+    if day is None or not _vary(con):
+        return base
+    try:
+        from . import skills
+        pace = skills.module("sahaja")
+    except Exception:   # noqa: BLE001 (no sahaja: the set time)
+        return base
+    mins = base.hour * 60 + base.minute
+    lo, hi = max(0, mins - 45), min(23 * 60 + 45, mins + 75)
+    window = f"{lo // 60:02d}:{lo % 60:02d}-{hi // 60:02d}:{hi % 60:02d}"
+    recent = [pace.post_time(day - timedelta(days=k), window) for k in (2, 1)]
+    return pace.post_time(day, window, quarter=True, recent=recent).time()
 
 
 def taken(con, site=None):
@@ -60,7 +80,13 @@ def _busy(con):
 
 
 def _first_time(con):
-    return min(_at(con, s) for s in ("linkedin", "x"))
+    """The earliest a post can go out in a day: the set time, or 45 min before it when times vary (sahaja's
+    window starts there), so a day still counts only when every time it could draw is ahead."""
+    t = min(_at(con, s) for s in ("linkedin", "x"))
+    if not _vary(con):
+        return t
+    m = max(0, t.hour * 60 + t.minute - 45)
+    return time(m // 60, m % 60)
 
 
 def _pick(after, days, per_week, busy):
@@ -105,8 +131,7 @@ def free_days(con, after=None, n=3, ignore=(), story=None):
 
 def free_slots(con, site, after=None, n=3, ignore=None):
     """The next n free slots for one site (its time on the next free story days)."""
-    at = _at(con, site)
-    return [datetime.combine(d, at) for d in free_days(con, after, n, ignore=() if ignore is None else ignore)]
+    return [datetime.combine(d, _at(con, site, d)) for d in free_days(con, after, n, ignore=() if ignore is None else ignore)]
 
 
 def next_slot(con, site, after=None, ignore=None):
@@ -114,7 +139,6 @@ def next_slot(con, site, after=None, ignore=None):
     goes on that day, when its time there is still ahead and the site is free; else the next
     free story day. NoSlot says what to change."""
     after = after or datetime.now()
-    at = _at(con, site)
     story = None
     if isinstance(ignore, int):
         row = con.execute("SELECT story FROM posts WHERE id=?", (ignore,)).fetchone()
@@ -123,7 +147,7 @@ def next_slot(con, site, after=None, ignore=None):
         busy = _busy(con)
         for pid, st, s, w in sorted(busy, key=lambda b: b[3]):
             if st == story and pid != ignore and s != site:
-                when = datetime.combine(w.date(), at)
+                when = datetime.combine(w.date(), _at(con, site, w.date()))
                 clash = any(s2 == site and w2.date() == w.date() and p2 != ignore for p2, _st, s2, w2 in busy)
                 if when > after and not clash:
                     return when
@@ -131,7 +155,7 @@ def next_slot(con, site, after=None, ignore=None):
     if not free:
         name = "LinkedIn" if site == "linkedin" else "X"
         raise NoSlot(f"no free {name} slot in the next year: check `kirti set days` and `kirti set per_week`")
-    return datetime.combine(free[0], at)
+    return datetime.combine(free[0], _at(con, site, free[0]))
 
 
 HELP_WHEN = "'next' (best free slot), 'now', 'draft' (no slot), 'tue 9:00', 'tomorrow 20:00' or 'YYYY-MM-DD HH:MM'"
@@ -396,7 +420,7 @@ def outreach_timer(install=True):
                "[Unit]\nDescription=Kīrti: today's outreach (the network skill, within your limits)\n\n"
                f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} outreach\nTimeoutStartSec={OUTREACH_TIMEOUT_MIN}min\n")
         _write(u / "kirti-outreach.timer", "[Unit]\nDescription=Kīrti: the daily outreach\n\n[Timer]\n"
-               f"OnCalendar=*-*-* {OUTREACH_AT}:00\nPersistent=true\nRandomizedDelaySec=20min\n\n"
+               f"OnCalendar=*-*-* {OUTREACH_AT}:00\nPersistent=true\nRandomizedDelaySec=150min\n\n"
                "[Install]\nWantedBy=timers.target\n")
         _systemctl("daemon-reload")
         r = _systemctl("enable", "--now", "kirti-outreach.timer")
@@ -409,6 +433,28 @@ def outreach_timer(install=True):
             (u / n).unlink(missing_ok=True)
         _systemctl("daemon-reload")
         print("the daily outreach is off")
+
+
+def periodic_timer(name, what, args, calendar, delay="30min", timeout_min=60, install=True):
+    """kirti-<name>.timer: `kirti <args>` on a calendar (systemd OnCalendar), at a random point within `delay`
+    of it (sahaja: never on the same minute), caught up after a sleep (Persistent)."""
+    u = paths.units_dir()
+    if install:
+        _write(u / f"kirti-{name}.service", f"[Unit]\nDescription=Kīrti: {what}\n\n[Service]\nType=oneshot\n"
+               f"ExecStart={kirti_cmd()} {args}\nTimeoutStartSec={timeout_min}min\n")
+        _write(u / f"kirti-{name}.timer", f"[Unit]\nDescription=Kīrti: {what}\n\n[Timer]\nOnCalendar={calendar}\n"
+               f"Persistent=true\nRandomizedDelaySec={delay}\n\n[Install]\nWantedBy=timers.target\n")
+        _systemctl("daemon-reload")
+        r = _systemctl("enable", "--now", f"kirti-{name}.timer")
+        if r.returncode != 0:
+            raise ArmError(f"systemctl couldn't start {what}: {(r.stderr or '').strip()}")
+        print(f"{what}: on ({calendar})")
+    else:
+        _systemctl("disable", "--now", f"kirti-{name}.timer")
+        for n in (f"kirti-{name}.timer", f"kirti-{name}.service"):
+            (u / n).unlink(missing_ok=True)
+        _systemctl("daemon-reload")
+        print(f"{what}: off")
 
 
 def disarm(pid, kinds=("publish", "notice", "blog")):
