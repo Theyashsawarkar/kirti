@@ -2,6 +2,33 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.26.1 (2026-12-15)
+
+- `kirti rewrite` keeps the story's blog category even when the blog stage answers another one: code pins it, the model doesn't choose it. With vishvakarma 0.18.1 (code, list markers, commit hashes and "comment out" no longer refused), the gates stop refusing honest stories.
+
+## 0.26.0 (2026-12-15)
+
+- `kirti rewrite ID [--take-over]`: writes a story again, whole, with the staged skills, keeping its day and blog address; holds its versions while it writes and puts them back exactly on any failure (crash-safe); refuses a story partly out, listed, or due within 13 hours.
+- The staged writer hardened from two reviews: facts anchored to the idea's commits or the published story, every cover field checked for truth and privacy, the draw shared by both platforms, counts taken from the story.
+
+## 0.25.0 (2026-12-15)
+
+- Writing in stages (`writer = staged`): facts (tattvabodha) → a fair draw (anvikshiki) → the blog post (kathashilpa) → titles and covers (akarshan) ∥ the posts (sukti), each checked by its skill's script and kept in the story's bundle.
+- `kirti learn` (weekly) and `kirti research` (monthly), each with `--install`: learning from reach slowly, research kept as hypotheses that never edit a skill.
+- A human pace (sahaja): post times vary on quarter hours around the slot, outreach volume and start time vary, quiet days.
+
+## 0.24.0 (2026-12-15)
+
+- Skills load from vishvakarma, never copied (`kirti doctor` lists them); a story's bundle with content hashes, provenance and `stale()`/`verify()`.
+
+## 0.23.0 (2026-12-15)
+
+- Each place gets its own titles and picture (akarshan): 4:5 LinkedIn and X covers, a 16:9 blog cover, a 1200 × 630 link preview, search and preview titles; percentages up front, exact figures in the middle.
+
+## 0.22.0 (2026-12-15)
+
+- Blog series (the AWS stories are one), and covers may show the shares the facts prove.
+
 ## 0.21.1 (2026-12-14)
 
 - LinkedIn scheduling no longer fails for the first days of next month: its calendar shows them greyed out at the end of this month, and `schedule_linkedin` clicked that disabled copy instead of turning the page.

@@ -216,6 +216,8 @@ def write(idea, repo, blog_info, con=None, budget=writer.CLAUDE_BUDGET, voice=""
         bctx = {"story": story, "draw": pick, "voice": voice, "categories": cats, "series": series,
                 "link": link, "tool_link": (blog_info or {}).get("tool_link", "")}
         def check_blog(d):
+            if len(cats) == 1 and isinstance(d, dict):   # a rewrite keeps its category: code pins it, not the model
+                d["category"] = next(iter(cats))
             err = blog_mod.check(d, story, list(cats) or None, list(series))[0]
             if err:
                 return err

@@ -109,6 +109,17 @@ class Rewrite(Staged):
         self.assertTrue(b["og"].endswith("og.png"))
         self.assertEqual(b["seo_title"], "A made-up CI, ~80% less waiting")
 
+    def test_a_rewrite_keeps_its_category_whatever_the_model_answers(self):
+        self.write()
+        con = db.connect()
+        slug, cat = con.execute("SELECT slug, category FROM blogs").fetchone()
+        url = "https://blogs.example.dev/p/" + slug + "/"
+        again = json.loads(json.dumps(STAGED).replace(LINK, url))
+        again["stages"]["blog"]["category"] = "not-a-category"
+        self.drafts.write_text(json.dumps([again]))
+        self.assertIn("rewritten", self.run_cli("rewrite", "1"))
+        self.assertEqual(db.connect().execute("SELECT category FROM blogs").fetchone()[0], cat)
+
 
 class Hardening(Staged):
     def test_a_rewrite_that_fails_puts_the_story_back_exactly(self):
