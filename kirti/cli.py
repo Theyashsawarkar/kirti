@@ -602,12 +602,13 @@ def cmd_move(a):
 
 
 def _keep_together(con, pid, slot):
-    """A story's versions go out on one day: the others follow a moved one to that day, at their own times."""
+    """A story's versions go out together: the others follow a moved one to the same moment (the rule: one day,
+    X and LinkedIn at the same time; a moved version's time was chosen, so a varied time mustn't split them)."""
     p = db.post(con, pid)
     for o in db.story_posts(con, p["story"]):
         if o["id"] == pid or o["state"] != "scheduled":
             continue
-        when = datetime.combine(slot.date(), slots._at(con, o["site"], slot.date()))
+        when = slot
         if o["slot"] and datetime.fromisoformat(o["slot"]) == when:
             continue
         if when <= datetime.now():

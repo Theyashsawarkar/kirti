@@ -836,6 +836,22 @@ class WindowCommands(Env):
         x = datetime.fromisoformat(db.post(db.connect(), 2)["slot"])
         self.assertEqual((x.date(), x.hour, x.minute), (day, 10, 0))
 
+    def test_a_moved_version_takes_the_other_to_the_same_minute_even_with_varied_times(self):
+        self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "next")
+        old = os.environ.get("KIRTI_VARY_TIME")
+        os.environ["KIRTI_VARY_TIME"] = "on"
+        try:
+            for k in range(20, 26):                     # several days: a varied time would split one of them
+                day = (datetime.now() + timedelta(days=k)).date()
+                self.run_cli("move", "1", "--at", f"{day.isoformat()} 10:00")
+                con = db.connect()
+                self.assertEqual(db.post(con, 2)["slot"], db.post(con, 1)["slot"], day)
+        finally:
+            if old is None:
+                os.environ.pop("KIRTI_VARY_TIME", None)
+            else:
+                os.environ["KIRTI_VARY_TIME"] = old
+
     def test_the_blog_post_goes_live_a_minute_before_the_first_post(self):
         from kirti import blog, paths
         self.run_cli("add", "--topic", "s", "--text", "long", "--x-text", "short", "--at", "draft")

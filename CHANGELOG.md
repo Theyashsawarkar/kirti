@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## 0.26.2 (2026-12-15)
+
+- `kirti move` takes a story's other versions to the same minute: with varied posting times on, they used to land on the same day at their own varied time (X up to 75 minutes from LinkedIn), breaking the one-time rule.
+
 ## 0.26.1 (2026-12-15)
 
 - `kirti rewrite` keeps the story's blog category even when the blog stage answers another one: code pins it, the model doesn't choose it. With vishvakarma 0.18.1 (code, list markers, commit hashes and "comment out" no longer refused), the gates stop refusing honest stories.
