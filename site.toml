@@ -9,3 +9,22 @@ logo = "assets/logo.svg"
 shloka = "मृत्युः सर्वहरश्चाहमुद्भवश्च भविष्यताम् ।\nकीर्तिः श्रीर्वाक्च नारीणां स्मृतिर्मेधा धृतिः क्षमा ॥"
 shloka_meaning = "I am all-devouring death, and the source of all that is yet to be; among the feminine qualities, I am renown (kīrti), fortune and speech, memory, intelligence, steadfastness and forbearance."
 shloka_source = "Bhagavad Gītā 10.34"
+
+# the home page (scripts/build-site.py): the pitch and three ideas
+lead = "Your work, told well, on time."
+more = "kirti turns your work into stories: a blog post first, then the LinkedIn and X posts linking it, each made for its place and posted at the hour it reaches the most people, while the right people hear of you."
+
+[[ideas]]
+title = "One story, three places"
+text = "A blog post and its LinkedIn and X posts, on the same day."
+icon = "layers"
+
+[[ideas]]
+title = "At the best hour"
+text = "Posts go out when they reach the most people, with the laptop off."
+icon = "live"
+
+[[ideas]]
+title = "You hold the veto"
+text = "Every post is announced ahead; skip any you don't want."
+icon = "shield"
