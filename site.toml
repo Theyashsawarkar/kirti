@@ -28,3 +28,43 @@ icon = "live"
 title = "You hold the veto"
 text = "Every post is announced ahead; skip any you don't want."
 icon = "shield"
+
+# the tour on the home page (made by ~/dotfiles/tour: make.sh kirti /home/yash/.cache/vayu-tours/wt-pub/kirti); times in seconds
+[tour]
+len = 44
+label = "A 44 second tour of kirti: every number at a glance, your posts, as covers, a story, as linkedin shows it, the network, as a board, ideas from your work"
+
+[[tour.chapters]]
+t = 0
+name = "kirti"
+keys = []
+
+[[tour.chapters]]
+t = 8.0
+name = "Every number at a glance"
+keys = ["Super", "P"]
+
+[[tour.chapters]]
+t = 14.8
+name = "Your posts, as covers"
+keys = ["Tab"]
+
+[[tour.chapters]]
+t = 20.9
+name = "A story, as LinkedIn shows it"
+keys = ["↵"]
+
+[[tour.chapters]]
+t = 28.3
+name = "The network, as a board"
+keys = ["Tab"]
+
+[[tour.chapters]]
+t = 34.9
+name = "Ideas from your work"
+keys = ["Tab"]
+
+[[tour.chapters]]
+t = 40.0
+name = "Install"
+keys = []
