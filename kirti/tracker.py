@@ -33,7 +33,7 @@ X_READ = publish.X_POSTS   # both of X's designs (see publish.py)
 def num(s):
     """'1.2K' → 1200, '1,234' → 1234."""
     s = str(s or "0").strip().replace(",", "")
-    m = re.match(r"([\d.]+)\s*([KkMm]?)", s)
+    m = re.match(r"(\d+(?:\.\d+)?)\s*([KkMm]?)", s)
     if not m:
         return 0
     v = float(m.group(1)) * {"k": 1000, "m": 1_000_000}.get(m.group(2).lower(), 1)
@@ -50,7 +50,7 @@ def key(text):
 def x_label(label):
     """'3 replies, 1 like, 44 views' → {'comments': 3, 'likes': 1, 'views': 44, ...}"""
     out = {"views": 0, "likes": 0, "comments": 0, "reposts": 0}
-    for n, word in re.findall(r"([\d.,]+[KkMm]?)\s+(repl|repost|like|view|bookmark)", label or ""):
+    for n, word in re.findall(r"(\d[\d.,]*[KkMm]?)\s+(repl|repost|like|view|bookmark)", label or ""):
         field = {"repl": "comments", "repost": "reposts", "like": "likes", "view": "views"}.get(word)
         if field:
             out[field] = num(n)
