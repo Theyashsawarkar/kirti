@@ -118,7 +118,8 @@ def answer(tool, a):
         if "Post (successful|scheduled)" in c:   # did LinkedIn say it's done?
             return json.dumps("" if os.environ.get("FAKE_LI_SILENT") else "done"), False
         if "[role=dialog],dialog" in c:          # LinkedIn's scheduled list
-            return json.dumps(os.environ.get("FAKE_LI_LIST", "")), False
+            t = os.environ.get("FAKE_LI_LIST", "")
+            return json.dumps(json.dumps({"text": t.replace("MORE", ""), "more": "MORE" in t})), False
         if c.startswith("document.body.innerText+"):   # the page of one X post: is the link under it?
             return json.dumps(os.environ.get("FAKE_X_PAGE", "")), False
         if c == "document.body.innerText":

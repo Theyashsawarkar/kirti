@@ -148,32 +148,35 @@ class HandAhead(Env):
 
 
 class HandedOver(Env):
-    LIST = ("Scheduled (2)\nPosting Sun, Dec 27, 2026 at 10:00 AM\nFeed post\nFirst one, here\n"
-            "Posting Mon, Dec 28, 2026 at 10:00 AM\nFeed post\nSomething of mine")
-
     def setUp(self):
         super().setUp()
         self.addCleanup(os.environ.pop, "FAKE_LI_LIST", None)
+        self.now = datetime.now()
         con = db.connect()
-        slot = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
         for text in ("First one, here", "Never arrived there"):
-            db.add_post(con, topic="t", site="linkedin", text=text, state="scheduled", scheduler="linkedin", slot=slot)
+            db.add_post(con, topic="t", site="linkedin", text=text, state="scheduled", scheduler="linkedin",
+                        slot=(self.now + timedelta(days=2)).isoformat(timespec="minutes"))
 
-    def states(self):
-        return [db.post(db.connect(), i)["scheduler"] for i in (1, 2)]
+    def page(self, *posts):
+        return "Scheduled (0)\n" + "\n".join(f"Posting {self.now + timedelta(days=d):%a, %b %-d, %Y at %-I:%M %p}\nFeed post\n{t}"
+                                             for d, t in posts)
+
+    def look(self, page):
+        os.environ["FAKE_LI_LIST"] = page
+        n = cli._check_handed_over(db.connect())
+        return n, [db.post(db.connect(), i)["scheduler"] for i in (1, 2)]
 
     def test_one_linkedin_doesn_t_have_goes_back_on_the_timer(self):
-        os.environ["FAKE_LI_LIST"] = self.LIST
-        self.assertEqual(cli._check_handed_over(db.connect()), 1)
-        self.assertEqual(self.states(), ["linkedin", "kirti"])
+        self.assertEqual(self.look(self.page((1, "First one, here"), (4, "Something later"))), (1, ["linkedin", "kirti"]))
         self.assertIn("kirti-publish-2.timer", self.sysd.read_text())
         self.assertNotIn("kirti-publish-1.timer", self.sysd.read_text())
 
-    def test_a_list_that_isn_t_whole_changes_nothing(self):
-        for page in ("", "Sign in", self.LIST.replace("(2)", "(9)"), self.LIST.replace("(2)", "(0)"), "Scheduled (0)"):
-            os.environ["FAKE_LI_LIST"] = page
-            self.assertEqual(cli._check_handed_over(db.connect()), 0)
-            self.assertEqual(self.states(), ["linkedin", "linkedin"])
+    def test_no_sure_list_changes_nothing(self):
+        both = (0, ["linkedin", "linkedin"])
+        for page, why in (("", "nothing"), ("Sign in", "signed out"), ("Scheduled (0)", "no posts shown yet"),
+                          (self.page((1, "First one, here"), (4, "Later")) + "\nMORE", "more to load"),
+                          (self.page((1, "First one, here")), "it ends before our post's day")):
+            self.assertEqual(self.look(page), both, why)
 
 
 if __name__ == "__main__":

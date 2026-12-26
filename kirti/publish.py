@@ -155,31 +155,37 @@ def _li_done(b, tries=45):
     return False
 
 
-LI_LIST = ("(()=>{let t='';const w=r=>{for(const e of r.querySelectorAll('[role=dialog],dialog'))if(/Scheduled \\(\\d+\\)|Scheduled/.test(e.innerText||''))"
-           "t+='\\n'+e.innerText;for(const e of r.querySelectorAll('*'))if(e.shadowRoot)w(e.shadowRoot)};w(document);return t})()")
+# LinkedIn's scheduled list (a dialog in a shadow root): its text, and its own "Load more" (the feed behind
+# has one too), pressed when `press`. Answers {text, more}.
+LI_LIST = ("((press)=>{let t='',m=false;const w=r=>{for(const e of r.querySelectorAll('[role=dialog],dialog')){"
+           "if(!/^\\s*Posting [A-Z]/m.test(e.innerText||''))continue;t=e.innerText;"
+           "const x=[...e.querySelectorAll('button')].find(x=>x.innerText.trim()==='Load more');if(x){m=true;if(press)x.click()}}"
+           "for(const e of r.querySelectorAll('*'))if(e.shadowRoot)w(e.shadowRoot)};w(document);return JSON.stringify({text:t,more:m})})(%s)")
+LI_AT = re.compile(r"(?m)^\s*Posting ([A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} [AP]M)")
 
 
 def linkedin_scheduled(b):
-    """The posts in LinkedIn's own scheduler, as one text, or None unless the whole list was surely read: a
-    post wrongly taken for missing goes out twice. Its heading counts the posts, but can lag (it said "(0)"
-    over four posts, 2026-12-26): so heading and posts must agree, not be 0, and stay so over two reads."""
+    """The posts in LinkedIn's own scheduler, as one text, or None unless the list was read to its end (its
+    "Load more" is gone, and two reads agree). Its heading's count is no help: it says "(0)" over seven."""
     b.navigate("https://www.linkedin.com/feed/?shareActive=true&view=management")
     b.wait(7000)
     before = None
-    for _ in range(12):
-        page = str(b.js(LI_LIST) or "")
-        n, seen = re.search(r"Scheduled \((\d+)\)", page), len(re.findall(r"(?m)^\s*Posting [A-Z][a-z]{2}, ", page))
-        whole = bool(n) and 0 < int(n.group(1)) == seen
-        if whole and seen == before:
+    for _ in range(20):
+        v = _js_value(b, LI_LIST % "true", dict)
+        page, n = str(v.get("text") or ""), len(LI_AT.findall(str(v.get("text") or "")))
+        if n and not v.get("more") and n == before:
             return page
-        before = seen if whole else None
-        if whole or not _click_named(b, "Load more", tries=1, wait=2500):
-            b.wait(2500)
+        before = n if n and not v.get("more") else None
+        b.wait(2500)
     return None
 
 
-def in_linkedin_list(page, text):
-    return _norm(split_link(text)[0])[:40] in _norm(page)
+def missing_in_list(page, text, when):
+    """True when LinkedIn's list surely lacks this post: it isn't in it, though the list goes on to a later
+    one. A post after the last listed one is no proof (the list may have ended early): False."""
+    if page is None or _norm(split_link(text)[0])[:40] in _norm(page):
+        return False
+    return any(datetime.strptime(x, "%a, %b %d, %Y at %I:%M %p") > when for x in LI_AT.findall(page))
 
 
 def _discard_linkedin(b):
@@ -665,10 +671,10 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
     _final_click(b, [{"do": "click", "ref": go}, {"do": "wait", "ms": 1000}], before_click)
     if not _li_done(b):
         page = linkedin_scheduled(b)
-        if page is not None and not in_linkedin_list(page, text):   # the whole list was read, and it isn't there
+        if missing_in_list(page, text, when):
             e = PublishError("LinkedIn: Schedule was pressed, but the post isn't in LinkedIn's scheduled list")
             e.not_clicked = True
             raise e
-        if page is None:
+        if page is None or _norm(split_link(text)[0])[:40] not in _norm(page):
             raise PublishError("LinkedIn: Schedule was pressed, but LinkedIn never said the post is scheduled")
     return {"when": when.isoformat(timespec="minutes")}

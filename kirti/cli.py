@@ -2279,8 +2279,8 @@ def _hand_ahead(con, level, deadline):
 
 def _check_handed_over(con):
     """Every post handed to LinkedIn's scheduler must be in its list; one that isn't goes back on Kīrti's
-    timer, so it still goes out. (X shows no count to check its list against, so X's posts are looked for
-    after their slot instead: finish_posted.) Returns how many went back."""
+    timer, so it still goes out. (X's list has no sure end, so X's posts are looked for after their
+    slot instead: finish_posted.) Returns how many went back."""
     rows = con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler='linkedin' AND slot>?",
                        ((datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes"),)).fetchall()
     if not rows:
@@ -2297,7 +2297,7 @@ def _check_handed_over(con):
         return 0
     back = 0
     for p in rows:
-        if publish_mod.in_linkedin_list(page, p["text"]):
+        if not publish_mod.missing_in_list(page, p["text"], datetime.fromisoformat(p["slot"])):
             continue
         try:
             _schedule(con, p["id"], datetime.fromisoformat(p["slot"]))
