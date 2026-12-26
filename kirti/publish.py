@@ -191,11 +191,11 @@ def _latest_linkedin(b, text=""):
 COMPOSER = "[role=dialog][data-composer] form"
 TEXTAREA = f'{COMPOSER} textarea, [data-testid="tweetTextarea_0"]'
 X_FILE = f"{COMPOSER} input[type=file], input[data-testid=fileInput]"
-X_POST = "[data-kirti-send]"   # marked by _x_mark_send: the composer's Post (or Schedule) button
+X_POST = "[data-kirti-send]"   # marked by _x_mark_send: the composer's Post (Schedule; on a reply: Reply) button
 INTENT = "https://x.com/intent/post"
 _X_MARK = ("(()=>{document.querySelectorAll('[data-kirti-send]').forEach(e=>e.removeAttribute('data-kirti-send'));"
            "const f=document.querySelector('" + COMPOSER + "');let b=f&&[...f.querySelectorAll('button')]"
-           ".find(x=>{const w=x.innerText.trim().split(/\\s+/);return w.length&&w.every(t=>/^(Post|Schedule)$/.test(t))});"
+           ".find(x=>{const w=x.innerText.trim().split(/\\s+/);return w.length&&w.every(t=>/^(Post|Schedule|Reply)$/.test(t))});"
            "if(!b)b=document.querySelector('[data-testid=\"tweetButton\"]');if(!b)return 'none';"
            "b.setAttribute('data-kirti-send','1');"
            "return (b.disabled||b.getAttribute('aria-disabled')==='true')?'disabled':b.innerText.trim()||'ok'})()")
@@ -314,7 +314,7 @@ def x_enabled():
 X_OFF = "X publishing is off (KIRTI_X_ENABLED=0): post it on X by hand"
 
 
-def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None):
+def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None, before_reply=None):
     if not x_enabled():
         raise PublishError(X_OFF)
     body, link = split_link(text)
@@ -331,21 +331,31 @@ def x(b: Browser, text, image="", dry_run=False, handle="", before_click=None):
     res = {"url": url, "reply": ""}
     if link:
         try:
-            res["reply"] = reply_x(b, url, link)
+            res["reply"] = reply_x(b, url, link, before_reply)
         except (PublishError, SutraError) as e:   # the post is out: the daily run tries the reply again
             res["reply_error"] = str(e)
     return res
 
 
-def reply_x(b: Browser, url, link):
-    """The link, as a reply under the post (links in the post itself cut its reach). Returns the link."""
+def x_has_link(b, url, link):
+    """True when the post's own page shows the link: its reply is out already."""
+    b.navigate(url)
+    b.wait(5000)
+    page = str(b.js("document.body.innerText+' '+[...document.querySelectorAll('article a')].map(a=>a.innerText+' '+(a.title||'')).join(' ')") or "")
+    slug = link.rstrip("/").rsplit("/", 1)[-1]
+    return link.split("://", 1)[-1].rstrip("/") in page or (len(slug) > 12 and slug[:20] in page)
+
+
+def reply_x(b: Browser, url, link, before_click=None):
+    """The link, as a reply under the post (links in the post itself cut its reach). Returns the link.
+    before_click runs just before the click (the caller stores it): a reply is never sent twice."""
     m = re.search(r"/status/(\d+)", url or "")
     if not m:
         raise PublishError("X: the post's own link wasn't found, so the link reply waits")
     _x_compose(b, link, reply_to=m.group(1))
     if not _x_ready(b, ""):
         b.wait(2000)
-    _x_send(b)
+    _x_send(b, before_click)
     return link
 
 

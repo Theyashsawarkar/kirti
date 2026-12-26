@@ -114,6 +114,8 @@ def answer(tool, a):
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
+        if c.startswith("document.body.innerText+"):   # the page of one X post: is the link under it?
+            return json.dumps(os.environ.get("FAKE_X_PAGE", "")), False
         if c == "document.body.innerText":
             return json.dumps(os.environ.get("FAKE_LI_ACTIVITY", "")), False
         if os.environ.get("FAKE_LI_SILENT") and ("urn:li:activity" in c or "View post" in c):

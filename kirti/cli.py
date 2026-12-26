@@ -1414,7 +1414,9 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
         with Browser(log=log.append) as b:
             res = SITES[p["site"]](b, p["text"], image=p["image"], dry_run=dry_run,
                                    before_click=None if dry_run else before_click,
-                                   **({"handle": db.setting(con, "x_handle")} if p["site"] == "x" else {}))
+                                   **({"handle": db.setting(con, "x_handle"),
+                                       "before_reply": None if dry_run else lambda: _reply_clicked(con, pid)}
+                                      if p["site"] == "x" else {}))
         if not dry_run:
             # Not conditional on the claim: the click happened, so it is out, whoever holds the
             # row now; storing 'posted' also stops any run that took it over from clicking again.
@@ -2094,6 +2096,24 @@ def cmd_auto(a):
         _restore_sigterm(old_term)
 
 
+def _reply_clicked(con, pid):
+    db.event(con, "post", pid, "reply clicked")
+    con.commit()
+
+
+def _send_reply(con, b, p, url, link):
+    """An X post's link reply that isn't stored as sent. Clicked before: only looked for, never sent twice."""
+    pid = p["id"]
+    clicked = con.execute("SELECT 1 FROM events WHERE kind='post' AND ref=? AND what='reply clicked'", (str(pid),)).fetchone()
+    if clicked:
+        if not publish_mod.x_has_link(b, url, link):
+            raise PublishError("X: the link reply was sent, but it isn't under the post: add it by hand if it's really missing")
+    else:
+        publish_mod.reply_x(b, url, link, lambda: _reply_clicked(con, pid))
+    db.update_post(con, pid, reply=link, error="")
+    print(f"#{pid}: the link reply went out")
+
+
 MISSING_GAP = 20   # minutes between the two looks that must both find a post missing
 
 
@@ -2196,9 +2216,7 @@ def finish_posted(con):
                     if url and url != p["url"]:
                         db.update_post(con, p["id"], url=url)
                     if link and not p["reply"]:
-                        publish_mod.reply_x(b, url, link)
-                        db.update_post(con, p["id"], reply=link, error="")
-                        print(f"#{p['id']}: the link reply went out")
+                        _send_reply(con, b, p, url, link)
                     done += 1
                 except (PublishError, SutraError, ScheduleError) as e:
                     _warn(f"#{p['id']}: {e}; the next daily run tries again")

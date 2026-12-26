@@ -90,5 +90,36 @@ class ReallyOut(Env):
         self.assertEqual(self.post()["state"], "scheduled")
 
 
+class LinkReply(Env):
+    def replies(self):
+        """How often a composer holding only the link was sent."""
+        nav, n = "", 0
+        for c in self.calls():
+            nav = c["args"].get("url", nav) if c["tool"] in ("tab_open", "navigate") else nav
+            n += c["tool"] == "act" and "in_reply_to" in nav and any("data-kirti-send" in s.get("selector", "") for s in c["args"]["steps"])
+        return n
+
+    def test_a_reply_whose_click_isn_t_confirmed_is_looked_for_never_sent_again(self):
+        db.set_setting(db.connect(), "x_handle", "me")
+        con = db.connect()
+        pid = db.add_post(con, topic="t", site="x", text="Body line\nhttps://demo.example/p/a-page-with-a-long-name/", state="posted",
+                          scheduler="kirti", posted_at=db.now(), url="https://x.com/me/status/7")
+        os.environ["FAKE_X_STUCK"] = "1"      # Reply is pressed, the composer never closes
+        self.addCleanup(os.environ.pop, "FAKE_X_STUCK", None)
+        cli.finish_posted(db.connect())
+        self.assertEqual((self.replies(), db.post(db.connect(), pid)["reply"]), (1, ""))
+        os.environ.pop("FAKE_X_STUCK")
+        cli.finish_posted(db.connect())       # not under the post: said, not sent again
+        self.assertEqual((self.replies(), db.post(db.connect(), pid)["reply"]), (1, ""))
+        os.environ["FAKE_X_PAGE"] = "Body line demo.example/p/a-page-with-a-long-name"
+        self.addCleanup(os.environ.pop, "FAKE_X_PAGE", None)
+        cli.finish_posted(db.connect())
+        self.assertEqual((self.replies(), db.post(db.connect(), pid)["reply"]), (1, "https://demo.example/p/a-page-with-a-long-name/"))
+
+    def test_the_button_is_found_by_any_of_its_names(self):
+        from kirti import publish
+        self.assertIn("(Post|Schedule|Reply)", publish._X_MARK)
+
+
 if __name__ == "__main__":
     unittest.main()
