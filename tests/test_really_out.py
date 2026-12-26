@@ -170,7 +170,7 @@ class HandedOver(Env):
         self.assertNotIn("kirti-publish-1.timer", self.sysd.read_text())
 
     def test_a_list_that_isn_t_whole_changes_nothing(self):
-        for page in ("", "Sign in", self.LIST.replace("(2)", "(9)")):
+        for page in ("", "Sign in", self.LIST.replace("(2)", "(9)"), self.LIST.replace("(2)", "(0)"), "Scheduled (0)"):
             os.environ["FAKE_LI_LIST"] = page
             self.assertEqual(cli._check_handed_over(db.connect()), 0)
             self.assertEqual(self.states(), ["linkedin", "linkedin"])

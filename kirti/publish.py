@@ -160,16 +160,20 @@ LI_LIST = ("(()=>{let t='';const w=r=>{for(const e of r.querySelectorAll('[role=
 
 
 def linkedin_scheduled(b):
-    """The posts in LinkedIn's own scheduler, as one text, or None when the whole list couldn't be read
-    (its heading's count must match the posts under it)."""
+    """The posts in LinkedIn's own scheduler, as one text, or None unless the whole list was surely read: a
+    post wrongly taken for missing goes out twice. Its heading counts the posts, but can lag (it said "(0)"
+    over four posts, 2026-12-26): so heading and posts must agree, not be 0, and stay so over two reads."""
     b.navigate("https://www.linkedin.com/feed/?shareActive=true&view=management")
     b.wait(7000)
-    for _ in range(8):
+    before = None
+    for _ in range(12):
         page = str(b.js(LI_LIST) or "")
         n, seen = re.search(r"Scheduled \((\d+)\)", page), len(re.findall(r"(?m)^\s*Posting [A-Z][a-z]{2}, ", page))
-        if n and seen >= int(n.group(1)):
+        whole = bool(n) and 0 < int(n.group(1)) == seen
+        if whole and seen == before:
             return page
-        if not _click_named(b, "Load more", wait=2500):
+        before = seen if whole else None
+        if whole or not _click_named(b, "Load more", tries=1, wait=2500):
             b.wait(2500)
     return None
 
@@ -582,6 +586,13 @@ def schedule_x(b: Browser, text, when, image="", dry_run=False, before_click=Non
     return {"when": when.isoformat(timespec="minutes")}
 
 
+def _li_when(b):
+    """What the schedule dialog says: "Posting at Mon, Dec 28, 10:00 AM" (or its complaint)."""
+    return _js_value(b, "JSON.stringify((()=>{let t='';const walk=r=>{for(const el of r.querySelectorAll('*')){if(el.shadowRoot)"
+                        "walk(el.shadowRoot);const x=(el.textContent||'').trim();if(!t&&el.children.length===0&&"
+                        "/^(Posting at |Please enter)/.test(x))t=x}};walk(document);return t})())", str)
+
+
 def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_click=None):
     """LinkedIn's own scheduler puts the post out at `when`. Its Date box ignores typing (2026-12-14):
     the day is picked in its calendar; the time is typed. Checked: 'Posting at …' says exactly that."""
@@ -627,11 +638,14 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
         if not time_box:
             raise PublishError("LinkedIn: the schedule dialog's Time box wasn't found")
         hour = when.strftime("%I:%M %p").lstrip("0")
-        b.act([{"do": "type", "ref": time_box, "value": hour, "clear": True}, {"do": "wait", "ms": 1200}])
-        line = _js_value(b, "JSON.stringify((()=>{let t='';const walk=r=>{for(const el of r.querySelectorAll('*')){if(el.shadowRoot)"
-                            "walk(el.shadowRoot);const x=(el.textContent||'').trim();if(!t&&el.children.length===0&&"
-                            "/^(Posting at |Please enter)/.test(x))t=x}};walk(document);return t})())", str)
         want = f"Posting at {when:%a, %b} {when.day}, {hour}"
+        for _ in range(3):   # LinkedIn sometimes keeps its own time over the typed one
+            b.act([{"do": "type", "ref": time_box, "value": hour, "clear": True}, {"do": "wait", "ms": 1200}])
+            line = _li_when(b)
+            if line == want:
+                break
+            b.wait(1500)
+            time_box = _one(b.find("Time*", role="textbox")) or time_box
         if line != want:
             raise PublishError(f"LinkedIn: the schedule dialog says {line or 'nothing'!r}, not {want!r}")
         confirm = _one(b.find("Confirm", role="button"))

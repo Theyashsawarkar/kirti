@@ -31,6 +31,7 @@ FINDS = {
     "Next": 'e3  button "Next"',
     "textbox": 'e4  textbox\ne5  textbox "Search"',
     "Post": 'e6  button "Post"\ne8  button "Post settings"',
+    "Load more": "",
     "Discard": 'e7  button "Discard"',
 }
 
