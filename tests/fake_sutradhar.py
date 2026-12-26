@@ -114,6 +114,10 @@ def answer(tool, a):
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
+        if "Post (successful|scheduled)" in c:   # did LinkedIn say it's done?
+            return json.dumps("" if os.environ.get("FAKE_LI_SILENT") else "done"), False
+        if "[role=dialog],dialog" in c:          # LinkedIn's scheduled list
+            return json.dumps(os.environ.get("FAKE_LI_LIST", "")), False
         if c.startswith("document.body.innerText+"):   # the page of one X post: is the link under it?
             return json.dumps(os.environ.get("FAKE_X_PAGE", "")), False
         if c == "document.body.innerText":

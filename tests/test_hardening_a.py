@@ -984,7 +984,9 @@ class Round4Outside(Hard):
             self.run2(*argv)
         p = self.post()
         self.assertEqual((p["state"], p["scheduler"]), ("scheduled", "linkedin"))
-        self.assertEqual(self.calls(), [])
+        # The daily run may read LinkedIn's scheduled list (is it still there?), never presses or types anything.
+        did = [s["do"] for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]]
+        self.assertEqual([d for d in did if d not in ("wait", "scroll")], [])
 
     def test_the_window_offers_only_mark_posted(self):
         from kirti import model

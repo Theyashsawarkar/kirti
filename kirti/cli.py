@@ -2147,7 +2147,7 @@ def cmd_check(a):
     """Look at X and LinkedIn for the posts that may or may not be out, and put them right."""
     con = _con()
     recover_stale(con)
-    n = finish_posted(con)
+    n = finish_posted(con) + _check_handed_over(con)
     print(f"{n} post(s) settled" if n else "nothing to settle")
 
 
@@ -2239,6 +2239,8 @@ def _auto(a, deadline):
     except SystemExit as e:
         outcome = e
     _hand_ahead(con, level, deadline)
+    if deadline - time.monotonic() > 5 * 60:
+        _check_handed_over(con)
     if a.track:
         cap = min(deadline, time.monotonic() + TRACK_BUDGET)
         if cap - time.monotonic() < 60:   # a reading needs more than the session's closing margin
@@ -2273,6 +2275,38 @@ def _hand_ahead(con, level, deadline):
         pass
     except SutraError as e:
         _warn(f"the coming posts stay on Kīrti's timers today: {e}")
+
+
+def _check_handed_over(con):
+    """Every post handed to LinkedIn's scheduler must be in its list; one that isn't goes back on Kīrti's
+    timer, so it still goes out. (X shows no count to check its list against, so X's posts are looked for
+    after their slot instead: finish_posted.) Returns how many went back."""
+    rows = con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler='linkedin' AND slot>?",
+                       ((datetime.now() + timedelta(hours=1)).isoformat(timespec="minutes"),)).fetchall()
+    if not rows:
+        return 0
+    con.commit()
+    try:
+        with Browser() as b:
+            page = publish_mod.linkedin_scheduled(b)
+    except SutraError as e:
+        _warn(f"LinkedIn's scheduled list wasn't read: {e}")
+        return 0
+    if page is None:
+        _warn("LinkedIn's scheduled list wasn't read whole: nothing changed")
+        return 0
+    back = 0
+    for p in rows:
+        if publish_mod.in_linkedin_list(page, p["text"]):
+            continue
+        try:
+            _schedule(con, p["id"], datetime.fromisoformat(p["slot"]))
+        except ScheduleError as e:
+            _notify(f"Kīrti: #{p['id']} isn't in LinkedIn's scheduler", f"{p['topic'][:80]}: and its own timer couldn't start: {e}", urgent=True)
+            continue
+        back += 1
+        print(f"#{p['id']}: not in LinkedIn's scheduled list: back on Kīrti's timer for {slots.fmt(p['slot'])}")
+    return back
 
 
 def _write_best(con, level, deadline):

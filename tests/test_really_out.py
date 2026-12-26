@@ -147,5 +147,34 @@ class HandAhead(Env):
         self.ahead(fail=SutraError("no browser"))
 
 
+class HandedOver(Env):
+    LIST = ("Scheduled (2)\nPosting Sun, Dec 27, 2026 at 10:00 AM\nFeed post\nFirst one, here\n"
+            "Posting Mon, Dec 28, 2026 at 10:00 AM\nFeed post\nSomething of mine")
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(os.environ.pop, "FAKE_LI_LIST", None)
+        con = db.connect()
+        slot = (datetime.now() + timedelta(days=2)).isoformat(timespec="minutes")
+        for text in ("First one, here", "Never arrived there"):
+            db.add_post(con, topic="t", site="linkedin", text=text, state="scheduled", scheduler="linkedin", slot=slot)
+
+    def states(self):
+        return [db.post(db.connect(), i)["scheduler"] for i in (1, 2)]
+
+    def test_one_linkedin_doesn_t_have_goes_back_on_the_timer(self):
+        os.environ["FAKE_LI_LIST"] = self.LIST
+        self.assertEqual(cli._check_handed_over(db.connect()), 1)
+        self.assertEqual(self.states(), ["linkedin", "kirti"])
+        self.assertIn("kirti-publish-2.timer", self.sysd.read_text())
+        self.assertNotIn("kirti-publish-1.timer", self.sysd.read_text())
+
+    def test_a_list_that_isn_t_whole_changes_nothing(self):
+        for page in ("", "Sign in", self.LIST.replace("(2)", "(9)")):
+            os.environ["FAKE_LI_LIST"] = page
+            self.assertEqual(cli._check_handed_over(db.connect()), 0)
+            self.assertEqual(self.states(), ["linkedin", "linkedin"])
+
+
 if __name__ == "__main__":
     unittest.main()

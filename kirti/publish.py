@@ -130,19 +130,52 @@ def linkedin(b: Browser, text, image="", dry_run=False, before_click=None, compo
     if not post:
         raise PublishError("LinkedIn: no Post button")
     _final_click(b, [{"do": "click", "ref": post}, {"do": "wait", "ms": 4000}], before_click)
-    # LinkedIn may still be sending the picture: it says so itself ("View post") when the post is out. Leaving
-    # the page before that can lose the post (three never came out, 2026-12-10 to 12-26), so it gets a minute.
-    url = ""
-    for _ in range(20):
-        url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
-                   "return a?a.href:''})()") or ""
-        if url:
-            break
-        b.wait(3000)
+    _li_done(b)
+    url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
+               "return a?a.href:''})()") or ""
     url = url or _latest_linkedin(b, text.splitlines()[0] if text else "")
     if not isinstance(url, str) or not url:   # no proof it's out: never "posted" on trust
         raise PublishError("LinkedIn: Post was pressed, but the post isn't on your activity page")
     return {"url": url}
+
+
+LI_SAID = ("(()=>{let t='';const w=r=>{for(const e of r.querySelectorAll('[role=alert]'))t+=' '+(e.innerText||'');"
+           "for(const e of r.querySelectorAll('*'))if(e.shadowRoot)w(e.shadowRoot)};w(document);"
+           "return /Post (successful|scheduled)|View (scheduled )?post/i.test(t)?'done':''})()")
+
+
+def _li_done(b, tries=45):
+    """After Post or Schedule, LinkedIn still sends the picture (about 7 s measured, more on a slow line) and
+    then says "Post successful" or "Post scheduled". Leaving the page before that loses the post: three posts
+    (2026-12-10 to 12-26) and three scheduled ones were lost so. True when it said so within ~90 s."""
+    for _ in range(tries):
+        if b.js(LI_SAID) == "done":
+            return True
+        b.wait(2000)
+    return False
+
+
+LI_LIST = ("(()=>{let t='';const w=r=>{for(const e of r.querySelectorAll('[role=dialog],dialog'))if(/Scheduled \\(\\d+\\)|Scheduled/.test(e.innerText||''))"
+           "t+='\\n'+e.innerText;for(const e of r.querySelectorAll('*'))if(e.shadowRoot)w(e.shadowRoot)};w(document);return t})()")
+
+
+def linkedin_scheduled(b):
+    """The posts in LinkedIn's own scheduler, as one text, or None when the whole list couldn't be read
+    (its heading's count must match the posts under it)."""
+    b.navigate("https://www.linkedin.com/feed/?shareActive=true&view=management")
+    b.wait(7000)
+    for _ in range(8):
+        page = str(b.js(LI_LIST) or "")
+        n, seen = re.search(r"Scheduled \((\d+)\)", page), len(re.findall(r"(?m)^\s*Posting [A-Z][a-z]{2}, ", page))
+        if n and seen >= int(n.group(1)):
+            return page
+        if not _click_named(b, "Load more", wait=2500):
+            b.wait(2500)
+    return None
+
+
+def in_linkedin_list(page, text):
+    return _norm(split_link(text)[0])[:40] in _norm(page)
 
 
 def _discard_linkedin(b):
@@ -615,5 +648,13 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
     if dry_run:
         _discard_linkedin(b)
         return {"dry_run": True, "when": when.isoformat(timespec="minutes")}
-    _final_click(b, [{"do": "click", "ref": go}, {"do": "wait", "ms": 3500}], before_click)
+    _final_click(b, [{"do": "click", "ref": go}, {"do": "wait", "ms": 1000}], before_click)
+    if not _li_done(b):
+        page = linkedin_scheduled(b)
+        if page is not None and not in_linkedin_list(page, text):   # the whole list was read, and it isn't there
+            e = PublishError("LinkedIn: Schedule was pressed, but the post isn't in LinkedIn's scheduled list")
+            e.not_clicked = True
+            raise e
+        if page is None:
+            raise PublishError("LinkedIn: Schedule was pressed, but LinkedIn never said the post is scheduled")
     return {"when": when.isoformat(timespec="minutes")}

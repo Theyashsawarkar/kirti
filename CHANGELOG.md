@@ -13,6 +13,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 - **The daily run hands the coming week's posts to X's and LinkedIn's own schedulers** (`kirti sync`, up to 5 stories a day), so they go out with the laptop off. One a site doesn't take keeps Kīrti's timer. LinkedIn moved its schedule button into "Post options"; Kīrti finds it in both places.
 - **X link replies go out again**: X calls the button "Reply" there, Kīrti looked for "Post". The click is stored first; after it a reply is only looked for, never sent twice.
 
+- **LinkedIn's scheduler is believed only when LinkedIn says so.** It sends the picture for about 7 seconds after the click; Kīrti left after 3.5, and three posts it stored as scheduled weren't there. It now waits for "Post scheduled", else reads LinkedIn's scheduled list. The daily run and `kirti check` compare that list with Kīrti's: a post that isn't in it goes back on Kīrti's timer and still goes out.
+
 ## 0.26.2 (2026-12-15)
 
 - `kirti move` takes a story's other versions to the same minute: with varied posting times on, they used to land on the same day at their own varied time (X up to 75 minutes from LinkedIn), breaking the one-time rule.
