@@ -387,6 +387,22 @@ def refresh_auto_unit():
     return "" if r.returncode == 0 else f"systemctl daemon-reload failed: {(r.stderr or '').strip()}"
 
 
+CHECK_MIN = 30   # minutes until Kīrti looks at the profile for a post that may or may not be out
+
+
+def check_soon():
+    """`kirti check` in CHECK_MIN minutes (once: a second one while it waits is refused, which is fine).
+    The daily run looks too, so a reboot in between loses nothing."""
+    cmd = os.environ.get("KIRTI_SYSTEMD_RUN", "" if os.environ.get("KIRTI_SYSTEMCTL") else "systemd-run").split()
+    if not cmd:
+        return
+    try:
+        subprocess.run([*cmd, "--user", "--quiet", "--collect", "--unit=kirti-check", f"--on-active={CHECK_MIN}min",
+                        "--", *shlex.split(kirti_cmd()), "check"], capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def auto_timer(install=True):
     """kirti-auto.timer: the daily harvest-and-write run, at 10:30 (or when the laptop wakes after it)."""
     u = paths.units_dir()

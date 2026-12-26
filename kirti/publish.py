@@ -130,11 +130,19 @@ def linkedin(b: Browser, text, image="", dry_run=False, before_click=None, compo
     if not post:
         raise PublishError("LinkedIn: no Post button")
     _final_click(b, [{"do": "click", "ref": post}, {"do": "wait", "ms": 4000}], before_click)
-    url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
-               "return a?a.href:''})()") or ""
-    if not url:
-        url = _latest_linkedin(b, text.splitlines()[0] if text else "")
-    return {"url": url if isinstance(url, str) else ""}
+    # LinkedIn may still be sending the picture: it says so itself ("View post") when the post is out. Leaving
+    # the page before that can lose the post (three never came out, 2026-12-10 to 12-26), so it gets a minute.
+    url = ""
+    for _ in range(20):
+        url = b.js("(()=>{const a=[...document.querySelectorAll('a')].find(a=>/View post/i.test(a.innerText));"
+                   "return a?a.href:''})()") or ""
+        if url:
+            break
+        b.wait(3000)
+    url = url or _latest_linkedin(b, text.splitlines()[0] if text else "")
+    if not isinstance(url, str) or not url:   # no proof it's out: never "posted" on trust
+        raise PublishError("LinkedIn: Post was pressed, but the post isn't on your activity page")
+    return {"url": url}
 
 
 def _discard_linkedin(b):
@@ -385,6 +393,36 @@ def _latest_x(b, handle, text=""):
                 return p["url"]
         b.wait(4000)
     return ""
+
+
+AGES = {"m": 60, "h": 3600, "d": 86400, "w": 7 * 86400, "mo": 30 * 86400, "yr": 365 * 86400}
+
+
+def proved_missing(b, site, text, since, handle=""):
+    """True only when the profile shows a post isn't there: the list was read, it reaches back past `since`
+    (it has something older), and nothing in it starts like ours. Anything less (an empty page, a list that
+    ends too soon) is no proof: False."""
+    want = _norm(split_link(text)[0])[:40]
+    if not want:
+        return False
+    if site == "linkedin":
+        b.navigate("https://www.linkedin.com/in/me/recent-activity/all/")
+        b.wait(4000)
+        b.act([{"do": "scroll", "direction": "down", "amount": "end"}, {"do": "wait", "ms": 2500}])
+        page = str(b.js("document.body.innerText") or "")
+        if want in _norm(page):
+            return False
+        gone_for = (datetime.now() - since).total_seconds()
+        ages = [int(n) * AGES[u] for n, u in re.findall(r"(?m)^\s*(\d+)\s*(mo|yr|m|h|d|w)\s*•", page)]
+        return len(ages) >= 3 and any(a > gone_for for a in ages)
+    if not handle:
+        return False
+    b.navigate(f"https://x.com/{handle}")
+    b.act([{"do": "wait", "selector": "article a[href*='/status/']", "timeout": 15000}, {"do": "wait", "ms": 1500}])
+    posts = [p for p in _js_value(b, X_POSTS, list) if isinstance(p, dict)]
+    if any(_norm(p.get("first", ""))[:40] and (want in _norm(p["first"]) or _norm(p["first"])[:40] in want) for p in posts):
+        return False
+    return len(posts) >= 3 and any(0 < (p.get("at") or 0) < since.timestamp() * 1000 and not p.get("pinned") for p in posts)
 
 
 SITES = {"linkedin": linkedin, "x": x}

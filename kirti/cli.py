@@ -249,7 +249,8 @@ def _tell_outcome(p, state, why):
     pid, where = p["id"], f"{p['topic']} ({_site_name(p['site'])})"
     if state == "unsure":
         _notify(f"Kīrti may have posted #{pid}: check your profile",
-                f"{where}: {why}. If it's there: kirti mark-posted {pid}; if not: kirti publish {pid} --again",
+                f"{where}: {why}. Kīrti looks at your profile itself in {slots.CHECK_MIN} minutes and puts it right. "
+                f"By hand: kirti mark-posted {pid} if it's there, kirti publish {pid} --again if not",
                 urgent=True)
     else:
         _notify("Kīrti couldn't post", f"{where}: {why}", urgent=True)
@@ -1460,6 +1461,7 @@ def _publish_stopped(con, p, e, clicked):
         con.rollback()
         if clicked:
             db.update_post(con, pid, state="unsure", error=why, held_reason="")
+            slots.check_soon()
             _tell_outcome(p, "unsure", why)
             print(f"kirti: {_unsure_hint(pid)} ({why})", file=sys.stderr)
         elif isinstance(e, Stopped):
@@ -2092,6 +2094,43 @@ def cmd_auto(a):
         _restore_sigterm(old_term)
 
 
+MISSING_GAP = 20   # minutes between the two looks that must both find a post missing
+
+
+def _put_out_again(con, b, p, handle):
+    """A post that was clicked (or that a site's scheduler had) and isn't on the profile. Two looks, at least
+    MISSING_GAP minutes apart, must both prove it (publish.proved_missing); then it goes out again, soon: its
+    blog post and its other version are out already. Returns True when it was scheduled."""
+    pid = p["id"]
+    since = datetime.fromisoformat(p["clicked_at"] or p["posted_at"] or p["slot"])
+    now = datetime.now()
+    if now - since < timedelta(minutes=MISSING_GAP) or not publish_mod.proved_missing(b, p["site"], p["text"], since, handle):
+        return False
+    first = con.execute("SELECT MIN(ts) FROM events WHERE kind='post' AND ref=? AND what='missing' AND ts>=?",
+                        (str(pid), since.isoformat(timespec="seconds"))).fetchone()[0]
+    db.event(con, "post", pid, "missing", site=p["site"])
+    con.commit()
+    if not first or now - datetime.fromisoformat(first) < timedelta(minutes=MISSING_GAP):
+        print(f"#{pid}: not on {_site_name(p['site'])}; Kīrti looks once more in {slots.CHECK_MIN} minutes before it posts it again")
+        slots.check_soon()
+        return False
+    when = now + timedelta(minutes=2)
+    if not 8 <= when.hour < 22:   # nobody reads it at night
+        when = (when + timedelta(days=when.hour >= 22)).replace(hour=8, minute=30)
+    _schedule(con, pid, when.replace(second=0, microsecond=0), posted_at="", url="", error="")
+    _notify(f"Kīrti posts #{pid} again", f"{p['topic'][:80]}: {_site_name(p['site'])} never had it. It goes out {slots.fmt(when)}.")
+    print(f"#{pid}: never came out on {_site_name(p['site'])}: goes out {slots.fmt(when)}")
+    return True
+
+
+def cmd_check(a):
+    """Look at X and LinkedIn for the posts that may or may not be out, and put them right."""
+    con = _con()
+    recover_stale(con)
+    n = finish_posted(con)
+    print(f"{n} post(s) settled" if n else "nothing to settle")
+
+
 def finish_posted(con):
     """Loose ends of posts that went out (last 7 days): an X post's link reply that didn't go, and a
     post whose own link wasn't found (the reach check needs it). One browser session; what still
@@ -2129,15 +2168,17 @@ def finish_posted(con):
                             print(f"#{p['id']}: went out from {_where(p).replace('in ', '', 1)}: {url}")
                             done += 1
                         else:
-                            _warn(f"#{p['id']}: its time passed but it isn't on your {p['site']} profile yet")
+                            done += _put_out_again(con, b, p, handle)
                         continue
                     if p["state"] == "unsure":   # clicked, never confirmed: posted only if it's really there
                         first = body.splitlines()[0] if body else ""
                         url = (publish_mod._latest_linkedin(b, first) if p["site"] == "linkedin"
                                else publish_mod._latest_x(b, handle, body) if handle else "")
                         if not url:
-                            _warn(f"#{p['id']}: still unsure (not found on your profile): check it, then "
-                                  f"`kirti mark-posted {p['id']}` or `kirti move {p['id']} --again`")
+                            if _put_out_again(con, b, p, handle):
+                                done += 1
+                            else:
+                                _warn(f"#{p['id']}: still unsure (not found on your profile)")
                             continue
                         db.update_post(con, p["id"], state="posted", url=url, posted_at=db.now(), error="")
                         _disarm(p["id"])   # its old slot's timer, if any, has nothing left to do
@@ -2148,6 +2189,8 @@ def finish_posted(con):
                         if url:
                             db.update_post(con, p["id"], url=url)
                             done += 1
+                        else:   # stored as posted without its link (before 2026-12-26): is it out at all?
+                            done += _put_out_again(con, b, p, handle)
                         continue
                     url = p["url"] or (publish_mod._latest_x(b, handle, body) if handle else "")
                     if url and url != p["url"]:
@@ -2157,7 +2200,7 @@ def finish_posted(con):
                         db.update_post(con, p["id"], reply=link, error="")
                         print(f"#{p['id']}: the link reply went out")
                     done += 1
-                except (PublishError, SutraError) as e:
+                except (PublishError, SutraError, ScheduleError) as e:
                     _warn(f"#{p['id']}: {e}; the next daily run tries again")
     except SutraError as e:
         _warn(f"posted posts' loose ends wait: {e}")
@@ -3047,6 +3090,9 @@ def main(argv=None):
     s = cmd("Posts", "slots", "Show the next free slots", cmd_slots, ["kirti slots", "kirti slots --site x -n 5"])
     s.add_argument("--site", choices=["linkedin", "x"], help="Show only one site's slots")
     s.add_argument("-n", type=int, default=3, metavar="N", help="Show this many per site (default 3)")
+
+    cmd("Posts", "check", "Find out whether unsure posts are really out, and post the ones that aren't", cmd_check,
+        ["kirti check"])
 
     s = cmd("Posts", "sync", "Put scheduled stories on X's and LinkedIn's own schedulers (out with the laptop off)", cmd_sync,
             ["kirti sync --dry-run", "kirti sync", "kirti sync 17"])

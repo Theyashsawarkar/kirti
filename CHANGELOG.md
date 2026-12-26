@@ -8,6 +8,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 - **One browser, one run at a time.** Two posts due the same minute each opened a browser, and the first to finish closed its own under the other's Post click (2026-12-26). Now Kīrti asks sutradhar for the browser, which opens one at most and outside the job, and runs take turns (up to 20 minutes; after that the post is tried again later).
 
+- **"Posted" needs proof, and a post that never came out goes out by itself.** Three LinkedIn posts were clicked but never appeared, two of them stored as posted: Kīrti left the page 4 seconds after the click, while LinkedIn was still sending the picture, and its browser ended with the job. Now it waits up to a minute for LinkedIn's own "View post", and a post it can't find is `unsure`. `kirti check` (30 minutes later by itself, and in the daily run) looks at the profile: found, it's posted; missing in two looks 20 minutes apart, both reading back past the click, it goes out again. An empty or short page proves nothing. The same for posts left in X's or LinkedIn's own scheduler.
+
 ## 0.26.2 (2026-12-15)
 
 - `kirti move` takes a story's other versions to the same minute: with varied posting times on, they used to land on the same day at their own varied time (X up to 75 minutes from LinkedIn), breaking the one-time rule.

@@ -10,6 +10,8 @@ Failure modes (all made up, for Kīrti's error paths):
   FAKE_AFTER_POST=fail|die once the final Post click happened, every later call fails / the process dies
   FAKE_POST_GATE=<gate>    the final Post click comes back FAILED [gate] (e.g. denied: the user said no)
   FAKE_POST_FAILED=1       the Post click goes out, then sutradhar's own check after it fails: '1. click: FAILED'
+  FAKE_LI_SILENT=1         LinkedIn takes the Post click, but the post never shows up anywhere
+  FAKE_LI_ACTIVITY=<text>  what the LinkedIn activity page says
   FAKE_X_STUCK=1           X: after Post the composer never closes
   FAKE_NO_REPLY=1          X: the link reply's composer stays empty (the post itself goes)
   FAKE_NOISE=1             pages (act notes, finds) carry text like 'FAILED', 'pressed Stop', '[handoff-declined]'
@@ -112,6 +114,10 @@ def answer(tool, a):
         return "\n".join(out), False
     if tool == "eval_js":
         c = a["code"]
+        if c == "document.body.innerText":
+            return json.dumps(os.environ.get("FAKE_LI_ACTIVITY", "")), False
+        if os.environ.get("FAKE_LI_SILENT") and ("urn:li:activity" in c or "View post" in c):
+            return json.dumps("[]" if "urn:li" in c else ""), False
         if "urn:li:activity" in c:   # the post's own link, from the activity page
             return json.dumps(json.dumps([{"urn": "urn:li:activity:1",
                                            "text": "Feed post " + ("".join(li_text) or os.environ.get("FAKE_LI_FEED", ""))}])), False
