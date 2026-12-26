@@ -38,19 +38,18 @@ def _norm(s):
 
 
 def _final_click(b, steps, before_click):
-    """The click that publishes. `before_click` runs first (the caller stores that the
-    post may go out from here on). A Stopped on the click step itself (the user said
-    no to it, or pressed Stop) means it never happened: marked `not_clicked`."""
+    """The click that publishes. `before_click` runs first (the caller stores that the post may go
+    out from here on). Only a refusal of the click itself (the user said no to it, or pressed Stop)
+    proves it never happened: marked `not_clicked`. "click: FAILED" proves nothing: sutradhar looks at
+    the page after the click, and says FAILED when that look fails (2026-12-26). `once`: sutradhar
+    never repeats this click by itself."""
+    steps = [{**steps[0], "once": True}, *steps[1:]]
     if before_click:
         before_click()
     try:
         b.act(steps)
     except Stopped as e:
         if e.step == 1:
-            e.not_clicked = True
-        raise
-    except SutraError as e:   # the page refused the click itself (covered, gone): it never happened
-        if re.search(r"(^|\n)1\. click: FAILED", str(e)):
             e.not_clicked = True
         raise
 

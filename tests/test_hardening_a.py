@@ -19,7 +19,7 @@ from test_kirti import Env
 from kirti import cli, db, importer, publish, settings, slots, sutra, tracker
 from kirti.writer import WriteError
 
-FAKES = ("FAKE_DIE", "FAKE_SLOW", "FAKE_STOP", "FAKE_AFTER_POST", "FAKE_POST_GATE", "FAKE_NOISE", "FAKE_NO_IMAGE")
+FAKES = ("FAKE_DIE", "FAKE_SLOW", "FAKE_STOP", "FAKE_AFTER_POST", "FAKE_POST_GATE", "FAKE_POST_FAILED", "FAKE_NOISE", "FAKE_NO_IMAGE")
 
 
 # two days ahead at 10:00: far enough that the 12-hour notice is always still to come
@@ -98,6 +98,21 @@ class Posting(Hard):
         self.assertEqual(len(self.clicks()), 1)
         _out, _, code = self.run2("publish", "1", "--force", "--again")
         self.assertEqual((code, self.post()["state"]), (0, "posted"))
+
+    def test_a_click_reported_failed_after_it_went_out_is_never_tried_again(self):
+        """sutradhar checks the page after a click; when that check breaks it says 'click: FAILED' though the post is out."""
+        os.environ["FAKE_POST_FAILED"] = "1"
+        os.environ["KIRTI_RETRIES"] = "3"
+        self.addCleanup(os.environ.pop, "KIRTI_RETRIES", None)
+        for pid, site in ((1, "linkedin"), (2, "x")):
+            self.scheduled(site)
+            _, _, code = self.run2("publish", str(pid), "--force")
+            self.assertEqual((code, self.post(pid)["state"]), (1, "unsure"), site)
+            self.assertEqual(self.run2("publish", str(pid), "--force")[2], 1)
+        sent = [s for c in self.calls() if c["tool"] == "act" for s in c["args"]["steps"]
+                if s["do"] == "click" and (s.get("ref") == "e6" or "data-kirti-send" in s.get("selector", ""))]
+        self.assertEqual(len(sent), 2)            # one per post
+        self.assertTrue(all(s.get("once") for s in sent))
 
     def test_unsure_can_be_marked_posted(self):
         os.environ["FAKE_AFTER_POST"] = "die"

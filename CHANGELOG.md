@@ -2,6 +2,10 @@
 
 Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
+## Unreleased
+
+- **"click: FAILED" on the Post click no longer means "never clicked", in so many words.** sutradhar looks at the page after a click and can answer FAILED though the click went out. A rule in Kīrti said such a post was never clicked and could be tried again. It never fired (it looked for the words at the start of a line, where they never were), so no post went out twice because of it; one small change to the message would have woken it. The rule is gone: only a refusal by the user counts as "not clicked". The click also carries `once`, so sutradhar won't repeat it by itself (from its next version).
+
 ## 0.26.2 (2026-12-15)
 
 - `kirti move` takes a story's other versions to the same minute: with varied posting times on, they used to land on the same day at their own varied time (X up to 75 minutes from LinkedIn), breaking the one-time rule.
