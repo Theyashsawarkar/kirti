@@ -4,12 +4,15 @@ One run is one sutradhar session: `sutradhar mcp --name kirti` on stdio,
 spoken to as MCP (JSON-RPC, one message per line). A session owns the tabs
 it opens; `sutradhar call` can't be used because each call is a new agent.
 """
+import fcntl
 import json
 import os
 import re
 import subprocess
 import threading
 import time
+
+from . import paths
 
 
 class SutraError(RuntimeError):
@@ -69,20 +72,39 @@ def browser_connected(cmd=None):
 
 
 def _launch_browser():
-    """Open the user's default browser (its extension then connects to sutradhar)."""
-    cmd = os.environ.get("KIRTI_BROWSER_LAUNCH", "").split()
-    if not cmd:
-        try:
-            desk = subprocess.run(["xdg-settings", "get", "default-web-browser"], capture_output=True,
-                                  text=True, timeout=10, check=False).stdout.strip()
-        except (OSError, subprocess.TimeoutExpired):
-            desk = ""
-        cmd = ["gtk-launch", desk] if desk else ["xdg-open", "about:blank"]
+    """Ask sutradhar for the user's browser. It opens one at most, whoever asks, in a systemd scope of its
+    own: a browser started here would be in this job's cgroup and die with it, which closed a second post's
+    browser during its Post click (2026-12-26)."""
+    cmd = os.environ.get("KIRTI_BROWSER_LAUNCH", "").split() or ["sutradhar", "browser"]
     try:
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError as e:
         raise SutraError(f"no browser is connected to sutradhar, and opening one failed: {e}") from None
+
+
+TURN_WAIT = 20 * 60   # seconds a run waits for another Kīrti run to finish in the browser (its unit has 30 min)
+
+
+def _take_turn(wait, log=lambda s: None):
+    """One Kīrti run in the browser at a time: two posts due the same minute go one after the other.
+    Returns the open lock file (flock: it goes with the process, so it's never stale)."""
+    path = paths.data_dir() / "browser.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    end, said = time.monotonic() + wait, False
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                os.close(fd)
+                raise SutraError("another Kīrti run is still using the browser") from None
+            if not said:
+                log("another Kīrti run is using the browser: waiting for it")
+                said = True
+            time.sleep(0.5)
 
 
 def ensure_browser(wait=BROWSER_WAIT, log=lambda s: None):
@@ -113,6 +135,7 @@ class Browser:
         self.deadline = deadline
         self._id = 0
         self._p = None
+        self._turn = None             # the browser lock while this run has it
         self._answers = {}            # id -> message, filled by the reader thread
         self._cv = threading.Condition()
         self._eof = False
@@ -128,6 +151,20 @@ class Browser:
         self.stop()
 
     def start(self):
+        left = TURN_WAIT if self.deadline is None else self.deadline - time.monotonic() - CLOSE_MARGIN
+        self._turn = _take_turn(max(0, min(TURN_WAIT, left)), self.log)
+        try:
+            self._start()
+        except BaseException:
+            self._end_turn()
+            raise
+
+    def _end_turn(self):
+        if self._turn is not None:
+            os.close(self._turn)
+            self._turn = None
+
+    def _start(self):
         ensure_browser(log=self.log)
         try:
             self._p = subprocess.Popen(_cmd(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -168,6 +205,12 @@ class Browser:
             self._cv.notify_all()
 
     def stop(self):
+        try:
+            self._stop()
+        finally:
+            self._end_turn()
+
+    def _stop(self):
         p = self._p
         if not p:
             return
