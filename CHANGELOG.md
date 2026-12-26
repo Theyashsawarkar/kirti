@@ -10,6 +10,9 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 - **"Posted" needs proof, and a post that never came out goes out by itself.** Three LinkedIn posts were clicked but never appeared, two of them stored as posted: Kīrti left the page 4 seconds after the click, while LinkedIn was still sending the picture, and its browser ended with the job. Now it waits up to a minute for LinkedIn's own "View post", and a post it can't find is `unsure`. `kirti check` (30 minutes later by itself, and in the daily run) looks at the profile: found, it's posted; missing in two looks 20 minutes apart, both reading back past the click, it goes out again. An empty or short page proves nothing. The same for posts left in X's or LinkedIn's own scheduler.
 
+- **The daily run hands the coming week's posts to X's and LinkedIn's own schedulers** (`kirti sync`, up to 5 stories a day), so they go out with the laptop off. One a site doesn't take keeps Kīrti's timer. LinkedIn moved its schedule button into "Post options"; Kīrti finds it in both places.
+- **X link replies go out again**: X calls the button "Reply" there, Kīrti looked for "Post". The click is stored first; after it a reply is only looked for, never sent twice.
+
 ## 0.26.2 (2026-12-15)
 
 - `kirti move` takes a story's other versions to the same minute: with varied posting times on, they used to land on the same day at their own varied time (X up to 75 minutes from LinkedIn), breaking the one-time rule.

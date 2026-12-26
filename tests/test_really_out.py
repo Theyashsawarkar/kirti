@@ -121,5 +121,31 @@ class LinkReply(Env):
         self.assertIn("(Post|Schedule|Reply)", publish._X_MARK)
 
 
+class HandAhead(Env):
+    def ahead(self, level="veto", left=3600, fail=None):
+        import time
+        from unittest import mock
+        with mock.patch.object(cli, "cmd_sync", side_effect=fail) as m:
+            cli._hand_ahead(db.connect(), level, time.monotonic() + left)
+        return m.call_args.args[0].ids if m.called else None
+
+    def test_the_coming_week_nearest_first_and_nothing_else(self):
+        from kirti.sutra import SutraError
+        con = db.connect()
+        now = datetime.now()
+        for story, days, sched, state in ((1, 3, "kirti", "scheduled"), (2, 1, "kirti", "scheduled"), (3, 2, "linkedin", "scheduled"),
+                                          (4, 9, "kirti", "scheduled"), (5, 0.01, "kirti", "scheduled"), (6, 2, "kirti", "held"),
+                                          (7, 2, "hand", "scheduled")):
+            pid = db.add_post(con, topic="t", site="linkedin", text="x", state=state, scheduler=sched,
+                              slot=(now + timedelta(days=days)).isoformat(timespec="minutes"))
+            db.update_post(con, pid, story=story)
+        con.commit()
+        self.assertEqual(self.ahead(), [2, 1])
+        self.assertIsNone(self.ahead(level="off"))
+        self.assertIsNone(self.ahead(left=60))
+        self.ahead(fail=SystemExit(1))            # some not taken, or no browser: the run goes on
+        self.ahead(fail=SutraError("no browser"))
+
+
 if __name__ == "__main__":
     unittest.main()

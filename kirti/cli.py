@@ -2238,6 +2238,7 @@ def _auto(a, deadline):
         _write_best(con, level, deadline)
     except SystemExit as e:
         outcome = e
+    _hand_ahead(con, level, deadline)
     if a.track:
         cap = min(deadline, time.monotonic() + TRACK_BUDGET)
         if cap - time.monotonic() < 60:   # a reading needs more than the session's closing margin
@@ -2249,6 +2250,29 @@ def _auto(a, deadline):
                 print(f"reach: not read ({e})")
     if outcome is not None:
         raise outcome
+
+
+AHEAD_DAYS, AHEAD_STORIES = 7, 5   # the daily run hands the coming week's stories to the sites (later ones stay easy to change)
+
+
+def _hand_ahead(con, level, deadline):
+    """Puts the coming stories into X's and LinkedIn's own schedulers (kirti sync), nearest first, so they
+    go out with the laptop off. One a site doesn't take keeps Kīrti's timer. Off while Kīrti is off."""
+    if level == "off" or deadline - time.monotonic() < 15 * 60:
+        return
+    now = datetime.now()
+    rows = con.execute("SELECT story, MIN(slot) FROM posts WHERE state='scheduled' AND scheduler='kirti' AND slot>? AND slot<? "
+                       "GROUP BY story ORDER BY 2 LIMIT ?", ((now + timedelta(hours=1)).isoformat(timespec="minutes"),
+                       (now + timedelta(days=AHEAD_DAYS)).isoformat(timespec="minutes"), AHEAD_STORIES)).fetchall()
+    if not rows:
+        return
+    con.commit()
+    try:
+        cmd_sync(argparse.Namespace(ids=[r[0] for r in rows], dry_run=False))
+    except SystemExit:   # some weren't taken: said already, and they keep their timers
+        pass
+    except SutraError as e:
+        _warn(f"the coming posts stay on Kīrti's timers today: {e}")
 
 
 def _write_best(con, level, deadline):
