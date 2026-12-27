@@ -656,10 +656,10 @@ class Round2(Hard):
         p = self.post()
         self.assertEqual((p["state"], p["clicked_at"]), ("posting", ""))   # the other run's, untouched
 
-    def test_a_timer_runs_publish_timer_with_its_slot(self):
+    def test_a_timer_enqueues_its_slot(self):
         self.run_cli("add", "--site", "linkedin", "--topic", "t", "--text", "body", "--at", "next")
         units = Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user"
-        self.assertIn("publish --timer %i", (units / "kirti-publish@.service").read_text())
+        self.assertIn("kirti enqueue %i", (units / "kirti-publish@.service").read_text())
         slot = datetime.fromisoformat(self.post()["slot"])
         self.assertIn(f"Unit=kirti-publish@1-{slot:%Y%m%d%H%M}.service", (units / "kirti-publish-1.timer").read_text())
 
@@ -717,7 +717,7 @@ class Round2(Hard):
             Path.read_text = real
         self.assertEqual(self.post()["state"], "draft")
         self.assertIn("nothing to do", out)
-        self.assertIn("publish --timer %i", (units / "kirti-publish@.service").read_text())
+        self.assertIn("kirti enqueue %i", (units / "kirti-publish@.service").read_text())
         self.assertIn("daemon-reload", self.sysd.read_text())
         self.assertEqual(self.calls(), [])
 

@@ -231,15 +231,17 @@ def _write(path: Path, body):
     tmp.replace(path)
 
 
-TIMER_FLAG = "--timer"   # what a unit runs: `kirti publish --timer ID-SLOT` (see cli.publish)
+# A unit runs `kirti enqueue ID-SLOT`: with the `queue` setting on it adds a job to sutradhar's queue, off it does
+# `kirti publish --timer ID-SLOT` itself. A failed add is repeated until it works (systemd's default gives up).
+AGAIN = "Restart=on-failure\nRestartSec=30\n"
 
 
 def _templates():
     u = paths.units_dir()
     cmd = kirti_cmd()
     _write(u / "kirti-publish@.service",
-           "[Unit]\nDescription=Kīrti: publish post %i\n\n[Service]\nType=oneshot\n"
-           f"ExecStart={cmd} publish {TIMER_FLAG} %i\nTimeoutStartSec=30min\n")
+           "[Unit]\nDescription=Kīrti: publish post %i\nStartLimitIntervalSec=0\n\n[Service]\nType=oneshot\n"
+           f"ExecStart={cmd} enqueue %i\nTimeoutStartSec=30min\n{AGAIN}")
     _write(u / "kirti-blog@.service",
            "[Unit]\nDescription=Kīrti: put post %i's blog post live\n\n[Service]\nType=oneshot\n"
            f"ExecStart={cmd} blog %i --live\nTimeoutStartSec=15min\n")
@@ -249,19 +251,23 @@ def _templates():
 
 
 def templates_stale():
-    """True when the publish unit on disk is from before --timer (it would run a plain `kirti publish ID`)."""
-    f = paths.units_dir() / "kirti-publish@.service"
+    """True when a unit on disk that uses the browser is from before `kirti enqueue`."""
+    u = paths.units_dir()
     try:
-        return f.exists() and TIMER_FLAG not in f.read_text()
+        return any(f.exists() and " enqueue " not in f.read_text()
+                   for f in (u / n for n in ("kirti-publish@.service", *SERVICES)))
     except OSError:
         return False
 
 
 def refresh_templates():
-    """Rewrite the unit templates (a timer from an older Kīrti then runs `publish --timer`).
+    """Rewrite the unit templates and the installed daily runs (a timer from an older Kīrti then runs `enqueue`).
     Returns '' or what went wrong (an unwritable units folder): never raises."""
     try:
         _templates()
+        for name, body in SERVICES.items():
+            if (paths.units_dir() / name).exists():
+                _write(paths.units_dir() / name, body())
     except OSError as e:
         return f"couldn't rewrite the timer units in {paths.units_dir()}: {e.strerror or e}"
     r = _systemctl("daemon-reload")
@@ -370,21 +376,7 @@ AUTO_TIMEOUT_MIN = 40   # the daily run's unit stops it here (cli.AUTO_BUDGET ke
 
 def _auto_service():
     return ("[Unit]\nDescription=Kīrti: harvest ideas, write the best one, read reach\n\n"
-            f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} auto\nTimeoutStartSec={AUTO_TIMEOUT_MIN}min\n")
-
-
-def refresh_auto_unit():
-    """An installed daily-run unit from an older Kīrti (a shorter TimeoutStartSec) is rewritten.
-    Returns '' or what went wrong; never raises."""
-    f = paths.units_dir() / "kirti-auto.service"
-    try:
-        if not f.exists() or f"TimeoutStartSec={AUTO_TIMEOUT_MIN}min" in f.read_text():
-            return ""
-        _write(f, _auto_service())
-    except OSError as e:
-        return f"couldn't rewrite {f}: {e.strerror or e}"
-    r = _systemctl("daemon-reload")
-    return "" if r.returncode == 0 else f"systemctl daemon-reload failed: {(r.stderr or '').strip()}"
+            f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} enqueue auto\nTimeoutStartSec={AUTO_TIMEOUT_MIN}min\n")
 
 
 CHECK_MIN = 30   # minutes until Kīrti looks at the profile for a post that may or may not be out
@@ -428,14 +420,61 @@ OUTREACH_AT = "11:30"         # the daily outreach, after the daily run (10:30) 
 OUTREACH_TIMEOUT_MIN = 200    # cmd_outreach stops claude at 3 h; the unit only stops a run that hung past that
 
 
+def _outreach_service():
+    return ("[Unit]\nDescription=Kīrti: today's outreach (the network skill, within your limits)\n\n"
+            f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} enqueue outreach\nTimeoutStartSec={OUTREACH_TIMEOUT_MIN}min\n")
+
+
+SERVICES = {"kirti-auto.service": _auto_service, "kirti-outreach.service": _outreach_service}
+
+
+def due_timer_on():
+    """kirti-due.timer is there only while the `queue` setting is on."""
+    return (paths.units_dir() / "kirti-due.timer").exists()
+
+
+def due_timer(install=True):
+    """The units the queue needs, before the `queue` setting goes on: every unit on `kirti enqueue`, and
+    kirti-due.timer, which adds at each login what is due and isn't queued. A timer, not a service the session
+    wants: the session would wait for that one. install=False takes it down. Returns '' or what went wrong."""
+    u = paths.units_dir()
+    if not install:
+        _systemctl("disable", "--now", "kirti-due.timer")
+        try:
+            for n in ("kirti-due.timer", "kirti-due.service"):
+                (u / n).unlink(missing_ok=True)
+        except OSError as e:
+            return f"couldn't remove {u / 'kirti-due.timer'}: {e.strerror or e}"
+        _systemctl("daemon-reload")
+        return ""
+    why = refresh_templates()
+    if why:
+        return why
+    try:
+        _write(u / "kirti-due.service", "[Unit]\nDescription=Kīrti: queue the posts that are due\n"
+               "Wants=desktop-ready.service\nAfter=desktop-ready.service\nStartLimitIntervalSec=0\n\n"
+               f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} enqueue --due\n{AGAIN}")
+        _write(u / "kirti-due.timer", "[Unit]\nDescription=Kīrti: at login, queue the posts that are due\n\n"
+               "[Timer]\nOnStartupSec=1min\n\n[Install]\nWantedBy=timers.target\n")
+    except OSError as e:
+        why = f"couldn't write {u / 'kirti-due.timer'}: {e.strerror or e}"
+    else:
+        r = _systemctl("daemon-reload")
+        if r.returncode == 0:
+            r = _systemctl("enable", "kirti-due.timer")
+        if r.returncode != 0:
+            why = f"systemctl couldn't enable kirti-due.timer: {(r.stderr or '').strip()}"
+    if why:
+        due_timer(install=False)
+    return why
+
+
 def outreach_timer(install=True):
     """kirti-outreach.timer: the network skill every day (or when the laptop wakes after its time), within
     network.toml's limits, so about a day's share of the week's target goes out daily."""
     u = paths.units_dir()
     if install:
-        _write(u / "kirti-outreach.service",
-               "[Unit]\nDescription=Kīrti: today's outreach (the network skill, within your limits)\n\n"
-               f"[Service]\nType=oneshot\nExecStart={kirti_cmd()} outreach\nTimeoutStartSec={OUTREACH_TIMEOUT_MIN}min\n")
+        _write(u / "kirti-outreach.service", _outreach_service())
         _write(u / "kirti-outreach.timer", "[Unit]\nDescription=Kīrti: the daily outreach\n\n[Timer]\n"
                f"OnCalendar=*-*-* {OUTREACH_AT}:00\nPersistent=true\nRandomizedDelaySec=150min\n\n"
                "[Install]\nWantedBy=timers.target\n")

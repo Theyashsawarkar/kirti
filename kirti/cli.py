@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -46,8 +48,9 @@ from . import publish as publish_mod
 from .model import short
 from .netcfg import NET_KEYS, NET_ORDER, NET_RANGES
 from .publish import SITES, PublishError, x_enabled
-from .sutra import Browser, Stopped, SutraError
+from .sutra import Browser, QueueError, Stopped, SutraError, add_job
 from .sutra import _cmd as sutradhar_cmd
+from .sutra import queue as ask_queue
 from .writer import ClaudeDown, ClaudeTimeout, NoTime, WriteError
 
 SORTS = {
@@ -65,6 +68,7 @@ AUTO_BUDGET = (slots.AUTO_TIMEOUT_MIN - 3) * 60   # the daily run's own deadline
 TRACK_BUDGET = 5 * 60                   # reading reach (after writing) may use at most this
 READY = ("scheduled", "draft", "failed")   # what `kirti publish` takes (unsure only with --again)
 TIMER_TRIES = 3                         # a timer's run tries a busy store this many times
+NOT_NOW = os.EX_TEMPFAIL                 # 75, to sutradhar's queue: nothing was clicked, try again later
 _CLAIMED = set()                        # posts this run has claimed ('posting'): never retried blindly
 
 
@@ -125,9 +129,24 @@ def _run_alive(pid, start):
         return False
 
 
+def _queue_on(con=None):
+    """The `queue` setting. When the store can't be read, kirti-due.timer tells: it's there only while it's on."""
+    try:
+        return slots._get(con or _con(), "queue") == "on"
+    except sqlite3.DatabaseError:
+        return slots.due_timer_on()
+
+
+def _had(p):
+    """(state, clicked_at) a claimed post had before its claim; 'scheduled' for a claim from before that was stored."""
+    state, _, clicked = (p["had"] or "scheduled").partition(" ")
+    return state, clicked
+
+
 def recover_stale(con):
     """A post left 'posting' by a run that is gone becomes 'failed' (it stopped before the Post
-    click) or 'unsure' (after it: it may be out). A run is told by its pid and process start time,
+    click) or 'unsure' (after it: it may be out). Under the queue one that stopped before the click is
+    what it was before the claim, for the next try. A run is told by its pid and process start time,
     never by the clock alone, so a run that sat out a suspend isn't taken for dead; rows from
     before start times were stored fall back to the pid and a 40-minute cutoff. Returns the ids."""
     cutoff = (datetime.now() - STALE_POSTING).isoformat(timespec="seconds")
@@ -139,17 +158,20 @@ def recover_stale(con):
             alive = not dead and p["updated"] >= cutoff
         if alive:
             continue
-        clicked = bool(p["clicked_at"])
+        clicked, clicked_at, told = bool(p["clicked_at"]), p["clicked_at"], True
         state = "unsure" if clicked else "failed"
+        if not clicked and _queue_on(con):
+            (state, clicked_at), told = _had(p), False
         why = "the run posting it stopped " + ("after the Post click" if clicked else "before the Post click")
-        n = con.execute("UPDATE posts SET state=?, error=?, updated=? WHERE id=? AND state='posting' AND run_pid=? "
+        n = con.execute("UPDATE posts SET state=?, clicked_at=?, error=?, updated=? WHERE id=? AND state='posting' AND run_pid=? "
                         "AND run_start=? AND updated=?",
-                        (state, why, db.now(), p["id"], p["run_pid"], p["run_start"], p["updated"])).rowcount
+                        (state, clicked_at, why, db.now(), p["id"], p["run_pid"], p["run_start"], p["updated"])).rowcount
         if n:
             db.event(con, "post", p["id"], state, error=why)
             con.commit()
             done.append(p["id"])
-            _tell_outcome(p, state, why)
+            if told:
+                _tell_outcome(p, state, why)
     _recover_rewrites(con)
     return done
 
@@ -210,7 +232,9 @@ def sweep_missed(con, exclude=None):
     scheduled for that slot didn't go out: that run failed (the store was busy or damaged, …). It's
     held, with a notice, instead of waiting forever. Nothing else is touched: a slot slept through
     waits for its own timer (it posts it inside late_grace_hours, or moves it); a post you post by
-    hand (X while X is off) only waits for Mark posted."""
+    hand (X while X is off) only waits for Mark posted. Under the queue `kirti enqueue --due` does this."""
+    if _queue_on(con):
+        return []
     try:
         marks = list(_timers_dir().iterdir())
     except OSError:
@@ -381,14 +405,25 @@ def cmd_blog(a):
     print(blog.markdown(dict(b)))
 
 
-def _blog_first(con, p):
+def _not_now(con, pid, why):
+    """Under the queue, before a claim: the post stays as it is, and the queue tries again."""
+    con.execute("UPDATE posts SET error=? WHERE id=? AND state='scheduled'", (why[:500], pid))
+    con.commit()
+    print(f"kirti: #{pid} didn't go out yet: {why}", file=sys.stderr)
+    sys.exit(NOT_NOW)
+
+
+def _blog_first(con, p, queued=False):
     """The story's blog post goes live before any version of it is posted. True when it's live (or the
-    story has none); else the version is held, the user told, and False."""
+    story has none); else the version is held, the user told, and False. queued: only a private one is
+    held; with any other the post waits for the queue's next try."""
     try:
         blog.ensure_live(con, p["story"])
         return True
     except blog.BlogError as e:
         why = f"its blog post didn't go live: {e}"
+        if queued and not isinstance(e, blog.BlogPrivate):
+            _not_now(con, p["id"], why)
         db.update_post(con, p["id"], state="held", held_reason=why[:500])
         _disarm(p["id"])
         _notify(f"Kīrti didn't post #{p['id']}", f"{p['topic'][:80]}: {why}", urgent=True)
@@ -1307,7 +1342,12 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
     two runs never both post it, and the Post click happens only while this run still holds the
     claim. Right before the final Post click `clicked_at` is stored: from then on any error,
     Ctrl-C or SIGTERM makes it 'unsure' (it may be out), never 'failed', so a retry can't post
-    it twice. Before the click, any exit makes it 'failed' (or 'held' when the user stopped it)."""
+    it twice. Before the click, any exit makes it 'failed' (or 'held' when the user stopped it).
+
+    With the `queue` setting on, sutradhar's queue does the trying again and this says how it went:
+    exit 0 when it's settled (posted, not wanted any more, or the user was told), NOT_NOW when nothing
+    was clicked: the post is then what it was, at the same slot. Without a timer it's only queued."""
+    queued = not dry_run and _queue_on(con)
     recover_stale(con)
     sweep_missed(con, exclude=pid)
     force = force or again
@@ -1315,15 +1355,18 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
     if not p:
         _die(f"no post {pid}")
     if timer is not None:
+        if queued and p["state"] == "posting":   # it may still fail: only then is it known
+            print(f"#{pid}: another run has it right now")
+            sys.exit(NOT_NOW)
         if p["state"] != "scheduled" or p["scheduler"] not in ("kirti", "hand") or \
                 (timer and slots.stamp(datetime.fromisoformat(p["slot"] or "1970-01-01T00:00")) != timer):
             print(f"#{pid}: {p['state']}, not scheduled for this timer: nothing to do")
             return
         if p["site"] == "x" and not x_enabled():
-            if not _blog_first(con, p):
-                sys.exit(1)
+            if not _blog_first(con, p, queued):
+                sys.exit(0 if queued else 1)
             return _remind_by_hand(con, p)
-        if db.setting(con, "auto_level") == "off":   # off: nothing is posted, not even what was scheduled before
+        if db.setting(con, "auto_level") == "off" and not (queued and _pressed(con, p)):   # off: nothing is posted, not even what was scheduled before
             why = "Kīrti was off at its slot: `kirti approve` gives it a new one"
             db.update_post(con, pid, state="held", held_reason=why)
             _disarm(pid)
@@ -1347,6 +1390,10 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
     if p["state"] not in ready and not dry_run:
         print(f"#{pid}: {p['state']}, nothing to do")
         return
+    if queued and timer is None:
+        return _press_now(con, p, ready)
+    if queued:
+        ready = ("scheduled",)   # not one made a draft while its blog post went up
     hits = _privacy_hits(p)
     if hits:   # the lists may have grown since it was written: checked again before the browser opens
         unread = privacy.unreadable()
@@ -1363,23 +1410,26 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
                 pass   # held below: publish refuses a held post even if its timer fires
             db.update_post(con, pid, state="held", held_reason=why)
             _notify(title, f"{p['topic'][:80]}: {why}", urgent=True)
+        if queued:
+            return print(f"#{pid}: held: {why}")
         _die(f"#{pid} held: {why} (" + ("fix that" if unread else "check it") + f", then `kirti approve {pid}`)")
     if p["slot"] and not force and not dry_run:
         late = datetime.now() - datetime.fromisoformat(p["slot"])
         if late > timedelta(hours=float(slots._get(con, "late_grace_hours"))):
-            return _move_late(con, p)
+            return _move_late(con, p, queued)
     if dry_run and blog.get(con, p["story"]):
         print(f"#{pid}: dry run: its blog post would go live first (not pushed in a dry run)")
-    elif not _blog_first(con, p):
-        sys.exit(1)
+    elif not _blog_first(con, p, queued):
+        sys.exit(0 if queued else 1)
     me = (os.getpid(), _pid_start(os.getpid()))
     if not dry_run:
         # Claimed only as it was read (its text, topic and image): a post edited after it was read
         # is read and checked again, so the text that goes out is the text stored as posted.
-        n = con.execute(f"UPDATE posts SET state='posting', run_pid=?, run_start=?, clicked_at='', error='', "
-                        f"updated=? WHERE id=? AND state IN ({','.join('?' * len(ready))}) "
-                        f"AND text=? AND topic=? AND image=?",
-                        (*me, db.now(), pid, *ready, p["text"], p["topic"], p["image"])).rowcount
+        # What it was goes in with the claim: a run that stops before the click gives it back.
+        n = con.execute(f"UPDATE posts SET had=TRIM(state||' '||clicked_at), state='posting', run_pid=?, run_start=?, "
+                        f"clicked_at='', error='', updated=? WHERE id=? AND state IN ({','.join('?' * len(ready))}) "
+                        f"AND text=? AND topic=? AND image=? AND (? OR slot=?)",
+                        (*me, db.now(), pid, *ready, p["text"], p["topic"], p["image"], not queued, p["slot"])).rowcount
         if n != 1:
             con.rollback()
             now = db.post(con, pid)
@@ -1392,8 +1442,12 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
                 db.update_post(con, pid, state="held", held_reason=why)
                 _disarm(pid)
                 _notify(f"Kīrti didn't post #{pid}", f"{p['topic'][:80]}: {why}", urgent=True)
+                if queued:
+                    return print(f"#{pid}: held: {why}")
                 _die(f"#{pid} was edited too often while it was being posted: not posted; held")
             print(f"#{pid}: another run took it")
+            if queued and now and now["state"] == "posting":
+                sys.exit(NOT_NOW)
             return
         db.event(con, "post", pid, "posting")
         con.commit()
@@ -1427,14 +1481,21 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
                 _warn(f"#{pid}: posted, but the link reply didn't go ({res['reply_error']}); the daily run tries it again")
     except BaseException as e:
         if stored:
+            if queued:
+                return
             raise
         if dry_run:
             if isinstance(e, (SutraError, PublishError)):
                 _die(f"#{pid}: dry run failed: {e}\n" + "\n".join(log[-12:]))
             raise
         if isinstance(e, Lost):
+            if queued:
+                print(f"kirti: {e}", file=sys.stderr)
+                sys.exit(NOT_NOW)
             _die(str(e))
-        _publish_stopped(con, p, e, bool(clicked) and not getattr(e, "not_clicked", False))
+        settled = _publish_stopped(con, p, e, bool(clicked) and not getattr(e, "not_clicked", False), me if queued else None)
+        if queued:
+            sys.exit(0 if settled else NOT_NOW)
         if isinstance(e, Stopped) and not (clicked and not getattr(e, "not_clicked", False)):
             return
         if isinstance(e, (SutraError, PublishError)):
@@ -1446,12 +1507,41 @@ def publish(con, pid, force=False, dry_run=False, again=False, timer=None, take_
         print(f"#{pid}: dry run went through every step; nothing was posted")
         return
     print(f"#{pid}: posted {res.get('url', '')}")
-    if not _disarm(pid):
+    if not _disarm(pid) and not queued:
         sys.exit(1)
 
 
-def _publish_stopped(con, p, e, clicked):
-    """Store what a run that didn't finish leaves behind, and say so."""
+def _pressed(con, p):
+    """The user pressed Post now for this very slot: it goes out even while Kīrti is off."""
+    return bool(con.execute("SELECT 1 FROM events WHERE kind='post' AND ref=? AND what='pressed' "
+                            "AND json_extract(data,'$.slot')=?", (str(p["id"]), p["slot"])).fetchone())
+
+
+def _press_now(con, p, ready):
+    """Post now, Post again and `move --at now` under the queue: scheduled for this minute, and queued. For an
+    unsure post the press is the user's word that it isn't out."""
+    pid, slot = p["id"], datetime.now().isoformat(timespec="minutes")
+    n = con.execute(f"UPDATE posts SET state='scheduled', slot=?, scheduler='kirti', clicked_at='', error='', held_reason='', "
+                    f"updated=? WHERE id=? AND state IN ({','.join('?' * len(ready))})", (slot, db.now(), pid, *ready)).rowcount
+    if n != 1:
+        con.rollback()
+        return print(f"#{pid}: another run took it")
+    db.event(con, "post", pid, "pressed", slot=slot)
+    con.commit()
+    _disarm(pid)   # its old slot's timers
+    try:
+        jid, state = _queue_post(db.post(con, pid))
+        if state in ("failed", "dropped"):   # this minute's job was given up or dropped; the press is newer
+            ask_queue("job", "retry", jid)
+    except QueueError as e:
+        _die(f"#{pid} is due now, but isn't queued: {e}. Kīrti adds it at the next login or daily run; or press it again")
+    # Which job is ahead isn't said: reading the list (`sutradhar jobs`) would mark its failures as looked at.
+    print(f"#{pid}: queued to go out now (after the job that's running, if one is)")
+
+
+def _publish_stopped(con, p, e, clicked, me=None):
+    """Store what a run that didn't finish leaves behind, and say so. me: the run (pid, start) when the queue
+    tries again. True when it's settled: stored, and the user told."""
     pid = p["id"]
     if isinstance(e, KeyboardInterrupt):
         why = "Kīrti was stopped (Ctrl-C)"
@@ -1466,9 +1556,20 @@ def _publish_stopped(con, p, e, clicked):
             slots.check_soon()
             _tell_outcome(p, "unsure", why)
             print(f"kirti: {_unsure_hint(pid)} ({why})", file=sys.stderr)
-        elif isinstance(e, Stopped):
+        elif isinstance(e, Stopped) and (not me or getattr(e, "not_clicked", False)):
             db.update_post(con, pid, state="held", held_reason=why, error="")
             print(f"#{pid}: held: {why}")
+            if me:
+                _notify(f"Kīrti didn't post #{pid}", f"{p['topic'][:80]} ({_site_name(p['site'])}): {why}; it's held")
+        elif me:
+            state, was_clicked = _had(db.post(con, pid))
+            n = con.execute("UPDATE posts SET state=?, clicked_at=?, error=?, updated=? WHERE id=? AND state='posting' "   # only its own claim
+                            "AND run_pid=? AND run_start=?", (state, was_clicked, why[:500], db.now(), pid, *me)).rowcount
+            if n:
+                db.event(con, "post", pid, state, error=why[:500])
+            con.commit()
+            print(f"kirti: #{pid} didn't go out yet: {why}", file=sys.stderr)
+            return False
         elif isinstance(e, (SutraError, PublishError)) and _retry_later(con, p, why):
             pass
         else:
@@ -1477,6 +1578,8 @@ def _publish_stopped(con, p, e, clicked):
             print(f"kirti: #{pid} failed: {why}", file=sys.stderr)
     except Exception as err:  # noqa: BLE001 - the original error is the one to report
         print(f"kirti: #{pid}: couldn't store what happened ({err}); it's fixed on the next run", file=sys.stderr)
+        return False
+    return True
 
 
 RETRIES = 3          # a post that failed before its click is tried again this many times…
@@ -1531,9 +1634,23 @@ def _remind_by_hand(con, p):
     print(f"#{pid}: time to post it on X by hand (X publishing is off); then `kirti mark-posted {pid}`")
 
 
-def _move_late(con, p):
+LATE_MOVES = 2   # under the queue a post that misses its slot is moved this often; the next time it's failed
+
+
+def _move_late(con, p, queued=False):
     """Its slot passed long ago (the laptop was off): it goes to the next free slot, never now."""
     pid = p["id"]
+    why = "its slot passed while the laptop was off."
+    if queued:
+        why = "its slot passed" + (f" ({p['error']})" if p["error"] else "") + "."
+        moved = con.execute("SELECT COUNT(*) FROM events WHERE kind='post' AND ref=? AND what='moved late' AND id>COALESCE("
+                            "(SELECT MAX(id) FROM events WHERE kind='post' AND ref=? AND what='failed'),0)", (str(pid), str(pid))).fetchone()[0]
+        if moved >= LATE_MOVES:
+            why = f"it missed its slot {moved + 1} times; {why}"
+            db.update_post(con, pid, state="failed", error=why)
+            _disarm(pid)
+            _tell_outcome(p, "failed", why)
+            return print(f"#{pid}: failed: {why}")
     try:
         slot = slots.next_slot(con, p["site"], ignore=pid)
         _schedule(con, pid, slot)
@@ -1542,8 +1659,13 @@ def _move_late(con, p):
             db.update_post(con, pid, state="held", held_reason=f"its slot passed and it couldn't be moved: {e}")
             _disarm(pid)
         _notify("Kīrti couldn't move a post", f"{p['topic']}: its slot passed and {e}", urgent=True)
+        if queued:
+            return print(f"#{pid}: held: it missed its slot and couldn't be moved: {e}")
         _die(f"#{pid} missed its slot and couldn't be moved: {e}")
-    _notify(f"Kīrti moved a post to {slots.fmt(slot)}", f"{p['topic']}: its slot passed while the laptop was off.")
+    if queued:
+        db.event(con, "post", pid, "moved late", why=why)
+        con.commit()
+    _notify(f"Kīrti moved a post to {slots.fmt(slot)}", f"{p['topic']}: {why}")
     print(f"#{pid}: missed its slot, moved to {slots.fmt(slot)}")
 
 
@@ -1576,7 +1698,10 @@ def cmd_publish(a):
     # Its timer: nobody reads stderr under systemd, so a store that can't be used is said in a notice
     # (a busy one is tried again first, as long as this run hasn't claimed the post). That the timer ran
     # is marked first, outside the store: a run that leaves the post scheduled is found later (sweep_missed).
-    mark_timer_ran(pid, timer)
+    # Under the queue nothing is marked: the queue tries again, and `kirti enqueue --due` finds what it doesn't have.
+    queued = _queue_on()
+    if not queued:
+        mark_timer_ran(pid, timer)
     for attempt in range(TIMER_TRIES):
         try:
             return publish(_con(), pid, timer=timer)
@@ -1585,11 +1710,147 @@ def cmd_publish(a):
             if busy and attempt < TIMER_TRIES - 1 and pid not in _CLAIMED:
                 time.sleep(min(2 * (attempt + 1), db.busy_seconds() / 5))
                 continue
+            if queued and busy:
+                print(f"kirti: #{pid} didn't go out yet: the store is busy", file=sys.stderr)
+                sys.exit(NOT_NOW)
             how = "busy (another program holds it)" if busy else "read-only" if "readonly" in str(e) else "damaged"
             _notify(f"Kīrti couldn't post #{pid}: its store is {how}",
                     f"{e}. Once that's fixed: `kirti status` (it holds a post whose slot passed), then `kirti approve {pid}`.",
                     urgent=True)
+            if queued:
+                sys.exit(NOT_NOW)
             _die(f"couldn't post #{pid}: the store at {paths.db_path()} is {how}: {e}")
+        except Exception:   # nothing was clicked: publish() itself settles what comes after a click
+            if not queued:
+                raise
+            traceback.print_exc()
+            sys.exit(NOT_NOW)
+
+
+QUEUE_SITES = {"linkedin": "linkedin.com", "x": "x.com"}
+POST_LIMIT_MIN, POST_TRIES = 30, 12   # normally Kīrti moves a late post first (late_grace_hours)
+
+
+def _kirti(*args):
+    return [*shlex.split(slots.kirti_cmd()), *args]
+
+
+def _queue_post(p):
+    """Adds the job that publishes a post at its slot, again when its last one is done though the post isn't
+    settled. Returns (its id, the state it's in)."""
+    slot = datetime.fromisoformat(p["slot"])
+    ref = f"{p['id']}-{slots.stamp(slot)}"
+    return f"kirti-post-{ref}", add_job(
+        f"kirti-post-{ref}", f"{p['topic'][:60]} on {_site_name(p['site'])}", _kirti("publish", "--timer", ref),
+        [QUEUE_SITES[p["site"]]], "--timed", "--at", str(int(slot.timestamp())), "--limit", str(POST_LIMIT_MIN),
+        "--tries", str(POST_TRIES), "--reopen")
+
+
+def cmd_enqueue(a):
+    """What the timers run. With the `queue` setting on: a job for sutradhar's queue. Off: the work itself, as before."""
+    if not a.due and not re.fullmatch(r"auto|outreach|\d+(-\d{12})?", a.what or ""):
+        _die("enqueue takes auto, outreach, a post's ID-YYYYMMDDHHMM, or --due")
+    if not _queue_on():
+        return None if a.due else _straight(a.what)
+    if a.due:
+        if _enqueue_due(_con()):
+            sys.exit(1)
+        return
+    try:
+        if a.what in ("auto", "outreach"):
+            _enqueue_run(a.what)
+        else:
+            _enqueue_post(a.what)
+    except QueueError as e:
+        if a.what in ("auto", "outreach"):
+            _notify(f"Kīrti couldn't queue today's {'daily run' if a.what == 'auto' else 'outreach'}", str(e), urgent=True)
+        _die(f"{a.what} isn't queued: {e}")
+
+
+def _straight(what):
+    """The queue is off: what this timer ran before `kirti enqueue`."""
+    if what in ("auto", "outreach"):
+        return main([what])
+    try:
+        main(["publish", "--timer", what])
+    except SystemExit:   # said and stored already; an exit code would only have systemd start it again
+        pass
+    except Exception:    # noqa: BLE001 - the same
+        traceback.print_exc()
+
+
+def _enqueue_post(ref):
+    pid, _, stamp = ref.partition("-")
+    try:
+        p = db.post(_con(), int(pid))
+    except sqlite3.DatabaseError:   # `kirti publish` says so; its site isn't known, so both are taken
+        add_job(f"kirti-post-{ref}", f"post #{pid}", _kirti("publish", "--timer", ref), QUEUE_SITES.values(), "--timed",
+                "--limit", str(POST_LIMIT_MIN), "--tries", str(POST_TRIES))
+        return print(f"#{pid}: queued; the store can't be read")
+    if not p or p["state"] not in ("scheduled", "posting") or p["scheduler"] not in ("kirti", "hand") or not p["slot"] or \
+            (stamp and slots.stamp(datetime.fromisoformat(p["slot"])) != stamp):
+        return print(f"#{pid}: not scheduled for this timer: nothing to do")
+    try:
+        print(f"#{pid}: in the queue ({_queue_post(p)[1]})")
+    except QueueError as e:   # its unit tries again every 30 s; the user hears it once
+        con = _con()
+        if not con.execute("SELECT 1 FROM events WHERE kind='post' AND ref=? AND what='not queued' AND "
+                           "json_extract(data,'$.slot')=?", (pid, p["slot"])).fetchone():
+            db.event(con, "post", pid, "not queued", slot=p["slot"], error=str(e))
+            con.commit()
+            _notify(f"Kīrti couldn't queue #{pid}", f"{p['topic'][:80]} ({_site_name(p['site'])}): {e}. It keeps trying.", urgent=True)
+        raise
+
+
+def _enqueue_run(what):
+    """Today's daily run or outreach: one job a day, tried once (a second run could greet someone twice, or
+    pay for another Claude run); a day that never started makes room for the next."""
+    minutes, opts = (slots.AUTO_TIMEOUT_MIN if what == "auto" else slots.OUTREACH_TIMEOUT_MIN), []
+    if what == "outreach":   # it's long: the posts due in the next hours go first
+        now = datetime.now()
+        try:
+            last = _con().execute("SELECT MAX(slot) FROM posts WHERE state='scheduled' AND scheduler='kirti' AND slot>=? AND slot<=?",
+                                  (now.isoformat(timespec="minutes"), (now + timedelta(hours=3)).isoformat(timespec="minutes"))).fetchone()[0]
+        except sqlite3.DatabaseError:
+            last = None
+        if last:   # a few minutes after the last one: its timer has queued it by then
+            opts = ["--at", str(int((datetime.fromisoformat(last) + timedelta(minutes=5)).timestamp()))]
+    state = add_job(f"kirti-{what}-{date.today().isoformat()}", {"auto": "Kīrti's daily run", "outreach": "Kīrti's outreach"}[what],
+                    _kirti(what), QUEUE_SITES.values(), "--kind", f"kirti-{what}", "--limit", str(minutes), "--tries", "1", *opts)
+    print(f"{what}: in the queue ({state})")
+
+
+def _enqueue_due(con):
+    """The safety net: every post of Kīrti's whose slot is past and that is still scheduled gets its job. What
+    the user dropped in the queue is skipped, what the queue gave up on is held. Returns how many failed."""
+    bad = 0
+    recover_stale(con)
+    for p in con.execute("SELECT * FROM posts WHERE state='scheduled' AND scheduler='kirti' AND slot!='' AND slot<=?",
+                         (datetime.now().isoformat(timespec="minutes"),)).fetchall():
+        pid = p["id"]
+        if p["site"] == "x" and not x_enabled():   # posted by hand
+            continue
+        try:
+            jid, state = _queue_post(p)
+            # Closed first: a Retry pressed meanwhile keeps the post.
+            if state == "failed" and ask_queue("job", "close", jid) != "done":
+                continue
+        except QueueError as e:
+            _warn(f"#{pid} isn't queued: {e}")
+            bad += 1
+            continue
+        if state not in ("failed", "dropped"):
+            continue
+        new, why = ("skipped", "") if state == "dropped" else \
+            ("held", f"sutradhar's queue gave up on it for {slots.fmt(p['slot'])}: `kirti approve` gives it a new slot")
+        if con.execute("UPDATE posts SET state=?, held_reason=?, updated=? WHERE id=? AND state='scheduled' AND slot=?",
+                       (new, why, db.now(), pid, p["slot"])).rowcount:
+            db.event(con, "post", pid, new, error=why)
+            _disarm(pid)
+            if why:
+                _notify(f"Kīrti didn't post #{pid}", f"{p['topic'][:80]} ({_site_name(p['site'])}): {why}", urgent=True)
+        con.commit()
+    return bad
 
 
 def _notify(title, body, urgent=False, actions=()):
@@ -2134,6 +2395,10 @@ def _put_out_again(con, b, p, handle):
         print(f"#{pid}: not on {_site_name(p['site'])}; Kīrti looks once more in {slots.CHECK_MIN} minutes before it posts it again")
         slots.check_soon()
         return False
+    if p["state"] == "unsure" and _queue_on(con):   # under the queue only the user sends an unsure post again
+        _notify(f"Kīrti: #{pid} never came out", f"{p['topic'][:80]}: {_site_name(p['site'])} doesn't have it. "
+                f"Post again sends it (kirti publish {pid} --again).", urgent=True)
+        return False
     when = now + timedelta(minutes=2)
     if not 8 <= when.hour < 22:   # nobody reads it at night
         when = (when + timedelta(days=when.hour >= 22)).replace(hour=8, minute=30)
@@ -2228,6 +2493,8 @@ def finish_posted(con):
 def _auto(a, deadline):
     con = _con()
     recover_stale(con)
+    if _queue_on(con):
+        _enqueue_due(con)
     sweep_missed(con)
     finish_posted(con)
     level = db.setting(con, "auto_level")
@@ -2371,6 +2638,8 @@ def _write_best(con, level, deadline):
                     _warn(f"idea #{idea['id']} not written ({msg.removeprefix('kirti: ')}); trying the next")
                     continue
                 _put_off(con, idea["id"], msg.removeprefix("kirti: "), now)
+        if _queue_on(con):   # nothing to write is a day's result, not a failure
+            return print("no idea could be written today")
         _die("no idea could be written today")
     finally:
         _note_run(con, bool(wrote))
@@ -2951,7 +3220,17 @@ def cmd_set(a):
     except ValueError as e:
         _die(str(e))
     old = db.setting(con, a.key)
+    if a.key == "queue" and value == "on":   # the units first: no armed timer keeps the old path
+        try:
+            ask_queue("job", "poke")   # is there a queue at all? (an older sutradhar has none)
+            why = slots.due_timer()
+        except QueueError as e:
+            why = str(e)
+        if why:
+            _die(f"queue stays {old}: {why}")
     db.set_setting(con, a.key, value)
+    if a.key == "queue" and value == "off" and (why := slots.due_timer(install=False)):
+        _warn(why)
     print(f"{a.key} = {value}")
     if a.key in ("auto_level", "notice_hours") and value != old:
         _rearm_notices(con)
@@ -3157,6 +3436,12 @@ def main(argv=None):
                    help="Post one scheduled outside Kīrti (LinkedIn's own scheduler): cancel it there first, "
                         "or it goes out twice")
 
+    s = cmd("Posts", "enqueue", "Queue a post, the daily run or outreach in sutradhar (the timers run this)", cmd_enqueue,
+            ["kirti enqueue 12-202612301000", "kirti enqueue auto", "kirti enqueue --due"])
+    s.add_argument("what", nargs="?", metavar="WHAT", help="A post's ID-YYYYMMDDHHMM, auto or outreach. With the queue "
+                   "setting off it runs at once")
+    s.add_argument("--due", action="store_true", help="Queue every post whose slot is past and that isn't out")
+
     s = cmd("Posts", "mark-posted", "Mark posts you posted yourself (X by hand) as posted", cmd_mark_posted,
             ["kirti mark-posted 13", "kirti mark-posted 13 --url https://x.com/me/status/1 --at '2026-12-02 20:05'"])
     s.add_argument("ids", nargs="+", type=int, metavar="ID", help="The posts' ids")
@@ -3330,10 +3615,10 @@ def main(argv=None):
     _CLAIMED.clear()   # one run's claims (main() runs more than once in one process in tests and the window)
     if isinstance(getattr(a, "search", None), list):   # `kirti list phone root`: words, no quotes needed
         a.search = " ".join(a.search)
-    # A timer armed by an older Kīrti runs a unit that says plain `kirti publish ID`: rewrite the
-    # unit templates (later runs say --timer), and treat this run, if it is that unit, as a timer.
+    # A timer armed by an older Kīrti runs a unit without `kirti enqueue`: rewrite the unit
+    # templates, and treat this run, if it is that unit, as a timer.
     stale = slots.templates_stale()
-    a.template_problem = (slots.refresh_templates() if stale else "") or slots.refresh_auto_unit()
+    a.template_problem = slots.refresh_templates() if stale else ""
     if a.template_problem and a.cmd in ("publish", "add", "move", "approve"):   # where a timer matters
         _warn(a.template_problem)
     a.legacy_unit = stale and _legacy_publish_unit(a)
