@@ -570,7 +570,8 @@ def schedule_x(b: Browser, text, when, image="", dry_run=False, before_click=Non
         else:
             raise PublishError(f"X: the calendar never showed {month}")
         day = _x_day_name(when)
-        press(f"()=>document.querySelector('button[aria-label=\"{day}\"]')", day)
+        # The month before stays on the page after turning it, with our month's first days greyed out in it.
+        press(f"()=>[...document.querySelectorAll('button[aria-label=\"{day}\"]')].find(x=>!x.disabled)", day)
         label = when.strftime("%I:%M %p").lstrip("0")
         press(f"()=>[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.trim()==='{label}')", label)
         press("()=>[...document.querySelectorAll('button')].find(x=>/^Schedule( Update)?$/.test(x.innerText.trim()))",

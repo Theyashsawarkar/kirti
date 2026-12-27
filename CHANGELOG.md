@@ -4,6 +4,8 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+- **Posts dated in the first days of a new month go into X's scheduler again.** X leaves the month before on the page after turning it, with our month's first days greyed out in it, and Kīrti took that dead button: 1 and 3 January were refused (they kept Kīrti's own timer). It now takes the one that can be pressed.
+
 - **"click: FAILED" on the Post click no longer means "never clicked", in so many words.** sutradhar looks at the page after a click and can answer FAILED though the click went out. A rule in Kīrti said such a post was never clicked and could be tried again. It never fired (it looked for the words at the start of a line, where they never were), so no post went out twice because of it; one small change to the message would have woken it. The rule is gone: only a refusal by the user counts as "not clicked". The click also carries `once`, so sutradhar won't repeat it by itself (from its next version).
 
 - **One browser, one run at a time.** Two posts due the same minute each opened a browser, and the first to finish closed its own under the other's Post click (2026-12-26). Now Kīrti asks sutradhar for the browser, which opens one at most and outside the job, and runs take turns (up to 20 minutes; after that the post is tried again later).
