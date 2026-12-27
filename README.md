@@ -265,12 +265,13 @@ kirti outreach [--install|--uninstall] # today's outreach: the network skill in 
 kirti net-set KEY VALUE           # the network skill's limits: linkedin_per_day, linkedin_per_week, linkedin_per_run,
                                   # x_per_day, x_per_week, notes_per_month, hellos_per_day, min_score, categories
 kirti auto [--install|--uninstall] # the daily run: harvest, read reach, write the best idea
+kirti enqueue ID-SLOT|auto|outreach|--due   # what the timers run: a job in sutradhar's queue (setting `queue`), else the work itself
 kirti import [--network CSV]      # the network skill's ledger (contacted.csv)
 kirti import --folder DIR [--topic T] [--tool T] [--kind K] [--linkedin STATE@WHEN[@sched]] [--x STATE@WHEN[@sched]]
                                   # a post made by hand before Kīrti (linkedin.txt / x.txt and its image)
 kirti set KEY [VALUE]             # auto_level, per_week, days, slot.linkedin, slot.x, notice_hours, late_grace_hours,
                                   # harvest_days, write_min_score, tool_gap_days, tools_off, x_handle, github_owner,
-                                  # repos, blog_repo (`kirti set --help` lists each one's range)
+                                  # repos, blog_repo, queue (`kirti set --help` lists each one's range)
 kirti doctor                      # check what Kīrti needs (the window's Settings → Accounts reads it)
 ```
 
@@ -297,6 +298,11 @@ When something goes wrong, Kīrti handles it itself where it safely can:
 - **The blog post won't go live:** the version is held and you're told; nothing links a missing page.
 - **claude isn't working** (signed out, offline): the daily run tells you; `claude setup-token` makes
   a long-lived sign-in for unattended runs.
+- **With `kirti set queue on`** (off by default; needs a sutradhar with `sutradhar job`): posts, the daily run
+  and outreach go through sutradhar's job queue, one after another. A post that fails before Post is pressed
+  keeps its slot, and the queue tries it again after 1, 5, 15 and then every 30 minutes. Later than
+  `late_grace_hours` it moves to another day and you're told why; the third time it's failed. A post that may
+  have gone out is only posted again when you say so. At login Kīrti queues what is due and was missed.
 - **Timers** find sutradhar, claude and gh even with systemd's bare PATH.
 
 ## Files
@@ -312,7 +318,8 @@ When something goes wrong, Kīrti handles it itself where it safely can:
 ## How it works
 
 `kirti add` writes the post and two user timers (`kirti-publish-ID.timer`,
-`kirti-notice-ID.timer`). At the slot, systemd runs `kirti publish ID`, which
+`kirti-notice-ID.timer`). At the slot, systemd runs `kirti enqueue ID-SLOT`, which
+publishes the post, or gives it to sutradhar's job queue when `queue` is on. Publishing
 opens one `sutradhar mcp` session, opens LinkedIn's or X's composer in a
 background tab, attaches the image, types the text, reads it back from the
 page, then posts and records the link. Controls are found by their names,

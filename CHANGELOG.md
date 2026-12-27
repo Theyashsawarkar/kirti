@@ -4,6 +4,14 @@ Newest first. Releases are tags (`vX.Y.Z`) with `version` in plugin.toml.
 
 ## Unreleased
 
+- **Kīrti's work can go through sutradhar's job queue** (`kirti set queue on`; off by default, and off nothing changes). Posts, the daily run and outreach then run one after another in the one browser, and a job that fails is tried again by the queue:
+  - **A post that stops before its Post click keeps its slot** and goes out at the next try. Until now it became `failed` or got a new time. What a post was is stored with its claim, so an `unsure` one stays `unsure`.
+  - **After the click nothing is tried again**: the post is `unsure` and you're asked. Kīrti doesn't put an `unsure` post out again by itself under the queue, not even when your profile doesn't show it: it tells you.
+  - **Three hours late** it moves to another day and says why; the third time it's `failed` and you're told.
+  - **`kirti enqueue --due`**, at login and in the daily run, queues every post that is past its slot and still scheduled.
+  - **Post now** and **Post again** queue the post for this minute.
+- **The timers run `kirti enqueue`**, which does what they did before while the switch is off. Installed units are rewritten by themselves.
+
 - **Posts dated in the first days of a new month go into X's scheduler again.** X leaves the month before on the page after turning it, with our month's first days greyed out in it, and Kīrti took that dead button: 1 and 3 January were refused (they kept Kīrti's own timer). It now takes the one that can be pressed.
 
 - **"click: FAILED" on the Post click no longer means "never clicked", in so many words.** sutradhar looks at the page after a click and can answer FAILED though the click went out. A rule in Kīrti said such a post was never clicked and could be tried again. It never fired (it looked for the words at the start of a line, where they never were), so no post went out twice because of it; one small change to the message would have woken it. The rule is gone: only a refusal by the user counts as "not clicked". The click also carries `once`, so sutradhar won't repeat it by itself (from its next version).
