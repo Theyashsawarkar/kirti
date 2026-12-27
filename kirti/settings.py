@@ -71,6 +71,8 @@ SETTINGS = {s.key: s for s in (
     Setting("notice_hours", "number", "Set how many hours before a post its Veto notice comes", 0, 72),
     Setting("late_grace_hours", "number", "Set how late a missed post may still go out (hours); later, it moves",
             0, 48),
+    Setting("queue", "choice", "Choose whether posts, the daily run and outreach go through sutradhar's job queue, "
+            "one after another (on), or run straight from their timers (off)", choices=("off", "on")),
     Setting("harvest_days", "int", "Set how far back a repo seen for the first time is read (days)", 1, 365),
     Setting("write_min_score", "int", "Set the lowest idea score the daily run writes", 0, 100),
     Setting("tool_gap_days", "int", "Set the days between two posts about one tool", 0, 365),

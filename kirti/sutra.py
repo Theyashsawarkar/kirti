@@ -71,6 +71,30 @@ def browser_connected(cmd=None):
     return False if r.returncode == 0 else None
 
 
+class QueueError(RuntimeError):
+    """sutradhar's job queue didn't take it."""
+
+
+def queue(*args):
+    """What sutradhar's job queue answers to `sutradhar ARGS`. QueueError when it fails."""
+    try:
+        r = subprocess.run([*os.environ.get("KIRTI_SUTRADHAR", "sutradhar").split(), *args], capture_output=True,
+                           text=True, timeout=60, check=False, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise QueueError(f"sutradhar's queue can't be reached: {e}") from None
+    if r.returncode != 0:
+        raise QueueError((r.stderr or r.stdout).strip()[-300:] or f"sutradhar exited {r.returncode}")
+    return r.stdout.strip()
+
+
+def add_job(jid, title, cmd, sites, *opts):
+    """Adds a job, and says what state it is in: 'waiting' when it's new, else the state the id already has."""
+    out = queue("job", "add", jid, "--title", " ".join(title.split()), "--owner", "kirti",
+                *(w for s in sites for w in ("--site", s)), *opts, "--", *cmd)
+    m = re.search(r"already queued \((\w+)\)", out)
+    return m.group(1) if m else "waiting"
+
+
 def _launch_browser():
     """Ask sutradhar for the user's browser. It opens one at most, whoever asks, in a systemd scope of its
     own: a browser started here would be in this job's cgroup and die with it, which closed a second post's

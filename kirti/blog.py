@@ -41,6 +41,10 @@ class BlogError(RuntimeError):
     """The blog post couldn't be checked, written, pushed or seen live."""
 
 
+class BlogPrivate(BlogError):
+    """It names something private: the user looks at it, trying again won't help."""
+
+
 def repo(con):
     """The blog repo, or None when stories are written without a blog post."""
     raw = os.environ.get("KIRTI_BLOG_REPO")
@@ -306,7 +310,7 @@ def ensure_live(con, story, wait=LIVE_WAIT, say=print, day=None):
             return link
         hits = privacy_hits(b)
         if hits:   # the lists may have grown since it was written
-            raise BlogError("the blog post names something private or secret: " + "; ".join(hits))
+            raise BlogPrivate("the blog post names something private or secret: " + "; ".join(hits))
         if b["state"] not in ("pushed", "live"):   # 'dated': written again with its new day
             _write_and_push(r, b, say)
             con.execute("UPDATE blogs SET state='pushed', url=?, error='', updated=? WHERE story=?",

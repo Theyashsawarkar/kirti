@@ -123,6 +123,7 @@ DEFAULTS = {
     "write_min_score": "60",       # the daily run writes only ideas scoring this or more
     "tool_gap_days": "14",         # days between two posts about one tool
     "tools_off": "",               # tools Kīrti doesn't post about (comma-separated)
+    "queue": "off",                # on: the browser's work goes through sutradhar's job queue
     "blog_repo": "~/personal/vanmaya",   # each story's blog post goes here first ('' = no blog posts)
     "site_repo": "Theyashsawarkar/theyashsawarkar.dev",   # its site-aws.yml runs as each blog post goes live
 }
@@ -190,13 +191,14 @@ def _busy(fn, budget=None):
         pause = min(pause * 2, 0.5)
 
 
-VERSION = 7   # PRAGMA user_version once the schema and every migration below are in
+VERSION = 8   # PRAGMA user_version once the schema and every migration below are in
 
 COLUMNS = (   # added after the first release: (table, column, definition)
     ("posts", "story", "INTEGER NOT NULL DEFAULT 0"),             # 2026-12-02: stories
     ("posts", "run_pid", "INTEGER NOT NULL DEFAULT 0"),           # 2026-12-03: the run posting it
     ("posts", "clicked_at", "TEXT NOT NULL DEFAULT ''"),          # … and whether it got to the Post click
     ("posts", "run_start", "TEXT NOT NULL DEFAULT ''"),           # … and that run's process start (pid reuse)
+    ("posts", "had", "TEXT NOT NULL DEFAULT ''"),                 # … and what it was before: "state clicked_at"
     ("ideas", "not_before", "TEXT NOT NULL DEFAULT ''"),          # Later
     ("blogs", "series", "TEXT NOT NULL DEFAULT ''"),             # a key of [series] in blog.toml
     ("blogs", "og", "TEXT NOT NULL DEFAULT ''"),                 # the link-preview image (1200x630)

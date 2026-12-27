@@ -14,13 +14,69 @@ Failure modes (all made up, for Kīrti's error paths):
   FAKE_LI_ACTIVITY=<text>  what the LinkedIn activity page says
   FAKE_X_STUCK=1           X: after Post the composer never closes
   FAKE_NO_REPLY=1          X: the link reply's composer stays empty (the post itself goes)
+  FAKE_QUEUE=nodaemon|broken   the job queue: nothing but a plain add works / every command fails
   FAKE_NOISE=1             pages (act notes, finds) carry text like 'FAILED', 'pressed Stop', '[handoff-declined]'
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
+
+
+def queue(argv):
+    """`sutradhar job …` as the real one answers (sutradhar's main.ts and jobs.ts). The jobs are
+    kept in $FAKE_LOG.jobs: {id: {state, opts, sites, cmd}}; a test sets a state there."""
+    how, file = os.environ.get("FAKE_QUEUE"), os.environ["FAKE_LOG"] + ".jobs"
+    if how == "broken":
+        sys.exit("sutradhar: no space left on device")
+    jobs = {}
+    if os.path.exists(file):
+        with open(file) as f:
+            jobs = json.load(f)
+
+    def daemon():
+        if how == "nodaemon":
+            sys.exit("sutradhar: daemon not running: try again when it is")
+
+    def answer(text):
+        with open(file, "w") as f:
+            json.dump(jobs, f)
+        print(text)
+    if argv == ["job", "poke"]:
+        return
+    what, jid, *rest = argv[1:]
+    if what in ("close", "retry"):
+        daemon()
+        if jobs[jid]["state"] in {"close": ("failed",), "retry": ("failed", "waiting", "dropped")}[what]:
+            jobs[jid]["state"] = {"close": "done", "retry": "waiting"}[what]
+        return answer(jobs[jid]["state"])
+    assert what == "add" and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,78}[a-z0-9]", jid), argv
+    cut = rest.index("--")
+    opts, sites, words = {}, [], iter(rest[:cut])
+    for o in words:
+        if o in ("--timed", "--reopen"):
+            opts[o[2:]] = True
+        elif o == "--site":
+            sites.append(next(words))
+        elif o in ("--title", "--kind", "--owner", "--limit", "--tries", "--at"):
+            opts[o[2:]] = next(words)
+        else:
+            sys.exit(f"sutradhar: unknown option {o}")
+    if jid not in jobs:
+        jobs[jid] = {"state": "waiting", "opts": opts, "sites": sites, "cmd": rest[cut + 1:]}
+        return answer(f"{jid}: queued")
+    if jobs[jid]["state"] == "done" and opts.get("reopen"):
+        daemon()
+        jobs[jid]["state"] = "waiting"
+        return answer(f"{jid}: queued again")
+    return answer(f"{jid}: already queued ({jobs[jid]['state']})")
+
+
+if sys.argv[1:2] == ["job"]:
+    queue(sys.argv[1:])
+    sys.exit(0)
 
 buf = []          # X editor contents, one char per item
 li_text = []      # what was typed into LinkedIn's editor
