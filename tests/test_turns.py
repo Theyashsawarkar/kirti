@@ -10,7 +10,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from kirti import sutra  # noqa: E402
+from kirti import sutra
 
 
 class Turns(unittest.TestCase):
@@ -44,9 +44,8 @@ class Turns(unittest.TestCase):
 
     def test_a_run_that_fails_gives_its_turn_back(self):
         os.environ["FAKE_DIE"] = "tab_open"
-        with self.assertRaises(sutra.SutraError):
-            with sutra.Browser() as b:
-                b.open("https://example.org/")
+        with self.assertRaises(sutra.SutraError), sutra.Browser() as b:
+            b.open("https://example.org/")
         os.environ.pop("FAKE_DIE")
         os.environ["KIRTI_SUTRADHAR"] = "/nonexistent"
         with self.assertRaises(sutra.SutraError):

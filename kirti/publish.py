@@ -610,9 +610,10 @@ def schedule_linkedin(b: Browser, text, when, image="", dry_run=False, before_cl
         clicked = b.js("(()=>{let a=null;const walk=r=>{for(const el of r.querySelectorAll('a,button')){if(!a&&el.querySelector("
                        "'svg[id^=\"clock\"]'))a=el}for(const el of r.querySelectorAll('*'))if(el.shadowRoot&&!a)walk(el.shadowRoot)};"
                        "walk(document);if(!a)return false;a.click();return true})()")
-        if clicked is not True:   # since 2026-12-26 it's in the ⋯ beside Post: "Post options" > "Schedule this post"
-            if not (_click_named(b, "Post options", wait=1500) and _click_named(b, "Schedule this post", role="menuitem")):
-                raise PublishError("LinkedIn: the composer's way to schedule (a clock, or Post options) wasn't found")
+        # since 2026-12-26 it's in the ⋯ beside Post: "Post options" > "Schedule this post"
+        if clicked is not True and not (_click_named(b, "Post options", wait=1500)
+                                        and _click_named(b, "Schedule this post", role="menuitem")):
+            raise PublishError("LinkedIn: the composer's way to schedule (a clock, or Post options) wasn't found")
         b.wait(2000)
         if not _one(b.find("Embedded calendar", role="button")):   # with posts queued it may open the list first
             _click_named(b, "Schedule post", role="link")

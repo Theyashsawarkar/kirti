@@ -1,0 +1,17 @@
+# What a release of Kīrti must pass (the nikasha skill). Fake browser, claude, gh and timers in a throwaway HOME.
+
+[[check]]
+name = "lint"
+run = "ruff check ."
+quick = true
+
+[[check]]
+name = "tests"
+run = "python3 -m unittest discover -s tests"
+quick = true
+timeout = 600
+
+[[check]]
+name = "website is up to date"
+run = "python3 scripts/build-site.py --check"
+quick = true

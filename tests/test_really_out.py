@@ -8,8 +8,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from kirti import cli, db  # noqa: E402
-from test_kirti import Env  # noqa: E402
+from test_kirti import Env
+
+from kirti import cli, db
 
 OLDER = "Feed post\n1h •\nSomething else\nFeed post\n2d •\nAnother one\nFeed post\n1w •\nAn old one"
 
